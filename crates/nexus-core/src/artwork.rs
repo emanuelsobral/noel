@@ -1,0 +1,577 @@
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use nexus_database::NexusDatabase;
+use nexus_domain::{
+    ArtworkKind, GameDetail, SteamGridDbAsset, SteamGridDbGame, SteamGridDbStatus,
+    detect_valid_image_extension, validate_steamgriddb_asset_url,
+};
+use reqwest::Client;
+use serde::Deserialize;
+use tracing::{debug, info};
+use uuid::Uuid;
+
+use crate::CoreError;
+use crate::paths::NexusPaths;
+
+const SGDB_SERVICE_NAME: &str = "com.nexus.gaminghub.steamgriddb";
+const SGDB_ACCOUNT_NAME: &str = "api_key";
+const SGDB_BASE_URL: &str = "https://www.steamgriddb.com/api/v2";
+const MAX_ARTWORK_BYTES: u64 = 10 * 1024 * 1024;
+
+#[derive(Debug, Deserialize)]
+struct SgdbEnvelope<T> {
+    success: bool,
+    data: Option<T>,
+    errors: Option<Vec<String>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawSgdbGame {
+    id: u64,
+    name: String,
+    #[serde(default)]
+    types: Vec<String>,
+    #[serde(default)]
+    verified: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawSgdbAuthor {
+    name: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawSgdbAsset {
+    id: u64,
+    #[serde(default)]
+    score: i64,
+    #[serde(default)]
+    style: String,
+    #[serde(default)]
+    width: u32,
+    #[serde(default)]
+    height: u32,
+    url: String,
+    thumb: String,
+    #[serde(default)]
+    mime: String,
+    author: Option<RawSgdbAuthor>,
+}
+
+pub struct ArtworkService {
+    db: NexusDatabase,
+    paths: NexusPaths,
+    http: Client,
+}
+
+impl ArtworkService {
+    pub fn new(db: NexusDatabase, paths: NexusPaths) -> Result<Self, CoreError> {
+        let http = Client::builder()
+            .timeout(Duration::from_secs(20))
+            .user_agent(concat!("NEXUS-Gaming-Hub/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .map_err(|e| CoreError::Artwork(format!("falha ao inicializar cliente HTTP: {e}")))?;
+        Ok(Self { db, paths, http })
+    }
+
+    fn keyring_entry() -> Result<keyring::Entry, CoreError> {
+        keyring::Entry::new(SGDB_SERVICE_NAME, SGDB_ACCOUNT_NAME).map_err(|e| {
+            CoreError::Credentials(format!("falha ao acessar Credential Manager: {e}"))
+        })
+    }
+
+    fn load_api_key(&self) -> Result<Option<String>, CoreError> {
+        let entry = Self::keyring_entry()?;
+        match entry.get_password() {
+            Ok(secret) => {
+                let trimmed = secret.trim().to_string();
+                if trimmed.is_empty() {
+                    Ok(None)
+                } else {
+                    Ok(Some(trimmed))
+                }
+            }
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(err) => Err(CoreError::Credentials(format!(
+                "falha ao ler chave do Credential Manager: {err}"
+            ))),
+        }
+    }
+
+    pub fn steamgriddb_status(&self) -> Result<SteamGridDbStatus, CoreError> {
+        let configured = self.load_api_key()?.is_some();
+        Ok(SteamGridDbStatus {
+            configured,
+            storage_backend: "Windows Credential Manager".into(),
+        })
+    }
+
+    pub fn set_steamgriddb_api_key(&self, raw_key: &str) -> Result<SteamGridDbStatus, CoreError> {
+        let trimmed = raw_key.trim();
+        if trimmed.len() < 8 {
+            return Err(CoreError::Artwork(
+                "chave de API do SteamGridDB inválida ou curta demais".into(),
+            ));
+        }
+        if trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+            return Err(CoreError::Artwork(
+                "chave de API não pode conter espaços ou quebras de linha".into(),
+            ));
+        }
+        let entry = Self::keyring_entry()?;
+        entry.set_password(trimmed).map_err(|e| {
+            CoreError::Credentials(format!("falha ao gravar chave no Credential Manager: {e}"))
+        })?;
+        info!("Chave de API SteamGridDB armazenada no Windows Credential Manager");
+        Ok(SteamGridDbStatus {
+            configured: true,
+            storage_backend: "Windows Credential Manager".into(),
+        })
+    }
+
+    pub fn delete_steamgriddb_api_key(&self) -> Result<SteamGridDbStatus, CoreError> {
+        let entry = Self::keyring_entry()?;
+        match entry.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => {
+                info!("Chave de API SteamGridDB removida do Windows Credential Manager");
+                Ok(SteamGridDbStatus {
+                    configured: false,
+                    storage_backend: "Windows Credential Manager".into(),
+                })
+            }
+            Err(err) => Err(CoreError::Credentials(format!(
+                "falha ao remover chave do Credential Manager: {err}"
+            ))),
+        }
+    }
+
+    fn require_api_key(&self) -> Result<String, CoreError> {
+        self.load_api_key()?.ok_or_else(|| {
+            CoreError::Artwork(
+                "Chave de API do SteamGridDB não configurada. Adicione sua chave gratuita em Configurações."
+                    .into(),
+            )
+        })
+    }
+
+    pub async fn search_steamgriddb_games(
+        &self,
+        query: &str,
+    ) -> Result<Vec<SteamGridDbGame>, CoreError> {
+        let trimmed = query.trim();
+        if trimmed.is_empty() {
+            return Ok(Vec::new());
+        }
+        let key = self.require_api_key()?;
+        let mut url = reqwest::Url::parse(&format!("{SGDB_BASE_URL}/search/autocomplete"))
+            .map_err(|e| CoreError::Artwork(format!("URL inválida: {e}")))?;
+        {
+            let Ok(mut segments) = url.path_segments_mut() else {
+                return Err(CoreError::Artwork("falha ao montar URL de busca".into()));
+            };
+            segments.push(trimmed);
+        }
+
+        let resp = self
+            .http
+            .get(url)
+            .bearer_auth(&key)
+            .send()
+            .await
+            .map_err(|e| CoreError::Artwork(format!("falha ao consultar SteamGridDB: {e}")))?;
+
+        let status = resp.status();
+        if status.as_u16() == 401 {
+            return Err(CoreError::Artwork(
+                "Chave de API do SteamGridDB rejeitada (401). Verifique sua chave em Configurações."
+                    .into(),
+            ));
+        }
+        if !status.is_success() {
+            return Err(CoreError::Artwork(format!(
+                "SteamGridDB retornou status HTTP {status}"
+            )));
+        }
+
+        let envelope: SgdbEnvelope<Vec<RawSgdbGame>> = resp.json().await.map_err(|e| {
+            CoreError::Artwork(format!("resposta JSON inválida do SteamGridDB: {e}"))
+        })?;
+
+        if !envelope.success {
+            let reason = envelope
+                .errors
+                .map(|v| v.join("; "))
+                .unwrap_or_else(|| "erro desconhecido".into());
+            return Err(CoreError::Artwork(format!("SteamGridDB: {reason}")));
+        }
+
+        Ok(envelope
+            .data
+            .unwrap_or_default()
+            .into_iter()
+            .map(|g| SteamGridDbGame {
+                id: g.id,
+                name: g.name,
+                types: g.types,
+                verified: g.verified,
+            })
+            .collect())
+    }
+
+    /// Resolves matching SteamGridDB games for a canonical NEXUS game:
+    /// prefers exact Steam AppID lookup when available, falling back to title search.
+    pub async fn resolve_steamgriddb_games_for_game(
+        &self,
+        game_id: Uuid,
+    ) -> Result<Vec<SteamGridDbGame>, CoreError> {
+        let detail = self.db.get_game_detail(game_id).await?;
+        let key = self.require_api_key()?;
+
+        let mut results = Vec::new();
+        if let Some(steam_pg) = detail.provider_games.iter().find(|pg| {
+            pg.provider_id == "steam" && pg.external_id.chars().all(|c| c.is_ascii_digit())
+        }) {
+            let url = format!("{SGDB_BASE_URL}/games/steam/{}", steam_pg.external_id);
+            if let Ok(resp) = self.http.get(&url).bearer_auth(&key).send().await
+                && resp.status().is_success()
+                && let Ok(env) = resp.json::<SgdbEnvelope<RawSgdbGame>>().await
+                && env.success
+                && let Some(g) = env.data
+            {
+                results.push(SteamGridDbGame {
+                    id: g.id,
+                    name: g.name,
+                    types: g.types,
+                    verified: g.verified,
+                });
+            }
+        }
+
+        if results.is_empty() {
+            results = self
+                .search_steamgriddb_games(&detail.canonical_title)
+                .await?;
+        }
+
+        Ok(results)
+    }
+
+    pub async fn list_steamgriddb_assets(
+        &self,
+        sgdb_game_id: u64,
+        kind: ArtworkKind,
+    ) -> Result<Vec<SteamGridDbAsset>, CoreError> {
+        let key = self.require_api_key()?;
+        let url = match kind {
+            ArtworkKind::Cover => format!(
+                "{SGDB_BASE_URL}/grids/game/{sgdb_game_id}?dimensions=600x900,342x482,660x930&types=static&nsfw=false&limit=36"
+            ),
+            ArtworkKind::Banner => {
+                format!(
+                    "{SGDB_BASE_URL}/heroes/game/{sgdb_game_id}?types=static&nsfw=false&limit=36"
+                )
+            }
+            ArtworkKind::Logo => {
+                format!(
+                    "{SGDB_BASE_URL}/logos/game/{sgdb_game_id}?types=static&nsfw=false&limit=36"
+                )
+            }
+            ArtworkKind::Icon => {
+                format!(
+                    "{SGDB_BASE_URL}/icons/game/{sgdb_game_id}?types=static&nsfw=false&limit=36"
+                )
+            }
+        };
+
+        debug!(
+            sgdb_game_id,
+            kind = kind.as_str(),
+            "Consultando artes no SteamGridDB"
+        );
+
+        let resp = self
+            .http
+            .get(&url)
+            .bearer_auth(&key)
+            .send()
+            .await
+            .map_err(|e| {
+                CoreError::Artwork(format!("falha ao buscar artes no SteamGridDB: {e}"))
+            })?;
+
+        let status = resp.status();
+        if status.as_u16() == 401 {
+            return Err(CoreError::Artwork(
+                "Chave de API do SteamGridDB rejeitada (401). Verifique sua chave em Configurações."
+                    .into(),
+            ));
+        }
+        if status.as_u16() == 404 {
+            return Ok(Vec::new());
+        }
+        if !status.is_success() {
+            return Err(CoreError::Artwork(format!(
+                "SteamGridDB retornou status HTTP {status}"
+            )));
+        }
+
+        let envelope: SgdbEnvelope<Vec<RawSgdbAsset>> = resp
+            .json()
+            .await
+            .map_err(|e| CoreError::Artwork(format!("resposta JSON inválida: {e}")))?;
+
+        if !envelope.success {
+            return Ok(Vec::new());
+        }
+
+        let mut assets = Vec::new();
+        for raw in envelope.data.unwrap_or_default() {
+            // Only forward assets hosted on verified HTTPS SteamGridDB CDN hosts
+            if validate_steamgriddb_asset_url(&raw.url).is_ok()
+                && validate_steamgriddb_asset_url(&raw.thumb).is_ok()
+            {
+                assets.push(SteamGridDbAsset {
+                    id: raw.id,
+                    score: raw.score,
+                    style: raw.style,
+                    width: raw.width,
+                    height: raw.height,
+                    url: raw.url,
+                    thumb: raw.thumb,
+                    mime: raw.mime,
+                    author_name: raw.author.and_then(|a| a.name),
+                });
+            }
+        }
+
+        Ok(assets)
+    }
+
+    fn cache_dir_for(&self, kind: ArtworkKind) -> &Path {
+        match kind {
+            ArtworkKind::Cover => &self.paths.covers_dir,
+            ArtworkKind::Banner => &self.paths.banners_dir,
+            ArtworkKind::Logo => &self.paths.logos_dir,
+            ArtworkKind::Icon => &self.paths.icons_dir,
+        }
+    }
+
+    fn save_validated_bytes(
+        &self,
+        game_id: Uuid,
+        kind: ArtworkKind,
+        bytes: &[u8],
+    ) -> Result<PathBuf, CoreError> {
+        let ext = detect_valid_image_extension(bytes)?;
+        let dir = self.cache_dir_for(kind);
+        std::fs::create_dir_all(dir)?;
+
+        // Clean up any prior extension for the same game/slot to keep cache tidy
+        for old_ext in ["png", "jpg", "webp", "ico"] {
+            let old = dir.join(format!("{game_id}.{old_ext}"));
+            if old.exists() {
+                let _ = std::fs::remove_file(old);
+            }
+        }
+
+        let dest = dir.join(format!("{game_id}.{ext}"));
+        std::fs::write(&dest, bytes)?;
+        Ok(dest)
+    }
+
+    /// Downloads a verified SteamGridDB CDN asset into `%LOCALAPPDATA%\NEXUS\cache\...`,
+    /// verifies magic bytes + 10 MB limit, saves locally, and locks the field in SQLite.
+    pub async fn apply_remote_artwork(
+        &self,
+        game_id: Uuid,
+        kind: ArtworkKind,
+        image_url: &str,
+    ) -> Result<GameDetail, CoreError> {
+        // Ensure canonical game exists first
+        let _ = self.db.get_game_detail(game_id).await?;
+        let validated_url = validate_steamgriddb_asset_url(image_url)?;
+
+        let resp = self
+            .http
+            .get(&validated_url)
+            .send()
+            .await
+            .map_err(|e| CoreError::Artwork(format!("falha ao baixar arte: {e}")))?;
+
+        if !resp.status().is_success() {
+            return Err(CoreError::Artwork(format!(
+                "download da arte falhou com status HTTP {}",
+                resp.status()
+            )));
+        }
+        if let Some(len) = resp.content_length()
+            && len > MAX_ARTWORK_BYTES
+        {
+            return Err(CoreError::Artwork(
+                "arte remota excede limite seguro de 10 MB".into(),
+            ));
+        }
+
+        let bytes = resp
+            .bytes()
+            .await
+            .map_err(|e| CoreError::Artwork(format!("falha ao ler bytes da arte: {e}")))?;
+
+        let dest = self.save_validated_bytes(game_id, kind, &bytes)?;
+        let dest_str = dest.to_string_lossy().to_string();
+        info!(game_id = %game_id, kind = kind.as_str(), "Arte SteamGridDB salva em cache local");
+
+        Ok(self
+            .db
+            .set_game_artwork(game_id, kind, Some(&dest_str), true)
+            .await?)
+    }
+
+    /// Validates a user-selected local image file, copies it into NEXUS cache, and locks the field.
+    pub async fn apply_local_artwork(
+        &self,
+        game_id: Uuid,
+        kind: ArtworkKind,
+        local_path: &str,
+    ) -> Result<GameDetail, CoreError> {
+        let _ = self.db.get_game_detail(game_id).await?;
+
+        let src = Path::new(local_path.trim());
+        if !src.is_absolute() || !src.is_file() {
+            return Err(CoreError::Artwork(
+                "arquivo de imagem local inválido ou inexistente".into(),
+            ));
+        }
+
+        let meta = std::fs::metadata(src)?;
+        if meta.len() > MAX_ARTWORK_BYTES {
+            return Err(CoreError::Artwork(
+                "arquivo de imagem excede o limite máximo de 10 MB".into(),
+            ));
+        }
+
+        let bytes = std::fs::read(src)?;
+        let dest = self.save_validated_bytes(game_id, kind, &bytes)?;
+        let dest_str = dest.to_string_lossy().to_string();
+        info!(game_id = %game_id, kind = kind.as_str(), "Arte local copiada para cache do NEXUS");
+
+        Ok(self
+            .db
+            .set_game_artwork(game_id, kind, Some(&dest_str), true)
+            .await?)
+    }
+
+    /// Clears custom artwork for a slot, deletes the cached file (only if inside NEXUS cache),
+    /// and unlocks the field so automatic discovery can repopulate it.
+    pub async fn reset_artwork(
+        &self,
+        game_id: Uuid,
+        kind: ArtworkKind,
+    ) -> Result<GameDetail, CoreError> {
+        let dir = self.cache_dir_for(kind);
+        for ext in ["png", "jpg", "webp", "ico"] {
+            let candidate = dir.join(format!("{game_id}.{ext}"));
+            if candidate.is_file() {
+                let _ = std::fs::remove_file(candidate);
+            }
+        }
+
+        Ok(self.db.set_game_artwork(game_id, kind, None, false).await?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use nexus_domain::{
+        DiscoveredInstallation, DiscoveredLaunchTarget, EntitlementType, GameKind,
+        ImplementationStatus, InstallState, LaunchTargetKind, ProviderCategory, ProviderDescriptor,
+        ValidationStatus,
+    };
+    use tempfile::TempDir;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn local_artwork_upload_validates_magic_bytes_caches_and_resets()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let temp = TempDir::new()?;
+        let paths = NexusPaths::from_root(temp.path().join("NEXUS"))?;
+        let db = NexusDatabase::connect_file(paths.db_path()).await?;
+
+        db.upsert_provider_descriptor(&ProviderDescriptor {
+            id: "manual".into(),
+            display_name: "Manual".into(),
+            category: ProviderCategory::Manual,
+            adapter_version: "0.1.0".into(),
+            implementation_status: ImplementationStatus::Implemented,
+            validation_status: ValidationStatus::ValidatedWithRealData,
+            capabilities: vec![],
+        })
+        .await?;
+
+        let game_id = db
+            .upsert_discovered_installation(&DiscoveredInstallation {
+                provider_id: "manual".into(),
+                external_id: "manual-1".into(),
+                title: "Celeste".into(),
+                game_kind: GameKind::Manual,
+                commercial_origin: Some("itch.io".into()),
+                entitlement_type: EntitlementType::LocalUnmanaged,
+                install_path: temp.path().to_string_lossy().to_string(),
+                volume_root: None,
+                size_bytes: None,
+                install_state: InstallState::Installed,
+                discovery_source: "manual".into(),
+                cover_local_path: None,
+                banner_local_path: None,
+                last_played_at: None,
+                launch_target: DiscoveredLaunchTarget {
+                    target_kind: LaunchTargetKind::ValidatedExecutable,
+                    target_value: temp
+                        .path()
+                        .join("Celeste.exe")
+                        .to_string_lossy()
+                        .to_string(),
+                    working_dir: None,
+                    allowed_args: vec![],
+                    monitor_process_name: None,
+                },
+                source_metadata_json: "{}".into(),
+            })
+            .await?;
+
+        let service = ArtworkService::new(db, paths.clone())?;
+
+        // Valid PNG magic header
+        let valid_png = temp.path().join("custom_logo.png");
+        std::fs::write(
+            &valid_png,
+            [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x01],
+        )?;
+
+        let updated = service
+            .apply_local_artwork(game_id, ArtworkKind::Logo, &valid_png.to_string_lossy())
+            .await?;
+        assert!(updated.logo_cache_path.is_some());
+        assert!(updated.locked_fields.iter().any(|f| f == "logo_cache_path"));
+        assert!(paths.logos_dir.join(format!("{game_id}.png")).is_file());
+
+        // Reject fake image file
+        let bad_file = temp.path().join("fake.png");
+        std::fs::write(&bad_file, b"not a real image")?;
+        assert!(
+            service
+                .apply_local_artwork(game_id, ArtworkKind::Cover, &bad_file.to_string_lossy())
+                .await
+                .is_err()
+        );
+
+        // Reset unlocks and removes cached file
+        let reset = service.reset_artwork(game_id, ArtworkKind::Logo).await?;
+        assert!(reset.logo_cache_path.is_none());
+        assert!(!reset.locked_fields.iter().any(|f| f == "logo_cache_path"));
+        assert!(!paths.logos_dir.join(format!("{game_id}.png")).exists());
+        Ok(())
+    }
+}

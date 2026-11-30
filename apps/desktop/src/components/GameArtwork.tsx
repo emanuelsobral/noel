@@ -2,13 +2,15 @@ import { useEffect, useState } from 'react';
 
 import { providerDisplayName } from '../lib/format';
 import { buildGameArtworkUrl, isTauriRuntime } from '../lib/ipc';
+import { useUiStore } from '../store/uiStore';
+import type { ArtworkKind } from '../types/ipc';
 
 interface GameArtworkProps {
   gameId: string;
   title: string;
   providerId: string | null;
   hasArtwork: boolean;
-  kind: 'cover' | 'banner';
+  kind: ArtworkKind;
   className?: string;
 }
 
@@ -30,27 +32,33 @@ export function GameArtwork({
   kind,
   className = '',
 }: GameArtworkProps) {
+  const artworkRevision = useUiStore((s) => s.artworkRevision);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
-    if (gameId || hasArtwork) {
+    if (gameId || hasArtwork || artworkRevision > 0) {
       setFailed(false);
     }
-  }, [gameId, hasArtwork]);
+  }, [gameId, hasArtwork, artworkRevision]);
 
   const canRenderImg = hasArtwork && !failed && isTauriRuntime();
 
   if (canRenderImg) {
+    const objectClass = kind === 'logo' || kind === 'icon' ? 'object-contain' : 'object-cover';
     return (
       <img
-        src={buildGameArtworkUrl(gameId, kind)}
+        src={buildGameArtworkUrl(gameId, kind, artworkRevision)}
         alt={`Arte de ${title}`}
         loading="lazy"
         decoding="async"
         onError={() => setFailed(true)}
-        className={`h-full w-full object-cover ${className}`}
+        className={`h-full w-full ${objectClass} ${className}`}
       />
     );
+  }
+
+  if (kind === 'logo' || kind === 'icon') {
+    return null;
   }
 
   return (

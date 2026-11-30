@@ -4,7 +4,7 @@ use std::str::FromStr;
 
 use chrono::{DateTime, Utc};
 use nexus_domain::{
-    AuthStatus, BacklogStatus, CapabilityKey, CapabilityStatus, ClientDetection,
+    ArtworkKind, AuthStatus, BacklogStatus, CapabilityKey, CapabilityStatus, ClientDetection,
     DiscoveredInstallation, EntitlementType, GameCardSummary, GameDetail, GameKind,
     ImplementationStatus, InstallState, InstallationView, LaunchTargetKind, LaunchTargetView,
     LibraryFilter, LibrarySort, ProviderCapability, ProviderCategory, ProviderDescriptor,
@@ -484,6 +484,8 @@ impl NexusDatabase {
                 g.preferred_provider_id,
                 g.cover_cache_path,
                 g.banner_cache_path,
+                g.logo_cache_path,
+                g.icon_cache_path,
                 g.total_playtime_seconds,
                 g.last_played_at,
                 GROUP_CONCAT(DISTINCT pg.provider_id) AS provider_ids_csv,
@@ -621,6 +623,8 @@ impl NexusDatabase {
                 volume_root: row.try_get("volume_root")?,
                 cover_cache_path: row.try_get("cover_cache_path")?,
                 banner_cache_path: row.try_get("banner_cache_path")?,
+                logo_cache_path: row.try_get("logo_cache_path")?,
+                icon_cache_path: row.try_get("icon_cache_path")?,
                 total_playtime_seconds: row.try_get("total_playtime_seconds")?,
                 last_played_at,
             });
@@ -756,6 +760,8 @@ impl NexusDatabase {
             genres: serde_json::from_str(&genres_raw).unwrap_or_default(),
             cover_cache_path: row.try_get("cover_cache_path")?,
             banner_cache_path: row.try_get("banner_cache_path")?,
+            logo_cache_path: row.try_get("logo_cache_path")?,
+            icon_cache_path: row.try_get("icon_cache_path")?,
             personal_notes: row.try_get("personal_notes")?,
             personal_rating: row.try_get("personal_rating")?,
             locked_fields: serde_json::from_str(&locked_raw).unwrap_or_default(),
@@ -839,6 +845,68 @@ impl NexusDatabase {
             .execute(&self.pool)
             .await?;
         Ok(())
+    }
+
+    /// Updates a specific artwork slot (cover/banner/logo/icon) and optionally locks it against
+    /// future discovery overwrites in `locked_fields_json`.
+    pub async fn set_game_artwork(
+        &self,
+        game_id: Uuid,
+        kind: ArtworkKind,
+        cache_path: Option<&str>,
+        lock_field: bool,
+    ) -> Result<GameDetail, DatabaseError> {
+        let id_str = game_id.to_string();
+        let now = Utc::now().to_rfc3339();
+
+        let locked_raw: Option<String> =
+            sqlx::query_scalar("SELECT locked_fields_json FROM games WHERE id = ?1")
+                .bind(&id_str)
+                .fetch_optional(&self.pool)
+                .await?;
+
+        let Some(locked_raw) = locked_raw else {
+            return Err(DatabaseError::NotFound {
+                entity: "game",
+                id: id_str,
+            });
+        };
+
+        let mut locked: Vec<String> = serde_json::from_str(&locked_raw).unwrap_or_default();
+        let field_name = kind.db_column();
+        if lock_field {
+            if !locked.iter().any(|f| f == field_name) {
+                locked.push(field_name.to_string());
+            }
+        } else {
+            locked.retain(|f| f != field_name);
+        }
+        let locked_json = serde_json::to_string(&locked)?;
+
+        let sql = match kind {
+            ArtworkKind::Cover => {
+                "UPDATE games SET cover_cache_path = ?1, locked_fields_json = ?2, updated_at = ?3 WHERE id = ?4"
+            }
+            ArtworkKind::Banner => {
+                "UPDATE games SET banner_cache_path = ?1, locked_fields_json = ?2, updated_at = ?3 WHERE id = ?4"
+            }
+            ArtworkKind::Logo => {
+                "UPDATE games SET logo_cache_path = ?1, locked_fields_json = ?2, updated_at = ?3 WHERE id = ?4"
+            }
+            ArtworkKind::Icon => {
+                "UPDATE games SET icon_cache_path = ?1, locked_fields_json = ?2, updated_at = ?3 WHERE id = ?4"
+            }
+        };
+
+        sqlx::query(sql)
+            .bind(cache_path)
+            .bind(&locked_json)
+            .bind(&now)
+            .bind(&id_str)
+            .execute(&self.pool)
+            .await?;
+
+        self.get_game_detail(game_id).await
     }
 
     pub async fn list_provider_statuses(&self) -> Result<Vec<ProviderStatusView>, DatabaseError> {
@@ -1121,6 +1189,48 @@ mod tests {
             .await?;
         assert_eq!(games.len(), 1);
         assert_eq!(games[0].canonical_title, "Terraria");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn locked_custom_artwork_survives_rescan() -> Result<(), Box<dyn std::error::Error>> {
+        let db = NexusDatabase::connect_in_memory().await?;
+        db.upsert_provider_descriptor(&sample_steam_descriptor())
+            .await?;
+
+        let mut inst = sample_installation("105600", "Terraria");
+        inst.cover_local_path = Some("H:\\Steam\\old_cover.jpg".into());
+        let game_id = db.upsert_discovered_installation(&inst).await?;
+
+        // User applies custom cover from SteamGridDB or local file (locks field)
+        let updated = db
+            .set_game_artwork(
+                game_id,
+                ArtworkKind::Cover,
+                Some("C:\\Cache\\covers\\custom.png"),
+                true,
+            )
+            .await?;
+        assert_eq!(
+            updated.cover_cache_path.as_deref(),
+            Some("C:\\Cache\\covers\\custom.png")
+        );
+        assert!(
+            updated
+                .locked_fields
+                .iter()
+                .any(|f| f == "cover_cache_path")
+        );
+
+        // Rescan discovers original Steam cover — must NOT overwrite locked custom cover
+        inst.cover_local_path = Some("H:\\Steam\\new_steam_cover.jpg".into());
+        db.upsert_discovered_installation(&inst).await?;
+
+        let after_rescan = db.get_game_detail(game_id).await?;
+        assert_eq!(
+            after_rescan.cover_cache_path.as_deref(),
+            Some("C:\\Cache\\covers\\custom.png")
+        );
         Ok(())
     }
 }

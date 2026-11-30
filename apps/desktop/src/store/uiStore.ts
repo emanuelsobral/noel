@@ -23,6 +23,7 @@ interface UiState {
   isDiscovering: boolean;
   discoveryMessage: string | null;
   lastLaunchStatus: LaunchStatusEvent | null;
+  artworkRevision: number;
 
   toggleSidebar: () => void;
   setViewMode: (mode: LibraryViewMode) => void;
@@ -38,6 +39,7 @@ interface UiState {
   setDiscoveryProgress: (event: DiscoveryProgressEvent | null) => void;
   setDiscovering: (running: boolean) => void;
   setLaunchStatus: (event: LaunchStatusEvent | null) => void;
+  bumpArtworkRevision: () => void;
 }
 
 export const useUiStore = create<UiState>((set) => ({
@@ -54,6 +56,7 @@ export const useUiStore = create<UiState>((set) => ({
   isDiscovering: false,
   discoveryMessage: null,
   lastLaunchStatus: null,
+  artworkRevision: 1,
 
   toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
   setViewMode: (viewMode) => set({ viewMode }),
@@ -85,4 +88,5 @@ export const useUiStore = create<UiState>((set) => ({
       discoveryMessage: isDiscovering ? s.discoveryMessage : null,
     })),
   setLaunchStatus: (lastLaunchStatus) => set({ lastLaunchStatus }),
+  bumpArtworkRevision: () => set((s) => ({ artworkRevision: s.artworkRevision + 1 })),
 }));

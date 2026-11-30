@@ -23,6 +23,8 @@ function buildSyntheticLibrary(count: number): GameCardSummary[] {
     volume_root: 'H:\\',
     cover_cache_path: null,
     banner_cache_path: null,
+    logo_cache_path: null,
+    icon_cache_path: null,
     total_playtime_seconds: 0,
     last_played_at: null,
   }));

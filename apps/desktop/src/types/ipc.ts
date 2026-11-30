@@ -49,6 +49,32 @@ export type CapabilityStatus =
 export type ImplementationStatus = 'planned' | 'implemented' | 'experimental';
 export type ValidationStatus = 'unvalidated' | 'partially_validated' | 'validated_with_real_data';
 
+export type ArtworkKind = 'cover' | 'banner' | 'logo' | 'icon';
+
+export interface SteamGridDbGame {
+  id: number;
+  name: string;
+  types: string[];
+  verified: boolean;
+}
+
+export interface SteamGridDbAsset {
+  id: number;
+  score: number;
+  style: string;
+  width: number;
+  height: number;
+  url: string;
+  thumb: string;
+  mime: string;
+  author_name: string | null;
+}
+
+export interface SteamGridDbStatus {
+  configured: boolean;
+  storage_backend: string;
+}
+
 export interface GameCardSummary {
   id: string;
   canonical_title: string;
@@ -65,6 +91,8 @@ export interface GameCardSummary {
   volume_root: string | null;
   cover_cache_path: string | null;
   banner_cache_path: string | null;
+  logo_cache_path: string | null;
+  icon_cache_path: string | null;
   total_playtime_seconds: number;
   last_played_at: string | null;
 }
@@ -120,6 +148,8 @@ export interface GameDetail {
   genres: string[];
   cover_cache_path: string | null;
   banner_cache_path: string | null;
+  logo_cache_path: string | null;
+  icon_cache_path: string | null;
   personal_notes: string | null;
   personal_rating: number | null;
   locked_fields: string[];

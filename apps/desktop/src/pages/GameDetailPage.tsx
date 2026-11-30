@@ -1,8 +1,19 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Eye, EyeOff, FolderOpen, HardDrive, Play, Save, Star } from 'lucide-react';
+import {
+  ArrowLeft,
+  Eye,
+  EyeOff,
+  FolderOpen,
+  HardDrive,
+  ImageIcon,
+  Play,
+  Save,
+  Star,
+} from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 
+import { ArtworkPickerModal } from '../components/ArtworkPickerModal';
 import { GameArtwork } from '../components/GameArtwork';
 import {
   BACKLOG_LABELS,
@@ -41,6 +52,7 @@ export function GameDetailPage() {
 
   const [notesDraft, setNotesDraft] = useState('');
   const [notesSaved, setNotesSaved] = useState(false);
+  const [artworkModalOpen, setArtworkModalOpen] = useState(false);
 
   useEffect(() => {
     if (detailQuery.data) {
@@ -174,6 +186,17 @@ export function GameDetailPage() {
 
             <div>
               <div className="flex flex-wrap items-center gap-2 text-xs text-[#94A0B8]">
+                {game.icon_cache_path && (
+                  <div className="h-6 w-6 overflow-hidden rounded border border-[#232B3D] bg-[#0D1017] p-0.5">
+                    <GameArtwork
+                      gameId={game.id}
+                      title={game.canonical_title}
+                      providerId={game.preferred_provider_id}
+                      hasArtwork={Boolean(game.icon_cache_path)}
+                      kind="icon"
+                    />
+                  </div>
+                )}
                 <span className="rounded border border-[#232B3D] bg-[#11151E]/90 px-2 py-0.5 text-[#EEF2FA]">
                   {providerDisplayName(game.preferred_provider_id)}
                 </span>
@@ -189,12 +212,25 @@ export function GameDetailPage() {
                   </span>
                 )}
               </div>
-              <h1
-                className="mt-2 text-3xl font-bold tracking-tight text-[#EEF2FA]"
-                style={{ fontFamily: 'var(--font-display)' }}
-              >
-                {game.canonical_title}
-              </h1>
+              {game.logo_cache_path ? (
+                <div className="mt-2.5 h-16 max-w-md">
+                  <GameArtwork
+                    gameId={game.id}
+                    title={game.canonical_title}
+                    providerId={game.preferred_provider_id}
+                    hasArtwork={Boolean(game.logo_cache_path)}
+                    kind="logo"
+                    className="object-left"
+                  />
+                </div>
+              ) : (
+                <h1
+                  className="mt-2 text-3xl font-bold tracking-tight text-[#EEF2FA]"
+                  style={{ fontFamily: 'var(--font-display)' }}
+                >
+                  {game.canonical_title}
+                </h1>
+              )}
               <div className="mt-1.5 flex flex-wrap items-center gap-4 text-xs text-[#94A0B8]">
                 <span className="tabular-nums">
                   Tempo jogado: {formatPlaytime(game.total_playtime_seconds)}
@@ -223,6 +259,15 @@ export function GameDetailPage() {
             >
               <Play className="h-4 w-4 fill-current" />
               {canLaunch ? 'Jogar' : 'Indisponível localmente'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setArtworkModalOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#232B3D] bg-[#181E2B] px-3.5 py-2.5 text-xs font-medium text-[#EEF2FA] hover:border-[#3A4868]"
+            >
+              <ImageIcon className="h-4 w-4 text-[#4C82FF]" />
+              Personalizar artes
             </button>
 
             {primaryInstall && (
@@ -381,6 +426,12 @@ export function GameDetailPage() {
           </div>
         </aside>
       </div>
+
+      <ArtworkPickerModal
+        open={artworkModalOpen}
+        game={game}
+        onClose={() => setArtworkModalOpen(false)}
+      />
     </div>
   );
 }

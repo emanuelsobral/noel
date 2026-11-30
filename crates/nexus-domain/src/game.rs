@@ -206,6 +206,8 @@ pub struct GameCardSummary {
     pub volume_root: Option<String>,
     pub cover_cache_path: Option<String>,
     pub banner_cache_path: Option<String>,
+    pub logo_cache_path: Option<String>,
+    pub icon_cache_path: Option<String>,
     pub total_playtime_seconds: i64,
     pub last_played_at: Option<DateTime<Utc>>,
 }
@@ -265,6 +267,8 @@ pub struct GameDetail {
     pub genres: Vec<String>,
     pub cover_cache_path: Option<String>,
     pub banner_cache_path: Option<String>,
+    pub logo_cache_path: Option<String>,
+    pub icon_cache_path: Option<String>,
     pub personal_notes: Option<String>,
     pub personal_rating: Option<i32>,
     pub locked_fields: Vec<String>,

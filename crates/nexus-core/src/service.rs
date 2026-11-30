@@ -2,8 +2,9 @@ use std::sync::Arc;
 
 use nexus_database::NexusDatabase;
 use nexus_domain::{
-    DiscoverySummary, GameCardSummary, GameDetail, LaunchStatusEvent, LibraryFilter,
-    ManualGameInput, ProviderStatusView, UpdateGameUserData,
+    ArtworkKind, DiscoverySummary, GameCardSummary, GameDetail, LaunchStatusEvent, LibraryFilter,
+    ManualGameInput, ProviderStatusView, SteamGridDbAsset, SteamGridDbGame, SteamGridDbStatus,
+    UpdateGameUserData,
 };
 use nexus_providers::{ManualProvider, ProviderRegistry};
 use tokio::sync::Mutex;
@@ -11,6 +12,7 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::CoreError;
+use crate::artwork::ArtworkService;
 use crate::discovery::DiscoveryEngine;
 use crate::events::EventSink;
 use crate::launch::{LaunchEngine, ProcessSpawner, WindowsProcessSpawner};
@@ -22,6 +24,7 @@ pub struct NexusCore {
     db: NexusDatabase,
     discovery: DiscoveryEngine,
     launcher: LaunchEngine,
+    artwork: ArtworkService,
     active_discovery_cancel: Mutex<Option<CancellationToken>>,
 }
 
@@ -37,12 +40,14 @@ impl NexusCore {
 
         let spawner: Arc<dyn ProcessSpawner> = Arc::new(WindowsProcessSpawner);
         let launcher = LaunchEngine::new(db.clone(), events, spawner);
+        let artwork = ArtworkService::new(db.clone(), paths.clone())?;
 
         Ok(Self {
             paths,
             db,
             discovery,
             launcher,
+            artwork,
             active_discovery_cancel: Mutex::new(None),
         })
     }
@@ -142,5 +147,73 @@ impl NexusCore {
 
     pub async fn set_preference(&self, key: &str, value_json: &str) -> Result<(), CoreError> {
         Ok(self.db.set_preference(key, value_json).await?)
+    }
+
+    pub fn steamgriddb_status(&self) -> Result<SteamGridDbStatus, CoreError> {
+        self.artwork.steamgriddb_status()
+    }
+
+    pub fn set_steamgriddb_api_key(&self, api_key: &str) -> Result<SteamGridDbStatus, CoreError> {
+        self.artwork.set_steamgriddb_api_key(api_key)
+    }
+
+    pub fn delete_steamgriddb_api_key(&self) -> Result<SteamGridDbStatus, CoreError> {
+        self.artwork.delete_steamgriddb_api_key()
+    }
+
+    pub async fn search_steamgriddb_games(
+        &self,
+        query: &str,
+    ) -> Result<Vec<SteamGridDbGame>, CoreError> {
+        self.artwork.search_steamgriddb_games(query).await
+    }
+
+    pub async fn resolve_steamgriddb_games_for_game(
+        &self,
+        game_id: Uuid,
+    ) -> Result<Vec<SteamGridDbGame>, CoreError> {
+        self.artwork
+            .resolve_steamgriddb_games_for_game(game_id)
+            .await
+    }
+
+    pub async fn list_steamgriddb_assets(
+        &self,
+        sgdb_game_id: u64,
+        kind: ArtworkKind,
+    ) -> Result<Vec<SteamGridDbAsset>, CoreError> {
+        self.artwork
+            .list_steamgriddb_assets(sgdb_game_id, kind)
+            .await
+    }
+
+    pub async fn apply_remote_artwork(
+        &self,
+        game_id: Uuid,
+        kind: ArtworkKind,
+        image_url: &str,
+    ) -> Result<GameDetail, CoreError> {
+        self.artwork
+            .apply_remote_artwork(game_id, kind, image_url)
+            .await
+    }
+
+    pub async fn apply_local_artwork(
+        &self,
+        game_id: Uuid,
+        kind: ArtworkKind,
+        local_path: &str,
+    ) -> Result<GameDetail, CoreError> {
+        self.artwork
+            .apply_local_artwork(game_id, kind, local_path)
+            .await
+    }
+
+    pub async fn reset_artwork(
+        &self,
+        game_id: Uuid,
+        kind: ArtworkKind,
+    ) -> Result<GameDetail, CoreError> {
+        self.artwork.reset_artwork(game_id, kind).await
     }
 }

@@ -11,6 +11,8 @@ pub struct NexusPaths {
     pub cache_dir: PathBuf,
     pub covers_dir: PathBuf,
     pub banners_dir: PathBuf,
+    pub logos_dir: PathBuf,
+    pub icons_dir: PathBuf,
     pub backups_dir: PathBuf,
     pub logs_dir: PathBuf,
     pub settings_dir: PathBuf,
@@ -42,6 +44,8 @@ impl NexusPaths {
         let cache_dir = root.join("cache");
         let covers_dir = cache_dir.join("covers");
         let banners_dir = cache_dir.join("banners");
+        let logos_dir = cache_dir.join("logos");
+        let icons_dir = cache_dir.join("icons");
         let backups_dir = root.join("backups");
         let logs_dir = root.join("logs");
         let settings_dir = root.join("settings");
@@ -54,6 +58,8 @@ impl NexusPaths {
             cache_dir,
             covers_dir,
             banners_dir,
+            logos_dir,
+            icons_dir,
             backups_dir,
             logs_dir,
             settings_dir,
@@ -70,6 +76,8 @@ impl NexusPaths {
             &self.cache_dir,
             &self.covers_dir,
             &self.banners_dir,
+            &self.logos_dir,
+            &self.icons_dir,
             &self.backups_dir,
             &self.logs_dir,
             &self.settings_dir,

@@ -6,9 +6,11 @@ license.workspace = true
 
 [dependencies]
 chrono.workspace = true
+keyring.workspace = true
 nexus-database.workspace = true
 nexus-domain.workspace = true
 nexus-providers.workspace = true
+reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

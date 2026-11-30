@@ -3,6 +3,7 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { open } from '@tauri-apps/plugin-dialog';
 
 import type {
+  ArtworkKind,
   DiagnosticsSnapshot,
   DiscoveryProgressEvent,
   DiscoverySummary,
@@ -12,6 +13,9 @@ import type {
   LibraryFilter,
   ManualGameInput,
   ProviderStatusView,
+  SteamGridDbAsset,
+  SteamGridDbGame,
+  SteamGridDbStatus,
   UpdateGameUserData,
 } from '../types/ipc';
 
@@ -20,11 +24,12 @@ export function isTauriRuntime(): boolean {
 }
 
 /**
- * Returns the validated `nexusart://` URL for a game's cover or banner.
+ * Returns the validated `nexusart://` URL for a game's cover, banner, logo, or icon.
  * Only works for game IDs persisted in SQLite (no arbitrary filesystem access).
  */
-export function buildGameArtworkUrl(gameId: string, kind: 'cover' | 'banner'): string {
-  return `http://nexusart.localhost/${encodeURIComponent(gameId)}/${kind}`;
+export function buildGameArtworkUrl(gameId: string, kind: ArtworkKind, revision?: number): string {
+  const base = `http://nexusart.localhost/${encodeURIComponent(gameId)}/${kind}`;
+  return revision ? `${base}?v=${revision}` : base;
 }
 
 export const nexusApi = {
@@ -67,12 +72,54 @@ export const nexusApi = {
   getDiagnostics: (): Promise<DiagnosticsSnapshot> =>
     invoke<DiagnosticsSnapshot>('get_app_diagnostics'),
 
+  getSteamGridDbStatus: (): Promise<SteamGridDbStatus> =>
+    invoke<SteamGridDbStatus>('get_steamgriddb_status'),
+
+  setSteamGridDbApiKey: (apiKey: string): Promise<SteamGridDbStatus> =>
+    invoke<SteamGridDbStatus>('set_steamgriddb_api_key', { apiKey }),
+
+  deleteSteamGridDbApiKey: (): Promise<SteamGridDbStatus> =>
+    invoke<SteamGridDbStatus>('delete_steamgriddb_api_key'),
+
+  searchSteamGridDbGames: (query: string): Promise<SteamGridDbGame[]> =>
+    invoke<SteamGridDbGame[]>('search_steamgriddb_games', { query }),
+
+  resolveSteamGridDbGamesForGame: (gameId: string): Promise<SteamGridDbGame[]> =>
+    invoke<SteamGridDbGame[]>('resolve_steamgriddb_games_for_game', { gameId }),
+
+  listSteamGridDbAssets: (sgdbGameId: number, kind: ArtworkKind): Promise<SteamGridDbAsset[]> =>
+    invoke<SteamGridDbAsset[]>('list_steamgriddb_assets', { sgdbGameId, kind }),
+
+  applyRemoteArtwork: (gameId: string, kind: ArtworkKind, imageUrl: string): Promise<GameDetail> =>
+    invoke<GameDetail>('apply_remote_artwork', { gameId, kind, imageUrl }),
+
+  applyLocalArtwork: (gameId: string, kind: ArtworkKind, localPath: string): Promise<GameDetail> =>
+    invoke<GameDetail>('apply_local_artwork', { gameId, kind, localPath }),
+
+  resetArtwork: (gameId: string, kind: ArtworkKind): Promise<GameDetail> =>
+    invoke<GameDetail>('reset_artwork', { gameId, kind }),
+
   pickExecutableFile: async (): Promise<string | null> => {
     const selected = await open({
       multiple: false,
       directory: false,
       title: 'Selecionar executável do jogo',
       filters: [{ name: 'Executáveis Windows', extensions: ['exe', 'lnk'] }],
+    });
+    return typeof selected === 'string' ? selected : null;
+  },
+
+  pickImageFile: async (): Promise<string | null> => {
+    const selected = await open({
+      multiple: false,
+      directory: false,
+      title: 'Selecionar imagem personalizada',
+      filters: [
+        {
+          name: 'Imagens (PNG, JPG, WebP, ICO)',
+          extensions: ['png', 'jpg', 'jpeg', 'webp', 'ico'],
+        },
+      ],
     });
     return typeof selected === 'string' ? selected : null;
   },

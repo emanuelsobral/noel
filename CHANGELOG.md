@@ -4,6 +4,17 @@ Todas as alterações relevantes do **NEXUS Gaming Hub** serão registradas nest
 
 ---
 
+## [0.1.1-artwork] — 2026-11-30
+
+### Adicionado (Seletor de Artes SteamGridDB + Upload Local)
+- **SteamGridDB API v2 (`crates/nexus-core/src/artwork.rs`):** busca automática por Steam AppID ou pesquisa livre por título para qualquer jogo (Steam ou não-Steam), listagem de **Grids**, **Heroes**, **Logos** e **Icons**, download validado (`https://*.steamgriddb.com`, magic bytes PNG/JPEG/WebP/ICO, limite `10 MB`) salvo no cache local `%LOCALAPPDATA%\NEXUS\cache\`.
+- **Segurança de credenciais:** chave de API do SteamGridDB armazenada exclusivamente no **Windows Credential Manager** via `keyring` (nunca em SQLite, logs ou exports).
+- **Upload local e travamento (`locked_fields_json`):** envio de imagens locais 100% offline, bloqueio contra sobrescrita em rescans futuros e opção "Restaurar padrão".
+- **UI e protocolo `nexusart://`:** suporte completo aos 4 slots (`cover`, `banner`, `logo`, `icon`), sobreposição de Logo e exibição de Ícone na Página do Jogo, modal `ArtworkPickerModal` com 4 abas e seção de configuração da chave nas Configurações.
+- **Steam `librarycache` moderno:** suporte a subpastas com hash SHA-1 validando **36/36 capas e banners** nos jogos Steam reais.
+
+---
+
 ## [0.1.0-phase1] — 2026-11-30
 
 ### Adicionado (Fase 1 — Fundação Funcional / MVP)

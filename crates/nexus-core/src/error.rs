@@ -19,4 +19,10 @@ pub enum CoreError {
 
     #[error("falha ao iniciar jogo: {0}")]
     Launch(String),
+
+    #[error("erro de arte/SteamGridDB: {0}")]
+    Artwork(String),
+
+    #[error("erro no cofre de credenciais do Windows: {0}")]
+    Credentials(String),
 }

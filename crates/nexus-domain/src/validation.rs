@@ -160,6 +160,70 @@ pub fn normalize_windows_path(path: &str) -> String {
         .to_ascii_lowercase()
 }
 
+/// Validates an artwork download URL against SteamGridDB's HTTPS CDN hosts (SSRF protection).
+pub fn validate_steamgriddb_asset_url(raw: &str) -> Result<String, DomainError> {
+    let trimmed = raw.trim();
+    if trimmed.chars().any(|c| c.is_control()) {
+        return Err(DomainError::Validation(
+            "URL de arte contém caracteres de controle inválidos".into(),
+        ));
+    }
+    let parsed = Url::parse(trimmed)
+        .map_err(|e| DomainError::Validation(format!("URL de arte malformada: {e}")))?;
+    if parsed.scheme() != "https" {
+        return Err(DomainError::DisallowedUriScheme(
+            parsed.scheme().to_string(),
+        ));
+    }
+    let host = parsed
+        .host_str()
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    let allowed = host == "steamgriddb.com"
+        || host == "www.steamgriddb.com"
+        || host.ends_with(".steamgriddb.com");
+    if !allowed {
+        return Err(DomainError::Validation(format!(
+            "host remoto não autorizado para download de arte: {host}"
+        )));
+    }
+    Ok(parsed.to_string())
+}
+
+/// Validates image file bytes by magic header and returns the safe canonical extension.
+pub fn detect_valid_image_extension(bytes: &[u8]) -> Result<&'static str, DomainError> {
+    const MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024;
+    if bytes.is_empty() {
+        return Err(DomainError::Validation("arquivo de imagem vazio".into()));
+    }
+    if bytes.len() > MAX_IMAGE_BYTES {
+        return Err(DomainError::Validation(
+            "imagem excede o limite máximo permitido de 10 MB".into(),
+        ));
+    }
+
+    // PNG: 89 50 4E 47 0D 0A 1A 0A
+    if bytes.len() >= 8 && bytes[..8] == [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A] {
+        return Ok("png");
+    }
+    // JPEG: FF D8 FF
+    if bytes.len() >= 3 && bytes[..3] == [0xFF, 0xD8, 0xFF] {
+        return Ok("jpg");
+    }
+    // WebP: RIFF....WEBP
+    if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return Ok("webp");
+    }
+    // ICO: 00 00 01 00
+    if bytes.len() >= 4 && bytes[..4] == [0x00, 0x00, 0x01, 0x00] {
+        return Ok("ico");
+    }
+
+    Err(DomainError::Validation(
+        "formato de imagem não suportado (use PNG, JPEG, WebP ou ICO)".into(),
+    ))
+}
+
 /// Redacts sensitive secrets from log or diagnostic lines.
 pub fn redact_sensitive_text(input: &str) -> String {
     const SENSITIVE_KEYS: &[&str] = &[
@@ -227,5 +291,33 @@ mod tests {
             redact_sensitive_text("Steam library scanned"),
             "Steam library scanned"
         );
+    }
+
+    #[test]
+    fn validates_steamgriddb_cdn_and_image_magic_bytes() {
+        assert!(
+            validate_steamgriddb_asset_url("https://cdn2.steamgriddb.com/grid/abc123.png").is_ok()
+        );
+        assert!(validate_steamgriddb_asset_url("http://cdn2.steamgriddb.com/a.png").is_err());
+        assert!(validate_steamgriddb_asset_url("https://evil.example.com/a.png").is_err());
+
+        assert_eq!(
+            detect_valid_image_extension(&[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00])
+                .ok(),
+            Some("png")
+        );
+        assert_eq!(
+            detect_valid_image_extension(&[0xFF, 0xD8, 0xFF, 0xE0]).ok(),
+            Some("jpg")
+        );
+        assert_eq!(
+            detect_valid_image_extension(b"RIFF\x00\x00\x00\x00WEBPxxxx").ok(),
+            Some("webp")
+        );
+        assert_eq!(
+            detect_valid_image_extension(&[0x00, 0x00, 0x01, 0x00, 0x01, 0x00]).ok(),
+            Some("ico")
+        );
+        assert!(detect_valid_image_extension(b"<svg>not allowed</svg>").is_err());
     }
 }

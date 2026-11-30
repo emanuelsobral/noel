@@ -27,6 +27,10 @@
   - Cadastro de `.exe`/`.lnk` validados com diretório de trabalho, argumentos estruturados e persistência SQLite.
 - **Biblioteca Virtualizada (Implementada e testada):**
   - Teste Vitest comprova virtualização de **5.000 jogos** renderizando apenas a fatia visível no DOM (`< 120` nós).
+- **Seletor de Artes SteamGridDB + Upload Local (Implementado e testado — adiantado da Fase 5 a pedido do usuário):**
+  - Suporte completo aos 4 slots de arte: **Capa (Grid)**, **Banner (Hero)**, **Logo** e **Ícone** (`%LOCALAPPDATA%\NEXUS\cache\{covers,banners,logos,icons}\`).
+  - Integração oficial com **SteamGridDB API v2** (`reqwest` + `rustls`), chave de API armazenada exclusivamente no **Windows Credential Manager** (`keyring`), proteção anti-SSRF (allowlist de hosts HTTPS `*.steamgriddb.com`) e validação de magic bytes (`PNG`, `JPEG`, `WebP`, `ICO`, máximo `10 MB`).
+  - Upload local offline + bloqueio automático em `locked_fields_json` para que novos rescans não sobrescrevam artes escolhidas pelo usuário + botão "Restaurar padrão".
 - **Aplicação Desktop Tauri 2 (`nexus-desktop.exe`):**
   - Compilada e linkada com sucesso usando Rust `1.100.1` (`x86_64-pc-windows-gnu`) + `WinLibs MinGW-w64 MSVCRT 16.2.0` + `pnpm 10.24.0`.
 

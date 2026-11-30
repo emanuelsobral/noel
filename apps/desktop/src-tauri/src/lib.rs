@@ -5,8 +5,9 @@ use nexus_core::events::{DiscoveryProgressEvent, EventSink};
 use nexus_core::logging::init_logging;
 use nexus_core::{NexusCore, NexusPaths};
 use nexus_domain::{
-    DiscoverySummary, GameCardSummary, GameDetail, LaunchStatusEvent, LibraryFilter,
-    ManualGameInput, ProviderStatusView, UpdateGameUserData,
+    ArtworkKind, DiscoverySummary, GameCardSummary, GameDetail, LaunchStatusEvent, LibraryFilter,
+    ManualGameInput, ProviderStatusView, SteamGridDbAsset, SteamGridDbGame, SteamGridDbStatus,
+    UpdateGameUserData,
 };
 use serde::Serialize;
 use tauri::http::{Response, StatusCode};
@@ -168,6 +169,114 @@ async fn open_installation_folder(
 }
 
 #[tauri::command]
+async fn get_steamgriddb_status(state: State<'_, AppState>) -> Result<SteamGridDbStatus, String> {
+    state.core.steamgriddb_status().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn set_steamgriddb_api_key(
+    state: State<'_, AppState>,
+    api_key: String,
+) -> Result<SteamGridDbStatus, String> {
+    state
+        .core
+        .set_steamgriddb_api_key(&api_key)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn delete_steamgriddb_api_key(
+    state: State<'_, AppState>,
+) -> Result<SteamGridDbStatus, String> {
+    state
+        .core
+        .delete_steamgriddb_api_key()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn search_steamgriddb_games(
+    state: State<'_, AppState>,
+    query: String,
+) -> Result<Vec<SteamGridDbGame>, String> {
+    state
+        .core
+        .search_steamgriddb_games(&query)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn resolve_steamgriddb_games_for_game(
+    state: State<'_, AppState>,
+    game_id: String,
+) -> Result<Vec<SteamGridDbGame>, String> {
+    let id = parse_uuid(&game_id)?;
+    state
+        .core
+        .resolve_steamgriddb_games_for_game(id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn list_steamgriddb_assets(
+    state: State<'_, AppState>,
+    sgdb_game_id: u64,
+    kind: ArtworkKind,
+) -> Result<Vec<SteamGridDbAsset>, String> {
+    state
+        .core
+        .list_steamgriddb_assets(sgdb_game_id, kind)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn apply_remote_artwork(
+    state: State<'_, AppState>,
+    game_id: String,
+    kind: ArtworkKind,
+    image_url: String,
+) -> Result<GameDetail, String> {
+    let id = parse_uuid(&game_id)?;
+    state
+        .core
+        .apply_remote_artwork(id, kind, &image_url)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn apply_local_artwork(
+    state: State<'_, AppState>,
+    game_id: String,
+    kind: ArtworkKind,
+    local_path: String,
+) -> Result<GameDetail, String> {
+    let id = parse_uuid(&game_id)?;
+    state
+        .core
+        .apply_local_artwork(id, kind, &local_path)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn reset_artwork(
+    state: State<'_, AppState>,
+    game_id: String,
+    kind: ArtworkKind,
+) -> Result<GameDetail, String> {
+    let id = parse_uuid(&game_id)?;
+    state
+        .core
+        .reset_artwork(id, kind)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn get_app_diagnostics(state: State<'_, AppState>) -> Result<DiagnosticsSnapshot, String> {
     let all_games = state
         .core
@@ -208,6 +317,7 @@ fn mime_for_image_path(path: &Path) -> Option<&'static str> {
         "jpg" | "jpeg" => Some("image/jpeg"),
         "png" => Some("image/png"),
         "webp" => Some("image/webp"),
+        "ico" => Some("image/x-icon"),
         _ => None,
     }
 }
@@ -245,10 +355,12 @@ pub fn run() {
                     return;
                 };
 
-                let art_path = match kind {
-                    "cover" => detail.cover_cache_path,
-                    "banner" => detail.banner_cache_path,
-                    _ => None,
+                let art_path = match ArtworkKind::from_uri_segment(kind) {
+                    Some(ArtworkKind::Cover) => detail.cover_cache_path,
+                    Some(ArtworkKind::Banner) => detail.banner_cache_path,
+                    Some(ArtworkKind::Logo) => detail.logo_cache_path,
+                    Some(ArtworkKind::Icon) => detail.icon_cache_path,
+                    None => None,
                 };
 
                 let Some(path_str) = art_path else {
@@ -277,7 +389,7 @@ pub fn run() {
                         let response = Response::builder()
                             .status(StatusCode::OK)
                             .header("Content-Type", mime)
-                            .header("Cache-Control", "public, max-age=3600")
+                            .header("Cache-Control", "no-cache")
                             .body(bytes)
                             .unwrap_or_else(|_| empty_response(StatusCode::INTERNAL_SERVER_ERROR));
                         responder.respond(response);
@@ -325,6 +437,15 @@ pub fn run() {
             cancel_discovery,
             launch_game,
             open_installation_folder,
+            get_steamgriddb_status,
+            set_steamgriddb_api_key,
+            delete_steamgriddb_api_key,
+            search_steamgriddb_games,
+            resolve_steamgriddb_games_for_game,
+            list_steamgriddb_assets,
+            apply_remote_artwork,
+            apply_local_artwork,
+            reset_artwork,
             get_app_diagnostics,
         ]);
 

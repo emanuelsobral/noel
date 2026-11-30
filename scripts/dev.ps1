@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     Starts NEXUS Gaming Hub in development mode (Tauri 2 + Vite) on Windows.
 .DESCRIPTION
