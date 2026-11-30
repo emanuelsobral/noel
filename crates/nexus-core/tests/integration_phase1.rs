@@ -137,10 +137,21 @@ async fn validates_real_local_steam_discovery_and_fts5_benchmark()
         .await?;
     let search_us = t_search.elapsed().as_micros();
 
+    let with_cover = all_games
+        .iter()
+        .filter(|g| g.cover_cache_path.is_some())
+        .count();
+    let with_banner = all_games
+        .iter()
+        .filter(|g| g.banner_cache_path.is_some())
+        .count();
+
     println!(
-        "REAL_STEAM_VALIDATION: discovered={} total_db={} volumes={:?} discovery_ms={} search_us={} terraria_hits={}",
+        "REAL_STEAM_VALIDATION: discovered={} total_db={} with_cover={} with_banner={} volumes={:?} discovery_ms={} search_us={} terraria_hits={}",
         summary.total_discovered,
         all_games.len(),
+        with_cover,
+        with_banner,
         volumes,
         disc_ms,
         search_us,
@@ -151,6 +162,16 @@ async fn validates_real_local_steam_discovery_and_fts5_benchmark()
         all_games.len() >= 30,
         "expected >= 30 real Steam games across H: and D:, got {}",
         all_games.len()
+    );
+    assert_eq!(
+        with_cover,
+        all_games.len(),
+        "expected every real Steam game to resolve a local cover"
+    );
+    assert_eq!(
+        with_banner,
+        all_games.len(),
+        "expected every real Steam game to resolve a local banner"
     );
     assert!(volumes.len() >= 2, "expected >= 2 volumes, got {volumes:?}");
     Ok(())

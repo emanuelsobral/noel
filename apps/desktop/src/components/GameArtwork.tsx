@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { providerDisplayName } from '../lib/format';
 import { buildGameArtworkUrl, isTauriRuntime } from '../lib/ipc';
@@ -31,6 +31,13 @@ export function GameArtwork({
   className = '',
 }: GameArtworkProps) {
   const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    if (gameId || hasArtwork) {
+      setFailed(false);
+    }
+  }, [gameId, hasArtwork]);
+
   const canRenderImg = hasArtwork && !failed && isTauriRuntime();
 
   if (canRenderImg) {

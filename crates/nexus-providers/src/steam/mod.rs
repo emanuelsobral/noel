@@ -164,29 +164,115 @@ impl SteamProvider {
             return (None, None);
         }
 
-        let cover_candidates = [
-            cache.join(format!("{appid}_library_600x900.jpg")),
-            cache.join(format!("{appid}_library_600x900_2x.jpg")),
-            cache.join(appid).join("library_600x900.jpg"),
-            cache.join(appid).join("library_capsule.jpg"),
-        ];
-        let banner_candidates = [
-            cache.join(format!("{appid}_library_hero.jpg")),
-            cache.join(format!("{appid}_header.jpg")),
-            cache.join(appid).join("library_hero.jpg"),
-            cache.join(appid).join("header.jpg"),
-        ];
+        let mut best_cover: Option<(u8, PathBuf)> = None;
+        let mut best_banner: Option<(u8, PathBuf)> = None;
 
-        let cover = cover_candidates
-            .into_iter()
-            .find(|p| p.is_file())
-            .map(|p| p.to_string_lossy().to_string());
-        let banner = banner_candidates
-            .into_iter()
-            .find(|p| p.is_file())
-            .map(|p| p.to_string_lossy().to_string());
+        let mut consider = |path: PathBuf| {
+            let Some(name_raw) = path.file_name().and_then(|n| n.to_str()) else {
+                return;
+            };
+            let name = name_raw.to_ascii_lowercase();
+            let is_image = name.ends_with(".jpg")
+                || name.ends_with(".jpeg")
+                || name.ends_with(".png")
+                || name.ends_with(".webp");
+            if !is_image {
+                return;
+            }
 
-        (cover, banner)
+            // Strip optional legacy `{appid}_` prefix for unified ranking
+            let stem_name = name
+                .strip_prefix(&format!("{appid}_"))
+                .unwrap_or(name.as_str());
+
+            let cover_rank = if stem_name == "library_600x900_2x.jpg" {
+                Some(100)
+            } else if stem_name == "library_600x900.jpg" {
+                Some(95)
+            } else if stem_name == "library_capsule_2x.jpg" {
+                Some(90)
+            } else if stem_name == "library_capsule.jpg" {
+                Some(85)
+            } else if stem_name.starts_with("library_600x900")
+                || stem_name.starts_with("library_capsule")
+            {
+                Some(80)
+            } else if stem_name == "library_header.jpg" || stem_name == "header.jpg" {
+                Some(30)
+            } else {
+                None
+            };
+
+            if let Some(rank) = cover_rank
+                && best_cover.as_ref().is_none_or(|(cur, _)| rank > *cur)
+            {
+                best_cover = Some((rank, path.clone()));
+            }
+
+            let banner_rank = if stem_name == "library_hero.jpg" {
+                Some(100)
+            } else if stem_name == "library_hero_2x.jpg" {
+                Some(95)
+            } else if stem_name.starts_with("library_hero") && !stem_name.contains("blur") {
+                Some(90)
+            } else if stem_name == "library_header.jpg" {
+                Some(75)
+            } else if stem_name == "header.jpg" {
+                Some(70)
+            } else if stem_name.starts_with("library_header") || stem_name.starts_with("header") {
+                Some(60)
+            } else {
+                None
+            };
+
+            if let Some(rank) = banner_rank
+                && best_banner.as_ref().is_none_or(|(cur, _)| rank > *cur)
+            {
+                best_banner = Some((rank, path));
+            }
+        };
+
+        // 1. Legacy flat layout directly inside `appcache/librarycache/{appid}_*.jpg`
+        for flat_name in [
+            format!("{appid}_library_600x900_2x.jpg"),
+            format!("{appid}_library_600x900.jpg"),
+            format!("{appid}_library_capsule.jpg"),
+            format!("{appid}_library_hero.jpg"),
+            format!("{appid}_library_header.jpg"),
+            format!("{appid}_header.jpg"),
+        ] {
+            let candidate = cache.join(flat_name);
+            if candidate.is_file() {
+                consider(candidate);
+            }
+        }
+
+        // 2. Modern Steam layout: `appcache/librarycache/{appid}/...` and 1-level `{hash}/...` subdirs
+        let app_dir = cache.join(appid);
+        if app_dir.is_dir()
+            && let Ok(entries) = std::fs::read_dir(&app_dir)
+        {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.is_file() {
+                    consider(p);
+                } else if p.is_dir()
+                    && let Ok(sub_entries) = std::fs::read_dir(&p)
+                {
+                    for sub in sub_entries.flatten() {
+                        let sp = sub.path();
+                        if sp.is_file() {
+                            consider(sp);
+                        }
+                    }
+                }
+            }
+        }
+
+        (
+            best_cover.map(|(_, p)| p.to_string_lossy().to_string()),
+            best_banner.map(|(_, p)| p.to_string_lossy().to_string()),
+        )
     }
 
     fn parse_acf_file(
@@ -546,6 +632,34 @@ mod tests {
             items
                 .iter()
                 .any(|g| g.external_id == "1623730" && g.title == "Palworld")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn resolves_modern_steam_hashed_librarycache_artwork() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let dir = TempDir::new()?;
+        let root = dir.path().join("Steam");
+        let app_cache = root.join("appcache").join("librarycache").join("1030300");
+        let hash_cover = app_cache.join("93637c34351160eaa7d7ff0cce69cb4312abb819");
+        let hash_hero = app_cache.join("70d7e70ae2fd0f8a46661d4a425cd84479dc7a61");
+        std::fs::create_dir_all(&hash_cover)?;
+        std::fs::create_dir_all(&hash_hero)?;
+        std::fs::write(hash_cover.join("library_capsule.jpg"), b"jpg")?;
+        std::fs::write(hash_hero.join("library_hero_blur.jpg"), b"jpg")?;
+        std::fs::write(hash_hero.join("library_hero.jpg"), b"jpg")?;
+
+        let (cover, banner) = SteamProvider::resolve_local_steam_art(&root, "1030300");
+        assert!(
+            cover
+                .as_deref()
+                .is_some_and(|p| p.ends_with("library_capsule.jpg"))
+        );
+        assert!(
+            banner
+                .as_deref()
+                .is_some_and(|p| p.ends_with("library_hero.jpg"))
         );
         Ok(())
     }
