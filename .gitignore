@@ -1,0 +1,40 @@
+# Rust / Cargo
+/target/
+**/target/
+**/*.rs.bk
+*.pdb
+
+# Node / pnpm / Frontend
+node_modules/
+dist/
+build/
+.vite/
+*.tsbuildinfo
+coverage/
+playwright-report/
+test-results/
+
+# Tauri / Bundles
+apps/desktop/src-tauri/gen/schemas/
+apps/desktop/src-tauri/target/
+
+# SQLite / Dados Locais / Logs / Backups
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.log
+
+# Ambiente e Segredos (nunca commitar)
+.env
+.env.*
+!.env.example
+
+# OS / IDEs
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

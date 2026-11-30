@@ -1,0 +1,75 @@
+# PERFORMANCE.md — Metas de Desempenho, Medições e Modos de Execução
+
+**Versão:** 2.0 (Fase 0 — Baseline de Engenharia de Desempenho)
+
+---
+
+## 1. Metas Mensuráveis (SLOs Alvo)
+
+> **Regra de honestidade:** Nenhuma meta abaixo é um resultado já obtido. Todas serão medidas empiricamente na máquina real a partir da Fase 1 e registradas na tabela de histórico de benchmarks antes e depois de otimizações.
+
+| Métrica | Meta Alvo | Condição de Medição |
+|---|---|---|
+| **Cold Start (até biblioteca interativa)** | `≤ 3,0 s` | Banco local populado (37+ jogos reais e fixture de 5.000 jogos), SSD NVMe |
+| **Warm Start (da bandeja)** | `≤ 300 ms` | Janela oculta em memória ou restauração rápida |
+| **Busca local FTS5 + renderização** | `≤ 50 ms` (p95) | Dataset de 5.000 jogos no SQLite FTS5 |
+| **Scroll da biblioteca (5.000+ jogos)** | `60 fps` estáveis (`< 16,6 ms/frame`) | Grade virtualizada via `@tanstack/react-virtual`, capas em cache local |
+| **Descoberta incremental local (Steam)** | `≤ 500 ms` | 37 manifestos ACF em `H:` e `D:` |
+| **CPU em repouso (Desktop Mode)** | `< 1%` médio | Sem sincronização ativa |
+| **CPU em Game Mode** | `< 0,5%` médio | Monitoramento passivo de sessão no núcleo Rust |
+| **Memória — Processo Rust (`nexus.exe`)** | `≤ 45 MB` em repouso / `≤ 35 MB` em Game Mode | Medição real via Working Set / Private Bytes |
+| **Memória — Processos WebView2** | `≤ 180 MB` em Desktop Mode | Medição agregada separada de todos os subprocessos `msedgewebview2.exe` filhos |
+
+---
+
+## 2. Metodologia de Medição Real
+
+A partir da Fase 1, todas as medições devem reportar **separadamente**:
+
+1. **Processo Rust principal** (Private Bytes, Working Set, CPU %).
+2. **Processos WebView2 filhos** (soma de Private Bytes, Working Set, CPU % e GPU %).
+3. **Consumo total combinado** (Rust + WebView2).
+4. **Tempos instrumentados via `tracing`:**
+   - `startup.db_init_ms`
+   - `startup.ipc_ready_ms`
+   - `startup.first_render_ms`
+   - `discovery.total_ms` e por provedor (`discovery.provider.<id>_ms`)
+   - `query.library_search_ms`
+   - `storage.scan_dir_ms`
+
+### Tabela de Baseline (A ser preenchida a partir da Fase 1)
+
+| Data | Fase / Commit | Dataset | Cold Start | Busca FTS5 (p95) | Rust RAM | WebView2 RAM | CPU Repouso | CPU Game Mode |
+|---|---|---|---|---|---|---|---|---|
+| `2026-11-30` | Fase 0 (docs) | N/A | *Pendente Fase 1* | *Pendente Fase 1* | *Pendente Fase 1* | *Pendente Fase 1* | *Pendente Fase 1* | *Pendente Fase 1* |
+
+---
+
+## 3. Estratégias Arquiteturais de Desempenho
+
+### 3.1. Backend Rust
+- **SQLite otimizado:** WAL ativado, índices compostos em `(is_hidden, is_favorite, sort_title)`, `(provider_id, external_id)` e índice FTS5 (`games_fts`) sincronizado por triggers/repositório.
+- **I/O estruturado sem scan cego:** descoberta lê apenas manifestos e chaves de registro; medição recursiva de pastas (`walkdir`) acontece exclusivamente de forma assíncrona, com cache de tamanho + `CancellationToken` na Central de Armazenamento (Fase 5).
+- **Concorrência controlada:** `tokio::sync::Semaphore` limita tarefas simultâneas de disco e rede para evitar saturação de I/O durante a inicialização.
+- **Cache de imagens em disco:** capas redimensionadas para resolução exata de exibição (ex.: `300x450` / `600x900` em WebP) com limite configurável de tamanho em disco e política LRU.
+
+### 3.2. Frontend React
+- **Virtualização obrigatória:** biblioteca renderiza apenas as linhas/colunas visíveis no viewport via `@tanstack/react-virtual` (suporte fluido a 5.000–20.000 jogos).
+- **Consultas paginadas/enxutas:** a listagem da biblioteca recebe um DTO leve (`GameCardSummary`), carregando descrições longas, sessões, DLCs e conquistas apenas na Página Individual do Jogo.
+- **Lazy loading e decoding assíncrono:** `loading="lazy"` + `decoding="async"` nas capas servidas do cache local.
+
+---
+
+## 4. NEXUS Game Mode e Sleep Mode (Fase 6)
+
+O único propósito do Game Mode é **reduzir a pegada do próprio NEXUS** enquanto você joga:
+
+| Comportamento | Desktop Mode | Game Mode (jogo ativo) | Sleep Mode (ocioso na bandeja) |
+|---|---|---|---|
+| Animações e transições UI | Ativas (discretas) | **Pausadas** | **Pausadas** |
+| Sincronizações periódicas / downloads de arte | Ativas | **Adiadas até fim da sessão** | **Intervalo reduzido** |
+| Notificações não críticas | Ativas | **Silenciadas** (exceto conquista se configurada) | **Silenciadas** |
+| Janela WebView2 | Visível | **Ocultável / minimizável** (opcional) | **Oculta** |
+| Monitor de sessão Rust | Baixa cadência | **Ativo (cadência leve ~2–5s, não invasivo)** | **Cadência mínima** |
+
+**Limites estritos:** o NEXUS **nunca** altera prioridade de processos do jogo, afinidade de CPU, planos de energia, serviços do Windows ou configurações de GPU, e **nunca** faz promessas de ganho de FPS.

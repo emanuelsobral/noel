@@ -1,0 +1,78 @@
+# ROADMAP.md — Plano Progressivo de Implementação
+
+**Versão:** 2.0 (Atualizado ao encerrar Fase 0 — `2026-11-30`)
+
+---
+
+## Visão Geral das Fases
+
+| Fase | Nome | Status | Foco Principal |
+|---|---|---|---|
+| **Fase 0** | Investigação e Arquitetura | **Concluída (Aguardando Revisão)** | Inspeção real dos 13 launchers, ferramentas, matriz de capacidades, arquitetura, modelo de dados, ADRs e plano da Fase 1 |
+| **Fase 1** | Fundação Funcional (MVP) | **Planejada (Próxima)** | Workspace Rust + Tauri 2 + React/TS, Design System, SQLite/SQLx/FTS5, IPC tipado, Provider Registry, Discovery Engine, Steam real + Manual Provider, Biblioteca virtualizada, Detalhes do Jogo, Launch Engine inicial |
+| **Fase 2A** | Epic Games e GOG Galaxy | Pendente | Epic (64-bit + regressão falso negativo + `.item`), GOG (`galaxy-2.0.db` anti-duplicação), deduplicação multiplataforma |
+| **Fase 2B** | Descoberta Local Especializada | Pendente | Hydra (organização local), GameWave (catálogo ≠ instalado + isolamento web), Horizon (instâncias Minecraft), Hytale (manifest + saves/mods read-only) |
+| **Fase 2C** | Amazon Games | Pendente | Descoberta, SQLite local, protocolo `amazon-games://`, distinção de resgates externos |
+| **Fase 2D** | Ecossistemas de Distribuidoras | Pendente | EA App, Ubisoft Connect, Rockstar Games Launcher (identificação multifatorial + dependências cruzadas Steam/Epic) |
+| **Fase 2E** | Battle.net | Pendente | `product.db` + `Battle.net.config` + `.build.info`/`.flavor.info` (WoW `wowf` real), edições/flavors, lançamento `battlenet://` |
+| **Fase 2F** | Xbox / Microsoft Store | Pendente | WinRT `PackageManager` + `GamingServices` registry + `XboxGames` (sem mexer em ACLs `WindowsApps`), lançamento via AUMID |
+| **Fase 3** | Contas e Bibliotecas Completas | Pendente | OAuth2/PKCE (navegador padrão + Credential Manager), Steam Web API (jogos não instalados), GOG OAuth, Sync Manager com backoff/rate limits, Central de Integrações completa |
+| **Fase 4** | Conquistas e Sessões | Pendente | Central Universal de Conquistas (Steam primeiro + demais viáveis), Session Monitor Rust não invasivo, reconciliação de horas, Estatísticas ECharts, Perfil Gamer, Notificações |
+| **Fase 5** | Organização Avançada | Pendente | Backlog, Coleções manuais/automáticas, Sorteador determinístico, Tags, Wishlist, Metadata Engine + cache de capas/artes customizáveis, DLCs, Central de Armazenamento, Export/Backup JSON/SQLite |
+| **Fase 6** | Experiência Premium | Pendente | Console Mode (XInput + foco direcional), Game Mode + Sleep Mode, Bandeja do Windows, Personalização avançada, NEXUS Wrapped, Gamificação opcional desativável |
+| **Fase 7** | Distribuição e Benchmarks | Pendente | Build de produção, instalador NSIS, estratégia de assinatura (honesta se sem certificado), Central de Diagnósticos completa, benchmarks reais Rust vs WebView2 |
+| **Fase 8** | Ecossistema e Expansões | Pendente | Avaliação individual: Saves/backup de mundos Hytale, Ofertas/ITAD, Biblioteca de consoles (manual), Emuladores, Mods, Custom Provider Engine avançado, Discord Rich Presence, SDK |
+
+---
+
+## Plano Detalhado da FASE 1 — Fundação Funcional (MVP)
+
+### Pré-requisitos de Ambiente (antes do primeiro `cargo build` / `pnpm install`)
+1. Autorização do usuário para configurar **MSVC Build Tools + `stable-x86_64-pc-windows-msvc`** (ou decisão explícita pelo caminho temporário GNU — ver [ADR-0002](docs/decisions/ADR-0002-windows-toolchain-msvc-vs-gnu.md)).
+2. Autorização do usuário para ativar **pnpm** via `corepack enable && corepack prepare pnpm@latest --activate`.
+3. Opcional recomendado: instalar `cargo-audit` para o gate de segurança.
+
+### Escopo Fechado do MVP da Fase 1
+
+#### Bloco 1.1 — Scaffolding e Infraestrutura Base
+- Inicializar Cargo Workspace na raiz (`crates/nexus-domain`, `crates/nexus-database`, `crates/nexus-providers`, `crates/nexus-core`, `apps/desktop/src-tauri`).
+- Inicializar frontend em `apps/desktop` com **pnpm**, React, TypeScript (`strict`), Vite, Tailwind CSS v4, Biome, Vitest, Lucide Icons, React Router, Zustand, TanStack Query, TanStack Virtual.
+- Configurar `tracing` + `tracing-appender` com logs rotativos sanitizados em `%LOCALAPPDATA%\NEXUS\logs\`.
+- Configurar capabilities restritivas do Tauri 2 e CSP (`SECURITY.md`).
+
+#### Bloco 1.2 — Domínio e Banco de Dados SQLite/SQLx
+- Implementar modelo de domínio em `nexus-domain`: `Game`, `GameEdition`, `ProviderGame`, `Installation`, `LaunchTarget`, `LauncherDependency`, `ProviderDescriptor`, `CapabilityStatus`, `BacklogStatus`, `GameKind`, erros tipados (`thiserror`).
+- Implementar `nexus-database`: inicialização do SQLite em `%LOCALAPPDATA%\NEXUS\data\nexus.db` (WAL, `foreign_keys = ON`), migration `0001_initial_schema.sql` + índice FTS5 (`games_fts`) + repositórios com testes completos em memória/tempfile.
+
+#### Bloco 1.3 — Provider Registry, Discovery Engine, Steam Real e Manual Provider
+- Implementar `ProviderRegistry` e trait `GameProvider` em `nexus-providers`.
+- Implementar **Steam Provider (Local/Offline)**:
+  - Detecção via `HKCU`/`HKLM`/`steam://` (sem caminhos hardcoded).
+  - Parser VDF/ACF puro para `libraryfolders.vdf` e `appmanifest_*.acf` (com fixtures anonimizadas + validação real nas 2 bibliotecas `H:\Games\Steam` e `D:\SteamLibrary`, 37 jogos).
+  - Resolução de `LaunchTarget` via `steam://rungameid/<appid>` e leitura somente leitura de capas locais já cacheadas pela Steam (`appcache/librarycache`) quando existentes (zero requisições de rede obrigatórias na Fase 1).
+- Implementar **Manual Provider**:
+  - Cadastro de executável/atalho local com validação estrita de caminho, diretório de trabalho, argumentos estruturados (`Vec<String>`) e plataforma de origem.
+- Implementar **Discovery Engine v1**:
+  - Execução assíncrona com `CancellationToken`, timeout por provedor, eventos de progresso tipados e importação idempotente que preserva edições/status/favoritos do usuário.
+  - Registrar também os detectores passivos (ou metadata de status "Planejado/Não implementado") no painel de Integrações de forma 100% honesta (sem fingir suporte onde ainda não há adaptador).
+
+#### Bloco 1.4 — NEXUS Launch Engine v1
+- Implementar resolução de `Game → Installation → LaunchTarget` validado no backend por UUID.
+- Execução segura via protocolo registrado (`steam://rungameid/...`) ou `Command::new(exe).args(allowed_args)` para jogos manuais (sem `cmd.exe`).
+- Máquina de estados observáveis emitida via eventos Tauri (`Preparing → ValidatingInstallation → StartingGame → Running/UnknownState → Ended/Failed`).
+
+#### Bloco 1.5 — Interface Desktop Premium (Design System v1)
+- Aplicar tokens de cor, tipografia (`Plus Jakarta Sans` + `Inter`), sidebar recolhível, barra superior com busca global (`Ctrl+K`) e acessibilidade (`DESIGN_SYSTEM.md`).
+- **Biblioteca Universal:** grade de capas virtualizada (`@tanstack/react-virtual`) + lista compacta, pesquisa instantânea via FTS5, filtros (plataforma, instalados, favoritos, status de backlog), ordenação, favoritos e ocultação persistidos no SQLite.
+- **Página Individual do Jogo:** banner/capa (ou fallback tipográfico limpo), plataforma, caminho de instalação, tamanho em disco, status de backlog editável, favorito, notas pessoais persistidas, botões `Jogar` e `Abrir pasta do jogo` (validado no backend).
+- **Modal/Fluxo "Adicionar Jogo Manual":** formulário validado com seleção segura de executável.
+- **Página Integrações v1:** estado real da Steam e Manual Provider + visão transparente dos provedores das fases seguintes.
+
+### Critérios Objetivos de Aceitação da Fase 1
+1. O aplicativo compila e abre no Windows x64 como app Tauri 2 nativo sem erros de console ou violações CSP.
+2. A descoberta detecta automaticamente a Steam real na máquina e importa as bibliotecas `H:\Games\Steam` e `D:\SteamLibrary` (37 jogos reais esperados) de forma idempotente (executar duas vezes não cria duplicatas).
+3. É possível cadastrar um jogo manualmente, editá-lo (status, favorito, notas), reiniciar o aplicativo e ver todos os dados preservados no SQLite.
+4. A pesquisa FTS5 e os filtros combinados respondem instantaneamente; teste automatizado de virtualização comprova renderização fluida com 5.000 itens.
+5. O Launch Engine valida o alvo no backend e dispara inicialização autorizada (teste real de lançamento mediante autorização do usuário; testes automatizados validam toda a resolução e bloqueio de entradas inválidas).
+6. Todos os Quality Gates passam: `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`, `tsc --noEmit`, `biome check`, `vitest run` e build de produção.
+7. Primeira medição real de desempenho (Cold Start, Rust RAM, WebView2 RAM, tempo de descoberta Steam e busca FTS5) registrada em `PERFORMANCE.md`.
