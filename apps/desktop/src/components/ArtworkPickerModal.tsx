@@ -46,6 +46,7 @@ export function ArtworkPickerModal({ open, game, onClose }: ArtworkPickerModalPr
   const bumpArtworkRevision = useUiStore((s) => s.bumpArtworkRevision);
 
   const [activeKind, setActiveKind] = useState<ArtworkKind>('cover');
+  const [mediaFilter, setMediaFilter] = useState<'all' | 'static' | 'animated'>('all');
   const [searchInput, setSearchInput] = useState(game.canonical_title);
   const [gamesList, setGamesList] = useState<SteamGridDbGame[]>([]);
   const [selectedSgdbGame, setSelectedSgdbGame] = useState<SteamGridDbGame | null>(null);
@@ -101,8 +102,9 @@ export function ArtworkPickerModal({ open, game, onClose }: ArtworkPickerModalPr
   });
 
   const assetsQuery = useQuery({
-    queryKey: ['steamgriddb-assets', selectedSgdbGame?.id, activeKind],
-    queryFn: () => nexusApi.listSteamGridDbAssets(selectedSgdbGame?.id ?? 0, activeKind),
+    queryKey: ['steamgriddb-assets', selectedSgdbGame?.id, activeKind, mediaFilter],
+    queryFn: () =>
+      nexusApi.listSteamGridDbAssets(selectedSgdbGame?.id ?? 0, activeKind, mediaFilter),
     enabled: open && isConfigured && Boolean(selectedSgdbGame),
     staleTime: 60_000,
   });
@@ -320,6 +322,32 @@ export function ArtworkPickerModal({ open, game, onClose }: ArtworkPickerModalPr
                     className="w-full rounded-lg border border-[#232B3D] bg-[#090B10] py-2 pl-9 pr-3 text-xs text-[#EEF2FA] placeholder:text-[#5B6780] focus:border-[#4C82FF] focus:outline-none"
                   />
                 </div>
+                <fieldset
+                  aria-label="Tipo de movimento das artes"
+                  className="inline-flex rounded-lg border border-[#232B3D] bg-[#090B10] p-0.5 text-xs"
+                >
+                  {(
+                    [
+                      ['all', 'Todas'],
+                      ['static', 'Estáticas'],
+                      ['animated', 'Animadas'],
+                    ] as const
+                  ).map(([val, label]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      aria-pressed={mediaFilter === val}
+                      onClick={() => setMediaFilter(val)}
+                      className={`rounded-md px-2.5 py-1.5 font-medium transition-colors ${
+                        mediaFilter === val
+                          ? 'bg-[#232B3D] text-[#EEF2FA]'
+                          : 'text-[#94A0B8] hover:text-[#EEF2FA]'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </fieldset>
                 <button
                   type="submit"
                   disabled={searchMutation.isPending}
@@ -372,6 +400,18 @@ export function ArtworkPickerModal({ open, game, onClose }: ArtworkPickerModalPr
                   <div className={`grid gap-3.5 ${gridColsClass}`}>
                     {assets.map((asset) => {
                       const isApplying = applyingAssetId === asset.id;
+                      const isWebm =
+                        asset.mime === 'video/webm' ||
+                        asset.url.toLowerCase().endsWith('.webm') ||
+                        asset.thumb.toLowerCase().endsWith('.webm');
+                      const isAnimatedPreview =
+                        isWebm ||
+                        asset.mime === 'image/webp' ||
+                        asset.mime === 'image/gif' ||
+                        asset.url.toLowerCase().endsWith('.webp');
+                      const previewSrc =
+                        mediaFilter === 'animated' && !isWebm ? asset.url : asset.thumb;
+
                       return (
                         <button
                           key={asset.id}
@@ -383,17 +423,41 @@ export function ArtworkPickerModal({ open, game, onClose }: ArtworkPickerModalPr
                           <div
                             className={`relative w-full overflow-hidden bg-[#141925] ${activeTab.aspectClass}`}
                           >
-                            <img
-                              src={asset.thumb}
-                              alt={`${activeTab.label} ${asset.width}x${asset.height}`}
-                              loading="lazy"
-                              decoding="async"
-                              className={`h-full w-full ${
-                                activeKind === 'logo' || activeKind === 'icon'
-                                  ? 'object-contain p-3'
-                                  : 'object-cover'
-                              }`}
-                            />
+                            {isWebm ? (
+                              <video
+                                src={
+                                  asset.thumb.toLowerCase().endsWith('.webm')
+                                    ? asset.thumb
+                                    : asset.url
+                                }
+                                autoPlay
+                                loop
+                                muted
+                                playsInline
+                                className={`h-full w-full ${
+                                  activeKind === 'logo' || activeKind === 'icon'
+                                    ? 'object-contain p-3'
+                                    : 'object-cover'
+                                }`}
+                              />
+                            ) : (
+                              <img
+                                src={previewSrc}
+                                alt={`${activeTab.label} ${asset.width}x${asset.height}`}
+                                loading="lazy"
+                                decoding="async"
+                                className={`h-full w-full ${
+                                  activeKind === 'logo' || activeKind === 'icon'
+                                    ? 'object-contain p-3'
+                                    : 'object-cover'
+                                }`}
+                              />
+                            )}
+                            {isAnimatedPreview && (
+                              <span className="absolute left-2 top-2 rounded bg-[#8B6BFF]/90 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                                Animada
+                              </span>
+                            )}
                             {isApplying && (
                               <div className="absolute inset-0 flex items-center justify-center bg-black/70">
                                 <Loader2 className="h-5 w-5 animate-spin text-[#4C82FF]" />

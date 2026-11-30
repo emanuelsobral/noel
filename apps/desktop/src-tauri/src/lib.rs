@@ -224,10 +224,11 @@ async fn list_steamgriddb_assets(
     state: State<'_, AppState>,
     sgdb_game_id: u64,
     kind: ArtworkKind,
+    media_filter: Option<String>,
 ) -> Result<Vec<SteamGridDbAsset>, String> {
     state
         .core
-        .list_steamgriddb_assets(sgdb_game_id, kind)
+        .list_steamgriddb_assets(sgdb_game_id, kind, media_filter.as_deref())
         .await
         .map_err(|e| e.to_string())
 }
@@ -317,7 +318,9 @@ fn mime_for_image_path(path: &Path) -> Option<&'static str> {
         "jpg" | "jpeg" => Some("image/jpeg"),
         "png" => Some("image/png"),
         "webp" => Some("image/webp"),
+        "gif" => Some("image/gif"),
         "ico" => Some("image/x-icon"),
+        "webm" => Some("video/webm"),
         _ => None,
     }
 }
@@ -374,7 +377,7 @@ pub fn run() {
                     return;
                 };
 
-                const MAX_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
+                const MAX_IMAGE_BYTES: u64 = 25 * 1024 * 1024;
                 let Ok(meta) = tokio::fs::metadata(path).await else {
                     responder.respond(empty_response(StatusCode::NOT_FOUND));
                     return;

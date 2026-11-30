@@ -190,19 +190,20 @@ pub fn validate_steamgriddb_asset_url(raw: &str) -> Result<String, DomainError> 
     Ok(parsed.to_string())
 }
 
-/// Validates image file bytes by magic header and returns the safe canonical extension.
+/// Validates image/animated artwork bytes by magic header and returns the safe canonical extension.
+/// Supports static and animated formats: PNG/APNG, JPEG, WebP (static/animated), GIF, ICO, WebM.
 pub fn detect_valid_image_extension(bytes: &[u8]) -> Result<&'static str, DomainError> {
-    const MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024;
+    const MAX_IMAGE_BYTES: usize = 25 * 1024 * 1024;
     if bytes.is_empty() {
         return Err(DomainError::Validation("arquivo de imagem vazio".into()));
     }
     if bytes.len() > MAX_IMAGE_BYTES {
         return Err(DomainError::Validation(
-            "imagem excede o limite máximo permitido de 10 MB".into(),
+            "arte excede o limite máximo permitido de 25 MB".into(),
         ));
     }
 
-    // PNG: 89 50 4E 47 0D 0A 1A 0A
+    // PNG / APNG: 89 50 4E 47 0D 0A 1A 0A
     if bytes.len() >= 8 && bytes[..8] == [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A] {
         return Ok("png");
     }
@@ -210,17 +211,25 @@ pub fn detect_valid_image_extension(bytes: &[u8]) -> Result<&'static str, Domain
     if bytes.len() >= 3 && bytes[..3] == [0xFF, 0xD8, 0xFF] {
         return Ok("jpg");
     }
-    // WebP: RIFF....WEBP
+    // WebP (static or animated): RIFF....WEBP
     if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
         return Ok("webp");
+    }
+    // GIF: GIF87a or GIF89a
+    if bytes.len() >= 6 && (&bytes[..6] == b"GIF87a" || &bytes[..6] == b"GIF89a") {
+        return Ok("gif");
     }
     // ICO: 00 00 01 00
     if bytes.len() >= 4 && bytes[..4] == [0x00, 0x00, 0x01, 0x00] {
         return Ok("ico");
     }
+    // WebM (EBML header): 1A 45 DF A3
+    if bytes.len() >= 4 && bytes[..4] == [0x1A, 0x45, 0xDF, 0xA3] {
+        return Ok("webm");
+    }
 
     Err(DomainError::Validation(
-        "formato de imagem não suportado (use PNG, JPEG, WebP ou ICO)".into(),
+        "formato de arte não suportado (use PNG/APNG, JPEG, WebP, GIF, ICO ou WebM)".into(),
     ))
 }
 
@@ -317,6 +326,14 @@ mod tests {
         assert_eq!(
             detect_valid_image_extension(&[0x00, 0x00, 0x01, 0x00, 0x01, 0x00]).ok(),
             Some("ico")
+        );
+        assert_eq!(
+            detect_valid_image_extension(b"GIF89a\x01\x00").ok(),
+            Some("gif")
+        );
+        assert_eq!(
+            detect_valid_image_extension(&[0x1A, 0x45, 0xDF, 0xA3, 0x01]).ok(),
+            Some("webm")
         );
         assert!(detect_valid_image_extension(b"<svg>not allowed</svg>").is_err());
     }

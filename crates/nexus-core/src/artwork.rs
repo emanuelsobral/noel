@@ -17,7 +17,8 @@ use crate::paths::NexusPaths;
 const SGDB_SERVICE_NAME: &str = "com.nexus.gaminghub.steamgriddb";
 const SGDB_ACCOUNT_NAME: &str = "api_key";
 const SGDB_BASE_URL: &str = "https://www.steamgriddb.com/api/v2";
-const MAX_ARTWORK_BYTES: u64 = 10 * 1024 * 1024;
+const MAX_ARTWORK_BYTES: u64 = 25 * 1024 * 1024;
+const CACHE_EXTENSIONS: &[&str] = &["png", "jpg", "webp", "gif", "ico", "webm"];
 
 #[derive(Debug, Deserialize)]
 struct SgdbEnvelope<T> {
@@ -261,25 +262,31 @@ impl ArtworkService {
         &self,
         sgdb_game_id: u64,
         kind: ArtworkKind,
+        media_filter: Option<&str>,
     ) -> Result<Vec<SteamGridDbAsset>, CoreError> {
         let key = self.require_api_key()?;
+        let types_param = match media_filter.unwrap_or("all") {
+            "static" => "static",
+            "animated" => "animated",
+            _ => "static,animated",
+        };
         let url = match kind {
             ArtworkKind::Cover => format!(
-                "{SGDB_BASE_URL}/grids/game/{sgdb_game_id}?dimensions=600x900,342x482,660x930&types=static&nsfw=false&limit=36"
+                "{SGDB_BASE_URL}/grids/game/{sgdb_game_id}?dimensions=600x900,342x482,660x930&types={types_param}&nsfw=false&limit=48"
             ),
             ArtworkKind::Banner => {
                 format!(
-                    "{SGDB_BASE_URL}/heroes/game/{sgdb_game_id}?types=static&nsfw=false&limit=36"
+                    "{SGDB_BASE_URL}/heroes/game/{sgdb_game_id}?types={types_param}&nsfw=false&limit=48"
                 )
             }
             ArtworkKind::Logo => {
                 format!(
-                    "{SGDB_BASE_URL}/logos/game/{sgdb_game_id}?types=static&nsfw=false&limit=36"
+                    "{SGDB_BASE_URL}/logos/game/{sgdb_game_id}?types={types_param}&nsfw=false&limit=48"
                 )
             }
             ArtworkKind::Icon => {
                 format!(
-                    "{SGDB_BASE_URL}/icons/game/{sgdb_game_id}?types=static&nsfw=false&limit=36"
+                    "{SGDB_BASE_URL}/icons/game/{sgdb_game_id}?types={types_param}&nsfw=false&limit=48"
                 )
             }
         };
@@ -368,7 +375,7 @@ impl ArtworkService {
         std::fs::create_dir_all(dir)?;
 
         // Clean up any prior extension for the same game/slot to keep cache tidy
-        for old_ext in ["png", "jpg", "webp", "ico"] {
+        for old_ext in CACHE_EXTENSIONS {
             let old = dir.join(format!("{game_id}.{old_ext}"));
             if old.exists() {
                 let _ = std::fs::remove_file(old);
@@ -409,7 +416,7 @@ impl ArtworkService {
             && len > MAX_ARTWORK_BYTES
         {
             return Err(CoreError::Artwork(
-                "arte remota excede limite seguro de 10 MB".into(),
+                "arte remota excede limite seguro de 25 MB".into(),
             ));
         }
 
@@ -447,7 +454,7 @@ impl ArtworkService {
         let meta = std::fs::metadata(src)?;
         if meta.len() > MAX_ARTWORK_BYTES {
             return Err(CoreError::Artwork(
-                "arquivo de imagem excede o limite máximo de 10 MB".into(),
+                "arquivo de arte excede o limite máximo de 25 MB".into(),
             ));
         }
 
@@ -470,7 +477,7 @@ impl ArtworkService {
         kind: ArtworkKind,
     ) -> Result<GameDetail, CoreError> {
         let dir = self.cache_dir_for(kind);
-        for ext in ["png", "jpg", "webp", "ico"] {
+        for ext in CACHE_EXTENSIONS {
             let candidate = dir.join(format!("{game_id}.{ext}"));
             if candidate.is_file() {
                 let _ = std::fs::remove_file(candidate);

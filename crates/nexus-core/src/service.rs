@@ -181,9 +181,10 @@ impl NexusCore {
         &self,
         sgdb_game_id: u64,
         kind: ArtworkKind,
+        media_filter: Option<&str>,
     ) -> Result<Vec<SteamGridDbAsset>, CoreError> {
         self.artwork
-            .list_steamgriddb_assets(sgdb_game_id, kind)
+            .list_steamgriddb_assets(sgdb_game_id, kind, media_filter)
             .await
     }
 

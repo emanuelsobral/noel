@@ -10,6 +10,7 @@ interface GameArtworkProps {
   title: string;
   providerId: string | null;
   hasArtwork: boolean;
+  artworkPath?: string | null;
   kind: ArtworkKind;
   className?: string;
 }
@@ -29,6 +30,7 @@ export function GameArtwork({
   title,
   providerId,
   hasArtwork,
+  artworkPath,
   kind,
   className = '',
 }: GameArtworkProps) {
@@ -41,13 +43,31 @@ export function GameArtwork({
     }
   }, [gameId, hasArtwork, artworkRevision]);
 
-  const canRenderImg = hasArtwork && !failed && isTauriRuntime();
+  const canRenderMedia = hasArtwork && !failed && isTauriRuntime();
+  const isVideo = Boolean(artworkPath?.toLowerCase().endsWith('.webm'));
 
-  if (canRenderImg) {
+  if (canRenderMedia) {
     const objectClass = kind === 'logo' || kind === 'icon' ? 'object-contain' : 'object-cover';
+    const src = buildGameArtworkUrl(gameId, kind, artworkRevision);
+
+    if (isVideo) {
+      return (
+        <video
+          src={src}
+          aria-label={`Arte animada de ${title}`}
+          autoPlay
+          loop
+          muted
+          playsInline
+          onError={() => setFailed(true)}
+          className={`h-full w-full ${objectClass} ${className}`}
+        />
+      );
+    }
+
     return (
       <img
-        src={buildGameArtworkUrl(gameId, kind, artworkRevision)}
+        src={src}
         alt={`Arte de ${title}`}
         loading="lazy"
         decoding="async"

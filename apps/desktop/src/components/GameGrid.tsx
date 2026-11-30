@@ -191,6 +191,7 @@ export function GameGrid({ games, viewMode, onQuickLaunch, onToggleFavorite }: G
                         title={game.canonical_title}
                         providerId={game.primary_provider_id}
                         hasArtwork={Boolean(game.cover_cache_path)}
+                        artworkPath={game.cover_cache_path}
                         kind="cover"
                         className="transition-transform duration-200 group-hover:scale-[1.03]"
                       />

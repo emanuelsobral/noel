@@ -156,6 +156,7 @@ export function GameDetailPage() {
           title={game.canonical_title}
           providerId={game.preferred_provider_id}
           hasArtwork={Boolean(game.banner_cache_path)}
+          artworkPath={game.banner_cache_path}
           kind="banner"
           className="opacity-55"
         />
@@ -180,6 +181,7 @@ export function GameDetailPage() {
                 title={game.canonical_title}
                 providerId={game.preferred_provider_id}
                 hasArtwork={Boolean(game.cover_cache_path)}
+                artworkPath={game.cover_cache_path}
                 kind="cover"
               />
             </div>
@@ -193,6 +195,7 @@ export function GameDetailPage() {
                       title={game.canonical_title}
                       providerId={game.preferred_provider_id}
                       hasArtwork={Boolean(game.icon_cache_path)}
+                      artworkPath={game.icon_cache_path}
                       kind="icon"
                     />
                   </div>
@@ -219,6 +222,7 @@ export function GameDetailPage() {
                     title={game.canonical_title}
                     providerId={game.preferred_provider_id}
                     hasArtwork={Boolean(game.logo_cache_path)}
+                    artworkPath={game.logo_cache_path}
                     kind="logo"
                     className="object-left"
                   />

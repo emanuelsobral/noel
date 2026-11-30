@@ -87,8 +87,12 @@ export const nexusApi = {
   resolveSteamGridDbGamesForGame: (gameId: string): Promise<SteamGridDbGame[]> =>
     invoke<SteamGridDbGame[]>('resolve_steamgriddb_games_for_game', { gameId }),
 
-  listSteamGridDbAssets: (sgdbGameId: number, kind: ArtworkKind): Promise<SteamGridDbAsset[]> =>
-    invoke<SteamGridDbAsset[]>('list_steamgriddb_assets', { sgdbGameId, kind }),
+  listSteamGridDbAssets: (
+    sgdbGameId: number,
+    kind: ArtworkKind,
+    mediaFilter: 'all' | 'static' | 'animated' = 'all',
+  ): Promise<SteamGridDbAsset[]> =>
+    invoke<SteamGridDbAsset[]>('list_steamgriddb_assets', { sgdbGameId, kind, mediaFilter }),
 
   applyRemoteArtwork: (gameId: string, kind: ArtworkKind, imageUrl: string): Promise<GameDetail> =>
     invoke<GameDetail>('apply_remote_artwork', { gameId, kind, imageUrl }),
@@ -113,11 +117,11 @@ export const nexusApi = {
     const selected = await open({
       multiple: false,
       directory: false,
-      title: 'Selecionar imagem personalizada',
+      title: 'Selecionar imagem ou arte animada',
       filters: [
         {
-          name: 'Imagens (PNG, JPG, WebP, ICO)',
-          extensions: ['png', 'jpg', 'jpeg', 'webp', 'ico'],
+          name: 'Imagens e Artes Animadas (PNG/APNG, JPG, WebP, GIF, ICO, WebM)',
+          extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'ico', 'webm'],
         },
       ],
     });
