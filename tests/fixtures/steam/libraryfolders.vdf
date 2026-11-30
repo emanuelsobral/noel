@@ -1,0 +1,23 @@
+"libraryfolders"
+{
+	"0"
+	{
+		"path"		"X:\\FixtureSteam"
+		"label"		"Primary"
+		"totalsize"		"0"
+		"apps"
+		{
+			"105600"		"812345678"
+		}
+	}
+	"1"
+	{
+		"path"		"Y:\\FixtureSteamLibrary"
+		"label"		"Secondary"
+		"totalsize"		"500104687616"
+		"apps"
+		{
+			"1623730"		"39800000000"
+		}
+	}
+}

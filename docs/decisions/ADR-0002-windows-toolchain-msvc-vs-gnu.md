@@ -1,7 +1,8 @@
 # ADR-0002: Toolchain Windows MSVC vs GNU para Tauri 2 e APIs WinRT
 
-- **Status:** Proposta (Aguardando decisão e autorização do usuário antes da Fase 1)
+- **Status:** Atualizada na Fase 1 (WinLibs MinGW-w64 adotado com sucesso na Fase 1; MSVC permanece opção recomendada para Fase 2F/7)
 - **Data:** 2026-11-30
+- **Resultado Empírico da Fase 1:** Como o ambiente não possuía privilégios administrativos e o disco `C:` tinha espaço limitado (`16,2 GB` iniciais), instalamos `BrechtSanders.WinLibs.POSIX.MSVCRT` (`16.2.0`, escopo de usuário, ~250 MB) compatível com `stable-x86_64-pc-windows-gnu`. Removendo `cdylib` (exclusivo de mobile) de `nexus-desktop` e usando `CARGO_TARGET_DIR` sem espaços (para `windres`), todo o workspace + executável Tauri 2 `nexus-desktop.exe` compilou, linkou e passou em 100% dos testes e Clippy. Para a Fase 2F (bindings WinRT Xbox) e empacotamento NSIS (Fase 7), reavaliaremos migrar para MSVC se houver qualquer limitação de ABI WinRT.
 - **Contexto:** A inspeção real do ambiente em `2026-11-30` mostrou que o toolchain Rust instalado é `stable-x86_64-pc-windows-gnu` (v`1.100.1`), e o **Microsoft Visual C++ Build Tools** não está instalado (`vswhere`/`cl`/`link` ausentes). Além disso, o disco `C:` possui `16,2 GB` livres.
 - **Análise das Opções:**
   1. **Migrar para `stable-x86_64-pc-windows-msvc` + VS 2022 Build Tools (Recomendada):**

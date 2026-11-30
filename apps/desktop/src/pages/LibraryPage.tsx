@@ -1,0 +1,376 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { EyeOff, LayoutGrid, List, Plus, RefreshCw, RotateCcw, Star } from 'lucide-react';
+import { useMemo } from 'react';
+
+import { GameGrid } from '../components/GameGrid';
+import { BACKLOG_LABELS, providerDisplayName } from '../lib/format';
+import { nexusApi } from '../lib/ipc';
+import { useUiStore } from '../store/uiStore';
+import type { BacklogStatus, GameCardSummary, LibraryFilter, LibrarySort } from '../types/ipc';
+
+interface LibraryPageProps {
+  installedOnly?: boolean;
+}
+
+const BACKLOG_OPTIONS: BacklogStatus[] = [
+  'never_played',
+  'plan_to_play',
+  'playing',
+  'paused',
+  'completed',
+  'completed_100',
+  'dropped',
+  'replaying',
+];
+
+const SORT_OPTIONS: Array<{ value: LibrarySort; label: string }> = [
+  { value: 'title_asc', label: 'Nome (A–Z)' },
+  { value: 'title_desc', label: 'Nome (Z–A)' },
+  { value: 'size_desc', label: 'Maior tamanho' },
+  { value: 'recent_played', label: 'Jogados recentemente' },
+  { value: 'playtime_desc', label: 'Mais tempo jogado' },
+];
+
+export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
+  const queryClient = useQueryClient();
+  const viewMode = useUiStore((s) => s.viewMode);
+  const setViewMode = useUiStore((s) => s.setViewMode);
+  const search = useUiStore((s) => s.search);
+  const providerFilter = useUiStore((s) => s.providerFilter);
+  const setProviderFilter = useUiStore((s) => s.setProviderFilter);
+  const volumeFilter = useUiStore((s) => s.volumeFilter);
+  const setVolumeFilter = useUiStore((s) => s.setVolumeFilter);
+  const backlogFilter = useUiStore((s) => s.backlogFilter);
+  const setBacklogFilter = useUiStore((s) => s.setBacklogFilter);
+  const favoritesOnly = useUiStore((s) => s.favoritesOnly);
+  const setFavoritesOnly = useUiStore((s) => s.setFavoritesOnly);
+  const includeHidden = useUiStore((s) => s.includeHidden);
+  const setIncludeHidden = useUiStore((s) => s.setIncludeHidden);
+  const sort = useUiStore((s) => s.sort);
+  const setSort = useUiStore((s) => s.setSort);
+  const resetFilters = useUiStore((s) => s.resetFilters);
+  const setManualModalOpen = useUiStore((s) => s.setManualModalOpen);
+  const setLaunchStatus = useUiStore((s) => s.setLaunchStatus);
+
+  const filter: LibraryFilter = useMemo(
+    () => ({
+      search: search.trim() ? search.trim() : null,
+      provider_id: providerFilter,
+      installed_only: installedOnly,
+      favorites_only: favoritesOnly,
+      include_hidden: includeHidden,
+      backlog_status: backlogFilter,
+      volume_root: volumeFilter,
+      sort,
+    }),
+    [
+      search,
+      providerFilter,
+      installedOnly,
+      favoritesOnly,
+      includeHidden,
+      backlogFilter,
+      volumeFilter,
+      sort,
+    ],
+  );
+
+  const gamesQuery = useQuery({
+    queryKey: ['games', filter],
+    queryFn: () => nexusApi.listGames(filter),
+  });
+
+  const volumesQuery = useQuery({
+    queryKey: ['volumes'],
+    queryFn: () => nexusApi.listVolumes(),
+  });
+
+  const providersQuery = useQuery({
+    queryKey: ['providers'],
+    queryFn: () => nexusApi.listProviders(),
+  });
+
+  const toggleFavMutation = useMutation({
+    mutationFn: (game: GameCardSummary) =>
+      nexusApi.updateGameUserData(game.id, { is_favorite: !game.is_favorite }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['games'] });
+    },
+  });
+
+  const launchMutation = useMutation({
+    mutationFn: (game: GameCardSummary) => nexusApi.launchGame(game.id),
+    onSuccess: (event) => {
+      setLaunchStatus(event);
+      void queryClient.invalidateQueries({ queryKey: ['games'] });
+    },
+    onError: (err) => {
+      setLaunchStatus({
+        game_id: '',
+        installation_id: '',
+        state: 'failed',
+        message: err instanceof Error ? err.message : String(err),
+        pid: null,
+        timestamp: new Date().toISOString(),
+      });
+    },
+  });
+
+  const rescanMutation = useMutation({
+    mutationFn: () => nexusApi.runDiscovery(),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['games'] });
+      void queryClient.invalidateQueries({ queryKey: ['providers'] });
+      void queryClient.invalidateQueries({ queryKey: ['volumes'] });
+    },
+  });
+
+  const activeProviders = useMemo(
+    () =>
+      (providersQuery.data ?? []).filter(
+        (p) => p.implementation_status === 'implemented' || p.total_games_count > 0,
+      ),
+    [providersQuery.data],
+  );
+
+  const hasActiveFilters = Boolean(
+    search.trim() ||
+      providerFilter ||
+      volumeFilter ||
+      backlogFilter ||
+      favoritesOnly ||
+      includeHidden,
+  );
+
+  const games = gamesQuery.data ?? [];
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#232B3D] bg-[#0D1017] px-6 py-3.5">
+        <div className="flex items-baseline gap-3">
+          <h1
+            className="text-xl font-semibold tracking-tight text-[#EEF2FA]"
+            style={{ fontFamily: 'var(--font-display)' }}
+          >
+            {installedOnly ? 'Jogos instalados' : 'Biblioteca'}
+          </h1>
+          <span className="tabular-nums text-xs text-[#94A0B8]">
+            {gamesQuery.isLoading ? 'Carregando...' : `${games.length} jogos`}
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            aria-label="Filtrar por plataforma"
+            value={providerFilter ?? ''}
+            onChange={(e) => setProviderFilter(e.target.value || null)}
+            className="rounded-lg border border-[#232B3D] bg-[#11151E] px-2.5 py-1.5 text-xs text-[#EEF2FA]"
+          >
+            <option value="">Todas as plataformas</option>
+            {activeProviders.map((p) => (
+              <option key={p.id} value={p.id}>
+                {providerDisplayName(p.id)}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Filtrar por disco"
+            value={volumeFilter ?? ''}
+            onChange={(e) => setVolumeFilter(e.target.value || null)}
+            className="rounded-lg border border-[#232B3D] bg-[#11151E] px-2.5 py-1.5 text-xs text-[#EEF2FA]"
+          >
+            <option value="">Todos os discos</option>
+            {(volumesQuery.data ?? []).map((vol) => (
+              <option key={vol} value={vol}>
+                Unidade {vol.replace('\\', '')}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Filtrar por status de backlog"
+            value={backlogFilter ?? ''}
+            onChange={(e) => setBacklogFilter((e.target.value || null) as BacklogStatus | null)}
+            className="rounded-lg border border-[#232B3D] bg-[#11151E] px-2.5 py-1.5 text-xs text-[#EEF2FA]"
+          >
+            <option value="">Qualquer status</option>
+            {BACKLOG_OPTIONS.map((status) => (
+              <option key={status} value={status}>
+                {BACKLOG_LABELS[status]}
+              </option>
+            ))}
+          </select>
+
+          <button
+            type="button"
+            aria-pressed={favoritesOnly}
+            onClick={() => setFavoritesOnly(!favoritesOnly)}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+              favoritesOnly
+                ? 'border-[#F5B749]/60 bg-[#F5B749]/15 text-[#F5B749]'
+                : 'border-[#232B3D] bg-[#11151E] text-[#94A0B8] hover:text-[#EEF2FA]'
+            }`}
+          >
+            <Star className={`h-3.5 w-3.5 ${favoritesOnly ? 'fill-current' : ''}`} />
+            Favoritos
+          </button>
+
+          <button
+            type="button"
+            aria-pressed={includeHidden}
+            onClick={() => setIncludeHidden(!includeHidden)}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+              includeHidden
+                ? 'border-[#4C82FF]/60 bg-[#4C82FF]/15 text-[#EEF2FA]'
+                : 'border-[#232B3D] bg-[#11151E] text-[#94A0B8] hover:text-[#EEF2FA]'
+            }`}
+          >
+            <EyeOff className="h-3.5 w-3.5" />
+            Ocultos
+          </button>
+
+          <select
+            aria-label="Ordenar jogos"
+            value={sort}
+            onChange={(e) => setSort(e.target.value as LibrarySort)}
+            className="rounded-lg border border-[#232B3D] bg-[#11151E] px-2.5 py-1.5 text-xs text-[#EEF2FA]"
+          >
+            {SORT_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+
+          <fieldset
+            className="inline-flex rounded-lg border border-[#232B3D] bg-[#11151E] p-0.5"
+            aria-label="Modo de visualização"
+          >
+            <button
+              type="button"
+              aria-label="Visualização em grade"
+              aria-pressed={viewMode === 'grid'}
+              onClick={() => setViewMode('grid')}
+              className={`rounded-md p-1.5 ${
+                viewMode === 'grid'
+                  ? 'bg-[#232B3D] text-[#EEF2FA]'
+                  : 'text-[#94A0B8] hover:text-[#EEF2FA]'
+              }`}
+            >
+              <LayoutGrid className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              aria-label="Visualização em lista"
+              aria-pressed={viewMode === 'list'}
+              onClick={() => setViewMode('list')}
+              className={`rounded-md p-1.5 ${
+                viewMode === 'list'
+                  ? 'bg-[#232B3D] text-[#EEF2FA]'
+                  : 'text-[#94A0B8] hover:text-[#EEF2FA]'
+              }`}
+            >
+              <List className="h-3.5 w-3.5" />
+            </button>
+          </fieldset>
+
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs text-[#94A0B8] hover:text-[#EEF2FA]"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Limpar
+            </button>
+          )}
+        </div>
+      </div>
+
+      {gamesQuery.isLoading ? (
+        <div className="grid grid-cols-2 gap-5 p-6 sm:grid-cols-4 lg:grid-cols-6">
+          {['s1', 's2', 's3', 's4', 's5', 's6', 's7', 's8', 's9', 's10', 's11', 's12'].map(
+            (slot) => (
+              <div key={slot} className="space-y-2">
+                <div className="aspect-[2/3] w-full animate-pulse rounded-lg bg-[#141925]" />
+                <div className="h-3.5 w-3/4 animate-pulse rounded bg-[#141925]" />
+              </div>
+            ),
+          )}
+        </div>
+      ) : gamesQuery.isError ? (
+        <div className="m-6 rounded-xl border border-[#F05D6C]/40 bg-[#F05D6C]/10 p-6">
+          <h2 className="text-sm font-semibold text-[#EEF2FA]">
+            Não foi possível carregar a biblioteca
+          </h2>
+          <p className="mt-1 text-xs text-[#F7A3AC]">
+            {gamesQuery.error instanceof Error
+              ? gamesQuery.error.message
+              : String(gamesQuery.error)}
+          </p>
+          <button
+            type="button"
+            onClick={() => void gamesQuery.refetch()}
+            className="mt-4 rounded-lg bg-[#4C82FF] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#3B71EE]"
+          >
+            Tentar novamente
+          </button>
+        </div>
+      ) : games.length === 0 ? (
+        <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
+          <p
+            className="text-lg font-semibold text-[#EEF2FA]"
+            style={{ fontFamily: 'var(--font-display)' }}
+          >
+            {hasActiveFilters
+              ? 'Nenhum jogo corresponde aos filtros atuais'
+              : 'Sua biblioteca ainda está vazia'}
+          </p>
+          <p className="mt-1.5 max-w-md text-sm text-[#94A0B8]">
+            {hasActiveFilters
+              ? 'Limpe os filtros aplicados ou ajuste o termo de busca para visualizar seus jogos.'
+              : 'Execute uma descoberta para importar suas bibliotecas Steam locais ou cadastre um jogo manualmente.'}
+          </p>
+          <div className="mt-5 flex flex-wrap justify-center gap-3">
+            {hasActiveFilters ? (
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="rounded-lg bg-[#4C82FF] px-4 py-2 text-xs font-semibold text-white hover:bg-[#3B71EE]"
+              >
+                Limpar filtros
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => rescanMutation.mutate()}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#4C82FF] px-4 py-2 text-xs font-semibold text-white hover:bg-[#3B71EE]"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Detectar jogos agora
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setManualModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#232B3D] bg-[#181E2B] px-4 py-2 text-xs font-medium text-[#EEF2FA] hover:border-[#3A4868]"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Adicionar jogo manual
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      ) : (
+        <GameGrid
+          games={games}
+          viewMode={viewMode}
+          onQuickLaunch={(game) => launchMutation.mutate(game)}
+          onToggleFavorite={(game) => toggleFavMutation.mutate(game)}
+        />
+      )}
+    </div>
+  );
+}

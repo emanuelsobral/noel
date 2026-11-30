@@ -1,0 +1,226 @@
+export type GameKind =
+  | 'native'
+  | 'launcher_dependent'
+  | 'drm_free'
+  | 'web_game'
+  | 'portable'
+  | 'subscription'
+  | 'indie'
+  | 'manual'
+  | 'emulated'
+  | 'console_catalog';
+
+export type BacklogStatus =
+  | 'never_played'
+  | 'plan_to_play'
+  | 'playing'
+  | 'paused'
+  | 'completed'
+  | 'completed_100'
+  | 'dropped'
+  | 'replaying';
+
+export type InstallState = 'installed' | 'incomplete' | 'missing_volume' | 'uninstalled';
+
+export type LaunchTargetKind =
+  | 'protocol_uri'
+  | 'validated_executable'
+  | 'winrt_aumid'
+  | 'external_browser_url';
+
+export type LibrarySort =
+  | 'title_asc'
+  | 'title_desc'
+  | 'size_desc'
+  | 'recent_played'
+  | 'playtime_desc';
+
+export type CapabilityStatus =
+  | 'supported'
+  | 'partial'
+  | 'experimental'
+  | 'requires_auth'
+  | 'requires_client'
+  | 'requires_config'
+  | 'temporarily_unavailable'
+  | 'unsupported'
+  | 'unvalidated';
+
+export type ImplementationStatus = 'planned' | 'implemented' | 'experimental';
+export type ValidationStatus = 'unvalidated' | 'partially_validated' | 'validated_with_real_data';
+
+export interface GameCardSummary {
+  id: string;
+  canonical_title: string;
+  sort_title: string;
+  game_kind: GameKind;
+  backlog_status: BacklogStatus;
+  is_favorite: boolean;
+  is_hidden: boolean;
+  primary_provider_id: string | null;
+  provider_ids: string[];
+  is_installed: boolean;
+  install_state: InstallState;
+  size_bytes: number | null;
+  volume_root: string | null;
+  cover_cache_path: string | null;
+  banner_cache_path: string | null;
+  total_playtime_seconds: number;
+  last_played_at: string | null;
+}
+
+export interface ProviderGameView {
+  id: string;
+  provider_id: string;
+  external_id: string;
+  commercial_origin: string | null;
+  raw_title: string;
+  entitlement_type: string;
+  grouping_confidence: number;
+  last_seen_at: string;
+}
+
+export interface LaunchTargetView {
+  id: string;
+  installation_id: string;
+  target_kind: LaunchTargetKind;
+  target_value: string;
+  working_dir: string | null;
+  allowed_args: string[];
+  monitor_process_name: string | null;
+  is_default: boolean;
+}
+
+export interface InstallationView {
+  id: string;
+  provider_game_id: string;
+  provider_id: string;
+  install_path: string;
+  volume_root: string | null;
+  size_bytes: number | null;
+  install_state: InstallState;
+  discovery_source: string;
+  last_verified_at: string;
+  launch_targets: LaunchTargetView[];
+}
+
+export interface GameDetail {
+  id: string;
+  canonical_title: string;
+  sort_title: string;
+  game_kind: GameKind;
+  backlog_status: BacklogStatus;
+  is_favorite: boolean;
+  is_hidden: boolean;
+  preferred_provider_id: string | null;
+  description: string | null;
+  developer: string | null;
+  publisher: string | null;
+  release_date: string | null;
+  genres: string[];
+  cover_cache_path: string | null;
+  banner_cache_path: string | null;
+  personal_notes: string | null;
+  personal_rating: number | null;
+  locked_fields: string[];
+  total_playtime_seconds: number;
+  last_played_at: string | null;
+  data_source: string;
+  provider_games: ProviderGameView[];
+  installations: InstallationView[];
+}
+
+export interface LibraryFilter {
+  search: string | null;
+  provider_id: string | null;
+  installed_only: boolean;
+  favorites_only: boolean;
+  include_hidden: boolean;
+  backlog_status: BacklogStatus | null;
+  volume_root: string | null;
+  sort: LibrarySort;
+}
+
+export interface UpdateGameUserData {
+  backlog_status?: BacklogStatus;
+  is_favorite?: boolean;
+  is_hidden?: boolean;
+  personal_notes?: string;
+  personal_rating?: number | null;
+}
+
+export interface ManualGameInput {
+  title: string;
+  executable_path: string;
+  working_dir: string | null;
+  args: string[];
+  origin_label: string | null;
+  monitor_process_name: string | null;
+}
+
+export interface ProviderCapability {
+  key: string;
+  status: CapabilityStatus;
+  notes: string | null;
+}
+
+export interface ProviderStatusView {
+  id: string;
+  display_name: string;
+  category: string;
+  adapter_version: string;
+  implementation_status: ImplementationStatus;
+  validation_status: ValidationStatus;
+  is_enabled: boolean;
+  client_detected: boolean;
+  client_exe_path: string | null;
+  client_version: string | null;
+  detection_source: string | null;
+  installed_games_count: number;
+  total_games_count: number;
+  last_detected_at: string | null;
+  last_synced_at: string | null;
+  last_error: string | null;
+  capabilities: ProviderCapability[];
+}
+
+export interface DiscoverySummary {
+  run_id: string;
+  status: string;
+  total_discovered: number;
+  duration_ms: number;
+  providers: Array<{
+    provider_id: string;
+    client_detected: boolean;
+    discovered_count: number;
+    duration_ms: number;
+    error: string | null;
+  }>;
+}
+
+export interface DiscoveryProgressEvent {
+  run_id: string;
+  provider_id: string;
+  stage: string;
+  discovered_so_far: number;
+  message: string;
+}
+
+export interface LaunchStatusEvent {
+  game_id: string;
+  installation_id: string;
+  state: string;
+  message: string;
+  pid: number | null;
+  timestamp: string;
+}
+
+export interface DiagnosticsSnapshot {
+  app_version: string;
+  data_dir: string;
+  logs_dir: string;
+  db_path: string;
+  total_games: number;
+  installed_games: number;
+  providers_count: number;
+}

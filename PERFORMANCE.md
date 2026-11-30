@@ -37,11 +37,12 @@ A partir da Fase 1, todas as medições devem reportar **separadamente**:
    - `query.library_search_ms`
    - `storage.scan_dir_ms`
 
-### Tabela de Baseline (A ser preenchida a partir da Fase 1)
+### Tabela de Baseline (Medições Reais Coletadas)
 
-| Data | Fase / Commit | Dataset | Cold Start | Busca FTS5 (p95) | Rust RAM | WebView2 RAM | CPU Repouso | CPU Game Mode |
-|---|---|---|---|---|---|---|---|---|
-| `2026-11-30` | Fase 0 (docs) | N/A | *Pendente Fase 1* | *Pendente Fase 1* | *Pendente Fase 1* | *Pendente Fase 1* | *Pendente Fase 1* | *Pendente Fase 1* |
+| Data | Fase / Commit | Dataset | Descoberta Local | Busca FTS5 | Rust RAM | WebView2 RAM | Observações |
+|---|---|---|---|---|---|---|---|
+| `2026-11-30` | Fase 0 (`20f6878`) | N/A | *N/A* | *N/A* | *N/A* | *N/A* | Baseline documental |
+| `2026-11-30` | Fase 1 (MVP) | **36 jogos Steam reais** (`H:\` + `D:\`) + **5.000 sintéticos** (Vitest) | **`937 ms`** frio / **`146 ms`** quente | **`1,32 ms`** (`1.321 µs`) | *A medir em execução UI real* | *A medir em execução UI real* | Virtualização de 5.000 itens validada (`< 120` nós DOM); build `dist/` em `10,25 s` |
 
 ---
 

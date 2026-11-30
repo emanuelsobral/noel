@@ -1,0 +1,231 @@
+use std::path::{Component, Path, PathBuf};
+
+use url::Url;
+
+use crate::DomainError;
+
+const ALLOWED_LAUNCHER_SCHEMES: &[&str] = &[
+    "steam",
+    "com.epicgames.launcher",
+    "amazon-games",
+    "uplay",
+    "battlenet",
+    "goggalaxy",
+    "origin2",
+    "rockstar",
+];
+
+const ALLOWED_EXECUTABLE_EXTENSIONS: &[&str] = &["exe", "lnk"];
+
+/// Validates a launcher protocol URI against the strict NEXUS allowlist.
+pub fn validate_launcher_uri(raw: &str) -> Result<String, DomainError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(DomainError::Validation("URI de lançamento vazia".into()));
+    }
+    if trimmed.chars().any(|c| c.is_control()) {
+        return Err(DomainError::Validation(
+            "URI contém caracteres de controle inválidos".into(),
+        ));
+    }
+
+    let parsed =
+        Url::parse(trimmed).map_err(|e| DomainError::Validation(format!("URI malformada: {e}")))?;
+    let scheme = parsed.scheme();
+
+    if !ALLOWED_LAUNCHER_SCHEMES.contains(&scheme) {
+        return Err(DomainError::DisallowedUriScheme(scheme.to_string()));
+    }
+
+    Ok(trimmed.to_string())
+}
+
+/// Validates an external web game or official page URL (`https://` only).
+pub fn validate_external_https_url(raw: &str) -> Result<String, DomainError> {
+    let trimmed = raw.trim();
+    if trimmed.chars().any(|c| c.is_control()) {
+        return Err(DomainError::Validation(
+            "URL contém caracteres de controle inválidos".into(),
+        ));
+    }
+    let parsed =
+        Url::parse(trimmed).map_err(|e| DomainError::Validation(format!("URL malformada: {e}")))?;
+    if parsed.scheme() != "https" {
+        return Err(DomainError::DisallowedUriScheme(
+            parsed.scheme().to_string(),
+        ));
+    }
+    Ok(parsed.to_string())
+}
+
+/// Rejects path traversal components (`..`) and null bytes in untrusted relative path segments.
+pub fn validate_safe_relative_segment(segment: &str) -> Result<PathBuf, DomainError> {
+    let trimmed = segment.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') {
+        return Err(DomainError::InvalidPath("segmento vazio ou nulo".into()));
+    }
+
+    let path = Path::new(trimmed);
+    let mut clean = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::Normal(part) => clean.push(part),
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err(DomainError::InvalidPath(format!(
+                    "segmento relativo inválido ou tentativa de traversal: {segment}"
+                )));
+            }
+        }
+    }
+
+    if clean.as_os_str().is_empty() {
+        return Err(DomainError::InvalidPath(
+            "segmento relativo resultou vazio".into(),
+        ));
+    }
+
+    Ok(clean)
+}
+
+/// Validates an executable path for Manual Provider or validated local execution.
+pub fn validate_executable_path(raw: &str) -> Result<PathBuf, DomainError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') {
+        return Err(DomainError::InvalidPath(
+            "caminho do executável vazio".into(),
+        ));
+    }
+
+    let path = Path::new(trimmed);
+    if !path.is_absolute() {
+        return Err(DomainError::InvalidPath(
+            "o caminho do executável deve ser absoluto".into(),
+        ));
+    }
+
+    if path.components().any(|c| matches!(c, Component::ParentDir)) {
+        return Err(DomainError::InvalidPath(
+            "caminho não pode conter segmentos '..'".into(),
+        ));
+    }
+
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+
+    if !ALLOWED_EXECUTABLE_EXTENSIONS.contains(&ext.as_str()) {
+        return Err(DomainError::InvalidPath(format!(
+            "extensão não permitida para execução direta: .{ext}"
+        )));
+    }
+
+    Ok(path.to_path_buf())
+}
+
+/// Validates individual command-line arguments (never joined into a shell command string).
+pub fn validate_launch_args(args: &[String]) -> Result<Vec<String>, DomainError> {
+    let mut clean = Vec::with_capacity(args.len());
+    for arg in args {
+        if arg.contains('\0') || arg.contains('\r') || arg.contains('\n') {
+            return Err(DomainError::Validation(
+                "argumento contém caracteres de controle inválidos".into(),
+            ));
+        }
+        let trimmed = arg.trim();
+        if !trimmed.is_empty() {
+            clean.push(trimmed.to_string());
+        }
+    }
+    Ok(clean)
+}
+
+/// Extracts Windows drive root (e.g., `H:\`) from a path if present.
+pub fn extract_volume_root(path: &str) -> Option<String> {
+    let bytes = path.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        let letter = (bytes[0] as char).to_ascii_uppercase();
+        return Some(format!("{letter}:\\"));
+    }
+    None
+}
+
+/// Normalizes a Windows path for consistent deduplication comparisons.
+pub fn normalize_windows_path(path: &str) -> String {
+    path.trim()
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_ascii_lowercase()
+}
+
+/// Redacts sensitive secrets from log or diagnostic lines.
+pub fn redact_sensitive_text(input: &str) -> String {
+    const SENSITIVE_KEYS: &[&str] = &[
+        "token",
+        "authorization",
+        "bearer",
+        "cookie",
+        "api_key",
+        "apikey",
+        "secret",
+        "password",
+    ];
+    let lower = input.to_ascii_lowercase();
+    if SENSITIVE_KEYS.iter().any(|k| lower.contains(k)) {
+        "[REDACTED_SENSITIVE_CONTENT]".to_string()
+    } else {
+        input.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn allows_steam_uri_and_blocks_dangerous_schemes() {
+        assert!(validate_launcher_uri("steam://rungameid/105600").is_ok());
+        assert!(validate_launcher_uri("com.epicgames.launcher://apps/test?action=launch").is_ok());
+        assert!(validate_launcher_uri("file:///C:/Windows/System32/cmd.exe").is_err());
+        assert!(validate_launcher_uri("javascript:alert(1)").is_err());
+        assert!(validate_launcher_uri("steam://rungameid/105600\nmalicious").is_err());
+    }
+
+    #[test]
+    fn blocks_path_traversal_segments() {
+        assert!(validate_safe_relative_segment("Hollow Knight Silksong").is_ok());
+        assert!(validate_safe_relative_segment("..\\..\\Windows\\System32").is_err());
+        assert!(validate_safe_relative_segment("C:\\Windows\\cmd.exe").is_err());
+    }
+
+    #[test]
+    fn validates_executable_extensions_and_paths() {
+        assert!(validate_executable_path("H:\\Games\\Indie\\game.exe").is_ok());
+        assert!(validate_executable_path("H:\\Games\\Indie\\game.bat").is_err());
+        assert!(validate_executable_path("H:\\Games\\..\\Windows\\cmd.exe").is_err());
+        assert!(validate_executable_path("relative\\game.exe").is_err());
+    }
+
+    #[test]
+    fn extracts_volume_root() {
+        assert_eq!(
+            extract_volume_root("h:/games/steam/steamapps"),
+            Some("H:\\".to_string())
+        );
+        assert_eq!(extract_volume_root("\\\\server\\share"), None);
+    }
+
+    #[test]
+    fn redacts_sensitive_text() {
+        assert_eq!(
+            redact_sensitive_text("Authorization: Bearer supersecret123"),
+            "[REDACTED_SENSITIVE_CONTENT]"
+        );
+        assert_eq!(
+            redact_sensitive_text("Steam library scanned"),
+            "Steam library scanned"
+        );
+    }
+}

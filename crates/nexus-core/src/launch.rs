@@ -1,0 +1,359 @@
+use std::path::Path;
+use std::process::Command;
+use std::sync::Arc;
+
+use chrono::Utc;
+use nexus_database::NexusDatabase;
+use nexus_domain::{
+    InstallState, LaunchState, LaunchStatusEvent, LaunchTargetKind, validate_executable_path,
+    validate_external_https_url, validate_launch_args, validate_launcher_uri,
+};
+use tracing::info;
+use uuid::Uuid;
+
+use crate::CoreError;
+use crate::events::EventSink;
+
+/// Abstraction over OS process/URI spawning so launch logic is 100% unit-testable without side effects.
+pub trait ProcessSpawner: Send + Sync {
+    fn open_protocol_uri(&self, uri: &str) -> Result<(), CoreError>;
+    fn spawn_executable(
+        &self,
+        exe_path: &Path,
+        working_dir: Option<&Path>,
+        args: &[String],
+    ) -> Result<u32, CoreError>;
+    fn open_folder(&self, dir_path: &Path) -> Result<(), CoreError>;
+}
+
+#[derive(Debug, Default)]
+pub struct WindowsProcessSpawner;
+
+impl ProcessSpawner for WindowsProcessSpawner {
+    fn open_protocol_uri(&self, uri: &str) -> Result<(), CoreError> {
+        // Invokes explorer.exe directly via CreateProcessW argv (never cmd.exe /C).
+        Command::new("explorer.exe").arg(uri).spawn().map_err(|e| {
+            CoreError::Launch(format!("falha ao acionar protocolo autorizado: {e}"))
+        })?;
+        Ok(())
+    }
+
+    fn spawn_executable(
+        &self,
+        exe_path: &Path,
+        working_dir: Option<&Path>,
+        args: &[String],
+    ) -> Result<u32, CoreError> {
+        let mut cmd = Command::new(exe_path);
+        if let Some(wd) = working_dir {
+            cmd.current_dir(wd);
+        }
+        cmd.args(args);
+        let child = cmd
+            .spawn()
+            .map_err(|e| CoreError::Launch(format!("falha ao iniciar executável: {e}")))?;
+        Ok(child.id())
+    }
+
+    fn open_folder(&self, dir_path: &Path) -> Result<(), CoreError> {
+        Command::new("explorer.exe")
+            .arg(dir_path)
+            .spawn()
+            .map_err(|e| CoreError::Launch(format!("falha ao abrir pasta no Explorer: {e}")))?;
+        Ok(())
+    }
+}
+
+pub struct LaunchEngine {
+    db: NexusDatabase,
+    events: Arc<dyn EventSink>,
+    spawner: Arc<dyn ProcessSpawner>,
+}
+
+impl LaunchEngine {
+    pub fn new(
+        db: NexusDatabase,
+        events: Arc<dyn EventSink>,
+        spawner: Arc<dyn ProcessSpawner>,
+    ) -> Self {
+        Self {
+            db,
+            events,
+            spawner,
+        }
+    }
+
+    fn emit(
+        &self,
+        game_id: Uuid,
+        installation_id: Uuid,
+        state: LaunchState,
+        message: impl Into<String>,
+        pid: Option<u32>,
+    ) -> LaunchStatusEvent {
+        let event = LaunchStatusEvent {
+            game_id,
+            installation_id,
+            state,
+            message: message.into(),
+            pid,
+            timestamp: Utc::now(),
+        };
+        self.events.emit_launch_status(event.clone());
+        event
+    }
+
+    /// Resolves a canonical game and installation from SQLite, validates the launch target,
+    /// and dispatches authorized execution while emitting observable state transitions.
+    pub async fn launch_game(
+        &self,
+        game_id: Uuid,
+        installation_id: Option<Uuid>,
+    ) -> Result<LaunchStatusEvent, CoreError> {
+        let detail = self.db.get_game_detail(game_id).await?;
+
+        let installation = if let Some(req_id) = installation_id {
+            detail
+                .installations
+                .iter()
+                .find(|i| i.id == req_id)
+                .ok_or_else(|| {
+                    CoreError::Launch("instalação selecionada não pertence a este jogo".into())
+                })?
+        } else {
+            detail
+                .installations
+                .iter()
+                .find(|i| i.install_state == InstallState::Installed)
+                .or_else(|| detail.installations.first())
+                .ok_or_else(|| {
+                    CoreError::Launch("nenhuma instalação disponível para este jogo".into())
+                })?
+        };
+
+        let inst_id = installation.id;
+        self.emit(
+            game_id,
+            inst_id,
+            LaunchState::Preparing,
+            format!("Preparando inicialização de {}", detail.canonical_title),
+            None,
+        );
+
+        self.emit(
+            game_id,
+            inst_id,
+            LaunchState::ValidatingInstallation,
+            "Validando instalação e método de inicialização",
+            None,
+        );
+
+        if installation.install_state != InstallState::Installed {
+            let msg = "Instalação indisponível ou incompleta no disco";
+            self.emit(game_id, inst_id, LaunchState::Failed, msg, None);
+            return Err(CoreError::Launch(msg.into()));
+        }
+
+        let target = installation
+            .launch_targets
+            .iter()
+            .find(|t| t.is_default)
+            .or_else(|| installation.launch_targets.first())
+            .ok_or_else(|| {
+                let msg = "Nenhum alvo de inicialização configurado para esta instalação";
+                self.emit(game_id, inst_id, LaunchState::Failed, msg, None);
+                CoreError::Launch(msg.into())
+            })?;
+
+        self.emit(
+            game_id,
+            inst_id,
+            LaunchState::StartingGame,
+            format!("Iniciando {}", detail.canonical_title),
+            None,
+        );
+
+        let final_event = match target.target_kind {
+            LaunchTargetKind::ProtocolUri => {
+                let uri = validate_launcher_uri(&target.target_value)?;
+                self.spawner.open_protocol_uri(&uri)?;
+                self.db.mark_game_launched(game_id).await?;
+                info!(game_id = %game_id, uri = %uri, "Protocolo autorizado disparado");
+                self.emit(
+                    game_id,
+                    inst_id,
+                    LaunchState::UnknownState,
+                    "Comando enviado ao launcher original (aguardando início pelo ecossistema)",
+                    None,
+                )
+            }
+            LaunchTargetKind::ValidatedExecutable => {
+                let exe = validate_executable_path(&target.target_value)?;
+                if !exe.is_file() {
+                    let msg = format!("Executável não encontrado no disco: {}", exe.display());
+                    self.emit(game_id, inst_id, LaunchState::Failed, &msg, None);
+                    return Err(CoreError::Launch(msg));
+                }
+                let args = validate_launch_args(&target.allowed_args)?;
+                let wd = target.working_dir.as_deref().map(Path::new);
+                let pid = self.spawner.spawn_executable(&exe, wd, &args)?;
+                self.db.mark_game_launched(game_id).await?;
+                info!(game_id = %game_id, pid, "Executável local iniciado com sucesso");
+                self.emit(
+                    game_id,
+                    inst_id,
+                    LaunchState::Running,
+                    format!("Em execução (PID {pid})"),
+                    Some(pid),
+                )
+            }
+            LaunchTargetKind::ExternalBrowserUrl => {
+                let url = validate_external_https_url(&target.target_value)?;
+                self.spawner.open_protocol_uri(&url)?;
+                self.db.mark_game_launched(game_id).await?;
+                self.emit(
+                    game_id,
+                    inst_id,
+                    LaunchState::UnknownState,
+                    "Aberto no navegador padrão fora da WebView do NEXUS",
+                    None,
+                )
+            }
+            LaunchTargetKind::WinrtAumid => {
+                let msg = "Inicialização WinRT/Xbox será implementada na Fase 2F";
+                self.emit(game_id, inst_id, LaunchState::Failed, msg, None);
+                return Err(CoreError::Launch(msg.into()));
+            }
+        };
+
+        Ok(final_event)
+    }
+
+    /// Opens the validated installation directory of a known canonical game in Windows Explorer.
+    pub async fn open_installation_folder(
+        &self,
+        game_id: Uuid,
+        installation_id: Option<Uuid>,
+    ) -> Result<String, CoreError> {
+        let detail = self.db.get_game_detail(game_id).await?;
+        let installation = if let Some(req_id) = installation_id {
+            detail
+                .installations
+                .iter()
+                .find(|i| i.id == req_id)
+                .ok_or_else(|| CoreError::Launch("instalação não encontrada".into()))?
+        } else {
+            detail
+                .installations
+                .first()
+                .ok_or_else(|| CoreError::Launch("jogo sem instalação local".into()))?
+        };
+
+        let path = Path::new(&installation.install_path);
+        if !path.is_dir() {
+            return Err(CoreError::Launch(format!(
+                "pasta de instalação não encontrada no disco: {}",
+                path.display()
+            )));
+        }
+
+        self.spawner.open_folder(path)?;
+        Ok(installation.install_path.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use nexus_domain::{
+        DiscoveredInstallation, DiscoveredLaunchTarget, EntitlementType, GameKind,
+        ImplementationStatus, ProviderCategory, ProviderDescriptor, ValidationStatus,
+    };
+
+    use super::*;
+    use crate::NoopEventSink;
+
+    #[derive(Default)]
+    struct MockSpawner {
+        uris: Mutex<Vec<String>>,
+    }
+
+    impl ProcessSpawner for MockSpawner {
+        fn open_protocol_uri(&self, uri: &str) -> Result<(), CoreError> {
+            if let Ok(mut guard) = self.uris.lock() {
+                guard.push(uri.to_string());
+            }
+            Ok(())
+        }
+
+        fn spawn_executable(
+            &self,
+            _exe_path: &Path,
+            _working_dir: Option<&Path>,
+            _args: &[String],
+        ) -> Result<u32, CoreError> {
+            Ok(4242)
+        }
+
+        fn open_folder(&self, _dir_path: &Path) -> Result<(), CoreError> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn launches_steam_protocol_through_validated_spawner()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let db = NexusDatabase::connect_in_memory().await?;
+        db.upsert_provider_descriptor(&ProviderDescriptor {
+            id: "steam".into(),
+            display_name: "Steam".into(),
+            category: ProviderCategory::Storefront,
+            adapter_version: "0.1.0".into(),
+            implementation_status: ImplementationStatus::Implemented,
+            validation_status: ValidationStatus::ValidatedWithRealData,
+            capabilities: vec![],
+        })
+        .await?;
+
+        let game_id = db
+            .upsert_discovered_installation(&DiscoveredInstallation {
+                provider_id: "steam".into(),
+                external_id: "105600".into(),
+                title: "Terraria".into(),
+                game_kind: GameKind::LauncherDependent,
+                commercial_origin: Some("steam".into()),
+                entitlement_type: EntitlementType::Unknown,
+                install_path: "H:\\Games\\Steam\\steamapps\\common\\Terraria".into(),
+                volume_root: Some("H:\\".into()),
+                size_bytes: Some(800_000_000),
+                install_state: InstallState::Installed,
+                discovery_source: "test".into(),
+                cover_local_path: None,
+                banner_local_path: None,
+                last_played_at: None,
+                launch_target: DiscoveredLaunchTarget {
+                    target_kind: LaunchTargetKind::ProtocolUri,
+                    target_value: "steam://rungameid/105600".into(),
+                    working_dir: None,
+                    allowed_args: vec![],
+                    monitor_process_name: None,
+                },
+                source_metadata_json: "{}".into(),
+            })
+            .await?;
+
+        let spawner = Arc::new(MockSpawner::default());
+        let engine = LaunchEngine::new(
+            db,
+            Arc::new(NoopEventSink),
+            Arc::clone(&spawner) as Arc<dyn ProcessSpawner>,
+        );
+
+        let status = engine.launch_game(game_id, None).await?;
+        assert_eq!(status.state, LaunchState::UnknownState);
+        let recorded = spawner.uris.lock().map_err(|_| "lock poisoned")?;
+        assert_eq!(recorded.as_slice(), &["steam://rungameid/105600"]);
+        Ok(())
+    }
+}

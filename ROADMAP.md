@@ -8,9 +8,9 @@
 
 | Fase | Nome | Status | Foco Principal |
 |---|---|---|---|
-| **Fase 0** | Investigação e Arquitetura | **Concluída (Aguardando Revisão)** | Inspeção real dos 13 launchers, ferramentas, matriz de capacidades, arquitetura, modelo de dados, ADRs e plano da Fase 1 |
-| **Fase 1** | Fundação Funcional (MVP) | **Planejada (Próxima)** | Workspace Rust + Tauri 2 + React/TS, Design System, SQLite/SQLx/FTS5, IPC tipado, Provider Registry, Discovery Engine, Steam real + Manual Provider, Biblioteca virtualizada, Detalhes do Jogo, Launch Engine inicial |
-| **Fase 2A** | Epic Games e GOG Galaxy | Pendente | Epic (64-bit + regressão falso negativo + `.item`), GOG (`galaxy-2.0.db` anti-duplicação), deduplicação multiplataforma |
+| **Fase 0** | Investigação e Arquitetura | **Concluída** | Inspeção real dos 13 launchers, ferramentas, matriz de capacidades, arquitetura, modelo de dados, ADRs e plano da Fase 1 |
+| **Fase 1** | Fundação Funcional (MVP) | **Concluída (Aguardando Revisão)** | Workspace Rust + Tauri 2 + React/TS, Design System, SQLite/SQLx/FTS5, IPC tipado, Provider Registry, Discovery Engine, Steam real (36 jogos) + Manual Provider, Biblioteca virtualizada, Detalhes do Jogo, Launch Engine inicial |
+| **Fase 2A** | Epic Games e GOG Galaxy | **Planejada (Próxima)** | Epic (64-bit + regressão falso negativo + `.item`), GOG (`galaxy-2.0.db` anti-duplicação), deduplicação multiplataforma |
 | **Fase 2B** | Descoberta Local Especializada | Pendente | Hydra (organização local), GameWave (catálogo ≠ instalado + isolamento web), Horizon (instâncias Minecraft), Hytale (manifest + saves/mods read-only) |
 | **Fase 2C** | Amazon Games | Pendente | Descoberta, SQLite local, protocolo `amazon-games://`, distinção de resgates externos |
 | **Fase 2D** | Ecossistemas de Distribuidoras | Pendente | EA App, Ubisoft Connect, Rockstar Games Launcher (identificação multifatorial + dependências cruzadas Steam/Epic) |

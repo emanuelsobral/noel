@@ -1,0 +1,14 @@
+{
+  "name": "nexus-gaming-hub-workspace",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@10.24.0",
+  "scripts": {
+    "dev": "pnpm --filter @nexus/desktop dev",
+    "build": "pnpm --filter @nexus/desktop build",
+    "typecheck": "pnpm --filter @nexus/desktop typecheck",
+    "lint": "pnpm --filter @nexus/desktop lint",
+    "test": "pnpm --filter @nexus/desktop test",
+    "tauri": "pnpm --filter @nexus/desktop tauri"
+  }
+}
