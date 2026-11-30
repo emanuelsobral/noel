@@ -25,4 +25,7 @@ pub enum CoreError {
 
     #[error("erro no cofre de credenciais do Windows: {0}")]
     Credentials(String),
+
+    #[error("erro de configuração/integração: {0}")]
+    Config(String),
 }

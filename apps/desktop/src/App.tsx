@@ -5,6 +5,7 @@ import { HashRouter, Route, Routes } from 'react-router-dom';
 import { AppShell } from './components/AppShell';
 import { isTauriRuntime, nexusApi } from './lib/ipc';
 import { GameDetailPage } from './pages/GameDetailPage';
+import { HomePage } from './pages/HomePage';
 import { IntegrationsPage } from './pages/IntegrationsPage';
 import { LibraryPage } from './pages/LibraryPage';
 import { SettingsPage } from './pages/SettingsPage';
@@ -23,10 +24,26 @@ function TauriEventBridge() {
   const qc = useQueryClient();
   const setDiscoveryProgress = useUiStore((s) => s.setDiscoveryProgress);
   const setDiscovering = useUiStore((s) => s.setDiscovering);
+  const setBatchArtworkProgress = useUiStore((s) => s.setBatchArtworkProgress);
   const setLaunchStatus = useUiStore((s) => s.setLaunchStatus);
+  const setArtworkAnimationMode = useUiStore((s) => s.setArtworkAnimationMode);
+  const bumpArtworkRevision = useUiStore((s) => s.bumpArtworkRevision);
 
   useEffect(() => {
     if (!isTauriRuntime()) return;
+
+    // Load persisted animation preference from SQLite on boot
+    void nexusApi.getPreference('artwork_animation_mode').then((raw) => {
+      if (!raw) return;
+      try {
+        const parsed = JSON.parse(raw);
+        if (parsed === 'hover' || parsed === 'always') {
+          setArtworkAnimationMode(parsed);
+        }
+      } catch {
+        // ignore invalid preference JSON
+      }
+    });
 
     const cleanups: Array<() => void> = [];
     let cancelled = false;
@@ -35,12 +52,22 @@ function TauriEventBridge() {
       nexusApi.onDiscoveryProgress((ev) => setDiscoveryProgress(ev)),
       nexusApi.onDiscoveryCompleted(() => {
         setDiscovering(false);
+        void qc.invalidateQueries({ queryKey: ['dashboard'] });
         void qc.invalidateQueries({ queryKey: ['games'] });
         void qc.invalidateQueries({ queryKey: ['providers'] });
         void qc.invalidateQueries({ queryKey: ['volumes'] });
         void qc.invalidateQueries({ queryKey: ['diagnostics'] });
+        void qc.invalidateQueries({ queryKey: ['import-conflicts'] });
       }),
       nexusApi.onLaunchStatus((ev) => setLaunchStatus(ev)),
+      nexusApi.onBatchArtworkProgress((ev) => {
+        setBatchArtworkProgress(ev.done ? null : ev);
+        if (ev.updated > 0) {
+          bumpArtworkRevision();
+          void qc.invalidateQueries({ queryKey: ['games'] });
+          void qc.invalidateQueries({ queryKey: ['dashboard'] });
+        }
+      }),
     ]).then((unlisteners) => {
       if (cancelled) {
         for (const u of unlisteners) u();
@@ -53,7 +80,15 @@ function TauriEventBridge() {
       cancelled = true;
       for (const u of cleanups) u();
     };
-  }, [qc, setDiscovering, setDiscoveryProgress, setLaunchStatus]);
+  }, [
+    qc,
+    setDiscovering,
+    setDiscoveryProgress,
+    setBatchArtworkProgress,
+    setLaunchStatus,
+    setArtworkAnimationMode,
+    bumpArtworkRevision,
+  ]);
 
   return null;
 }
@@ -65,7 +100,8 @@ export function App() {
         <TauriEventBridge />
         <AppShell>
           <Routes>
-            <Route path="/" element={<LibraryPage />} />
+            <Route path="/" element={<HomePage />} />
+            <Route path="/library" element={<LibraryPage />} />
             <Route path="/installed" element={<LibraryPage installedOnly />} />
             <Route path="/game/:gameId" element={<GameDetailPage />} />
             <Route path="/integrations" element={<IntegrationsPage />} />

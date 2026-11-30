@@ -65,3 +65,25 @@ pub struct SteamGridDbStatus {
     pub configured: bool,
     pub storage_backend: String,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BatchArtworkProgressEvent {
+    pub processed: usize,
+    pub total: usize,
+    pub updated: usize,
+    pub skipped: usize,
+    pub failed: usize,
+    pub current_game_title: Option<String>,
+    pub done: bool,
+    pub cancelled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BatchArtworkSummary {
+    pub processed: usize,
+    pub total: usize,
+    pub updated: usize,
+    pub skipped: usize,
+    pub failed: usize,
+    pub cancelled: bool,
+}

@@ -3,6 +3,8 @@ use std::sync::Arc;
 
 use nexus_domain::ProviderDescriptor;
 
+use crate::epic::EpicProvider;
+use crate::gog::GogProvider;
 use crate::manual::ManualProvider;
 use crate::planned::planned_providers;
 use crate::steam::SteamProvider;
@@ -20,17 +22,24 @@ impl ProviderRegistry {
         Self::default()
     }
 
-    /// Builds the Phase 1 default registry: Steam (implemented), Manual (implemented),
-    /// plus transparent planned descriptors for the remaining 12 ecosystems so the UI
-    /// accurately separates planned vs implemented vs validated status.
-    pub fn with_phase1_defaults() -> Self {
+    /// Builds the Phase 2A default registry: Steam, Epic Games, GOG GALAXY, and Manual (implemented),
+    /// plus transparent planned descriptors for the remaining 10 ecosystems so the UI accurately
+    /// separates planned vs implemented vs validated status.
+    pub fn with_phase2a_defaults() -> Self {
         let mut registry = Self::new();
         registry.register(Arc::new(SteamProvider::new()));
+        registry.register(Arc::new(EpicProvider::new()));
+        registry.register(Arc::new(GogProvider::new()));
         registry.register(Arc::new(ManualProvider::new()));
         for planned in planned_providers() {
             registry.register(planned);
         }
         registry
+    }
+
+    /// Backwards-compatible alias kept for existing callers/tests.
+    pub fn with_phase1_defaults() -> Self {
+        Self::with_phase2a_defaults()
     }
 
     pub fn register(&mut self, provider: Arc<dyn GameProvider>) {

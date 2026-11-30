@@ -83,11 +83,17 @@ export function IntegrationsPage() {
                 </button>
               </div>
 
-              <div className="mt-4 grid grid-cols-2 gap-3 rounded-lg border border-[#232B3D]/70 bg-[#0D1017] p-3 text-xs">
+              <div className="mt-4 grid grid-cols-3 gap-3 rounded-lg border border-[#232B3D]/70 bg-[#0D1017] p-3 text-xs">
                 <div>
-                  <span className="text-[#6E7C99]">Jogos instalados</span>
-                  <p className="tabular-nums mt-0.5 text-sm font-semibold text-[#EEF2FA]">
+                  <span className="text-[#6E7C99]">Instalados</span>
+                  <p className="tabular-nums mt-0.5 text-sm font-semibold text-[#2FD187]">
                     {p.installed_games_count}
+                  </p>
+                </div>
+                <div>
+                  <span className="text-[#6E7C99]">No catálogo</span>
+                  <p className="tabular-nums mt-0.5 text-sm font-semibold text-[#EEF2FA]">
+                    {p.total_games_count}
                   </p>
                 </div>
                 <div>
@@ -129,7 +135,7 @@ export function IntegrationsPage() {
 
       <section className="mt-8">
         <h2 className="text-sm font-semibold text-[#EEF2FA]">
-          Ecossistemas planejados para as Fases 2A–2F ({planned.length})
+          Ecossistemas planejados para as Fases 2B–2F ({planned.length})
         </h2>
         <p className="mt-1 text-xs text-[#94A0B8]">
           Estes adaptadores já tiveram seus caminhos investigados na Fase 0 e entrarão

@@ -94,6 +94,22 @@ pub struct DiscoveredInstallation {
     pub discovery_source: String,
     pub cover_local_path: Option<String>,
     pub banner_local_path: Option<String>,
+    #[serde(default)]
+    pub icon_local_path: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub developer: Option<String>,
+    #[serde(default)]
+    pub publisher: Option<String>,
+    #[serde(default)]
+    pub release_date: Option<String>,
+    #[serde(default)]
+    pub genres: Vec<String>,
+    #[serde(default)]
+    pub playtime_seconds: Option<i64>,
+    #[serde(default)]
+    pub cross_platform_aliases: Vec<(String, String)>,
     pub last_played_at: Option<DateTime<Utc>>,
     pub launch_target: DiscoveredLaunchTarget,
     pub source_metadata_json: String,

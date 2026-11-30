@@ -1,4 +1,4 @@
-use nexus_domain::{DiscoverySummary, LaunchStatusEvent};
+use nexus_domain::{BatchArtworkProgressEvent, DiscoverySummary, LaunchStatusEvent};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -15,6 +15,7 @@ pub trait EventSink: Send + Sync {
     fn emit_discovery_progress(&self, event: DiscoveryProgressEvent);
     fn emit_discovery_completed(&self, summary: DiscoverySummary);
     fn emit_launch_status(&self, event: LaunchStatusEvent);
+    fn emit_batch_artwork_progress(&self, _event: BatchArtworkProgressEvent) {}
 }
 
 #[derive(Debug, Default)]
@@ -24,4 +25,5 @@ impl EventSink for NoopEventSink {
     fn emit_discovery_progress(&self, _event: DiscoveryProgressEvent) {}
     fn emit_discovery_completed(&self, _summary: DiscoverySummary) {}
     fn emit_launch_status(&self, _event: LaunchStatusEvent) {}
+    fn emit_batch_artwork_progress(&self, _event: BatchArtworkProgressEvent) {}
 }

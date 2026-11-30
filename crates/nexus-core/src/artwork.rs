@@ -1,17 +1,21 @@
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use nexus_database::NexusDatabase;
 use nexus_domain::{
-    ArtworkKind, GameDetail, SteamGridDbAsset, SteamGridDbGame, SteamGridDbStatus,
-    detect_valid_image_extension, validate_steamgriddb_asset_url,
+    ArtworkKind, BatchArtworkProgressEvent, BatchArtworkSummary, GameDetail, SteamGridDbAsset,
+    SteamGridDbGame, SteamGridDbStatus, detect_valid_image_extension,
+    validate_steamgriddb_asset_url,
 };
 use reqwest::Client;
 use serde::Deserialize;
-use tracing::{debug, info};
+use tokio_util::sync::CancellationToken;
+use tracing::{debug, info, warn};
 use uuid::Uuid;
 
 use crate::CoreError;
+use crate::events::EventSink;
 use crate::paths::NexusPaths;
 
 const SGDB_SERVICE_NAME: &str = "com.nexus.gaminghub.steamgriddb";
@@ -486,6 +490,189 @@ impl ArtworkService {
 
         Ok(self.db.set_game_artwork(game_id, kind, None, false).await?)
     }
+
+    /// Opt-in, rate-limited, cancellable batch fetcher that fills ONLY missing cover/banner slots
+    /// from SteamGridDB without ever overwriting existing or user-locked artwork.
+    pub async fn fill_missing_artwork(
+        &self,
+        events: Arc<dyn EventSink>,
+        cancel: CancellationToken,
+    ) -> Result<BatchArtworkSummary, CoreError> {
+        let _ = self.require_api_key()?;
+        let missing = self.db.list_games_missing_artwork().await?;
+        let total = missing.len();
+        let mut processed = 0usize;
+        let mut updated = 0usize;
+        let mut skipped = 0usize;
+        let mut failed = 0usize;
+
+        for (game_id, title) in missing {
+            if cancel.is_cancelled() {
+                events.emit_batch_artwork_progress(BatchArtworkProgressEvent {
+                    processed,
+                    total,
+                    updated,
+                    skipped,
+                    failed,
+                    current_game_title: None,
+                    done: true,
+                    cancelled: true,
+                });
+                return Ok(BatchArtworkSummary {
+                    processed,
+                    total,
+                    updated,
+                    skipped,
+                    failed,
+                    cancelled: true,
+                });
+            }
+
+            events.emit_batch_artwork_progress(BatchArtworkProgressEvent {
+                processed,
+                total,
+                updated,
+                skipped,
+                failed,
+                current_game_title: Some(title.clone()),
+                done: false,
+                cancelled: false,
+            });
+
+            let Ok(detail) = self.db.get_game_detail(game_id).await else {
+                skipped += 1;
+                processed += 1;
+                continue;
+            };
+
+            let needs_cover = detail.cover_cache_path.is_none()
+                && !detail.locked_fields.iter().any(|f| f == "cover_cache_path");
+            let needs_banner = detail.banner_cache_path.is_none()
+                && !detail
+                    .locked_fields
+                    .iter()
+                    .any(|f| f == "banner_cache_path");
+
+            if !needs_cover && !needs_banner {
+                skipped += 1;
+                processed += 1;
+                continue;
+            }
+
+            let sgdb_games = match self.resolve_steamgriddb_games_for_game(game_id).await {
+                Ok(g) => g,
+                Err(err) => {
+                    warn!(game = %title, error = %err, "Falha ao resolver jogo no SteamGridDB em lote");
+                    failed += 1;
+                    processed += 1;
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                    continue;
+                }
+            };
+
+            let Some(best_game) = sgdb_games.first() else {
+                skipped += 1;
+                processed += 1;
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                continue;
+            };
+
+            let mut any_updated = false;
+            if needs_cover
+                && let Ok(assets) = self
+                    .list_steamgriddb_assets(best_game.id, ArtworkKind::Cover, Some("static"))
+                    .await
+                && let Some(first) = assets.first()
+                && self
+                    .apply_remote_artwork_inner(game_id, ArtworkKind::Cover, &first.url, false)
+                    .await
+                    .is_ok()
+            {
+                any_updated = true;
+            }
+
+            if needs_banner
+                && !cancel.is_cancelled()
+                && let Ok(assets) = self
+                    .list_steamgriddb_assets(best_game.id, ArtworkKind::Banner, Some("static"))
+                    .await
+                && let Some(first) = assets.first()
+                && self
+                    .apply_remote_artwork_inner(game_id, ArtworkKind::Banner, &first.url, false)
+                    .await
+                    .is_ok()
+            {
+                any_updated = true;
+            }
+
+            if any_updated {
+                updated += 1;
+            } else {
+                skipped += 1;
+            }
+            processed += 1;
+            tokio::time::sleep(Duration::from_millis(350)).await;
+        }
+
+        events.emit_batch_artwork_progress(BatchArtworkProgressEvent {
+            processed,
+            total,
+            updated,
+            skipped,
+            failed,
+            current_game_title: None,
+            done: true,
+            cancelled: false,
+        });
+
+        Ok(BatchArtworkSummary {
+            processed,
+            total,
+            updated,
+            skipped,
+            failed,
+            cancelled: false,
+        })
+    }
+
+    async fn apply_remote_artwork_inner(
+        &self,
+        game_id: Uuid,
+        kind: ArtworkKind,
+        image_url: &str,
+        lock_field: bool,
+    ) -> Result<GameDetail, CoreError> {
+        let validated_url = validate_steamgriddb_asset_url(image_url)?;
+        let resp = self
+            .http
+            .get(&validated_url)
+            .send()
+            .await
+            .map_err(|e| CoreError::Artwork(format!("falha ao baixar arte: {e}")))?;
+        if !resp.status().is_success() {
+            return Err(CoreError::Artwork(format!(
+                "download falhou com status {}",
+                resp.status()
+            )));
+        }
+        if let Some(len) = resp.content_length()
+            && len > MAX_ARTWORK_BYTES
+        {
+            return Err(CoreError::Artwork(
+                "arte remota excede limite de 25 MB".into(),
+            ));
+        }
+        let bytes = resp
+            .bytes()
+            .await
+            .map_err(|e| CoreError::Artwork(format!("falha ao ler bytes da arte: {e}")))?;
+        let dest = self.save_validated_bytes(game_id, kind, &bytes)?;
+        let dest_str = dest.to_string_lossy().to_string();
+        Ok(self
+            .db
+            .set_game_artwork(game_id, kind, Some(&dest_str), lock_field)
+            .await?)
+    }
 }
 
 #[cfg(test)]
@@ -532,6 +719,14 @@ mod tests {
                 discovery_source: "manual".into(),
                 cover_local_path: None,
                 banner_local_path: None,
+                icon_local_path: None,
+                description: None,
+                developer: None,
+                publisher: None,
+                release_date: None,
+                genres: vec![],
+                playtime_seconds: None,
+                cross_platform_aliases: vec![],
                 last_played_at: None,
                 launch_target: DiscoveredLaunchTarget {
                     target_kind: LaunchTargetKind::ValidatedExecutable,

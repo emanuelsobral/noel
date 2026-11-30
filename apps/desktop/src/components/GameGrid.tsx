@@ -1,5 +1,14 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { HardDrive, Play, Star } from 'lucide-react';
+import {
+  Eye,
+  EyeOff,
+  FolderOpen,
+  HardDrive,
+  ImageIcon,
+  MoreHorizontal,
+  Play,
+  Star,
+} from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
@@ -12,6 +21,9 @@ interface GameGridProps {
   viewMode: 'grid' | 'list';
   onQuickLaunch: (game: GameCardSummary) => void;
   onToggleFavorite: (game: GameCardSummary) => void;
+  onOpenArtwork?: (game: GameCardSummary) => void;
+  onOpenFolder?: (game: GameCardSummary) => void;
+  onToggleHidden?: (game: GameCardSummary) => void;
 }
 
 const MIN_CARD_WIDTH = 176;
@@ -19,10 +31,20 @@ const CARD_GAP = 18;
 const CARD_TEXT_HEIGHT = 56;
 const LIST_ROW_HEIGHT = 60;
 
-export function GameGrid({ games, viewMode, onQuickLaunch, onToggleFavorite }: GameGridProps) {
+export function GameGrid({
+  games,
+  viewMode,
+  onQuickLaunch,
+  onToggleFavorite,
+  onOpenArtwork,
+  onOpenFolder,
+  onToggleHidden,
+}: GameGridProps) {
   const navigate = useNavigate();
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const [containerWidth, setContainerWidth] = useState(1040);
+  const [hoveredGameId, setHoveredGameId] = useState<string | null>(null);
+  const [openMenuGameId, setOpenMenuGameId] = useState<string | null>(null);
 
   useEffect(() => {
     const el = scrollContainerRef.current;
@@ -39,6 +61,13 @@ export function GameGrid({ games, viewMode, onQuickLaunch, onToggleFavorite }: G
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
+
+  useEffect(() => {
+    if (!openMenuGameId) return;
+    const onClickOutside = () => setOpenMenuGameId(null);
+    window.addEventListener('click', onClickOutside);
+    return () => window.removeEventListener('click', onClickOutside);
+  }, [openMenuGameId]);
 
   const columnCount = useMemo(() => {
     if (viewMode === 'list') return 1;
@@ -112,8 +141,10 @@ export function GameGrid({ games, viewMode, onQuickLaunch, onToggleFavorite }: G
                 </button>
 
                 <div className="flex shrink-0 items-center gap-5 text-xs text-[#94A0B8]">
-                  <span className="w-24 truncate">
-                    {providerDisplayName(game.primary_provider_id)}
+                  <span className="w-28 truncate">
+                    {game.provider_ids.length > 1
+                      ? `${providerDisplayName(game.primary_provider_id)} +${game.provider_ids.length - 1}`
+                      : providerDisplayName(game.primary_provider_id)}
                   </span>
                   <span className="hidden w-28 truncate md:inline">
                     {BACKLOG_LABELS[game.backlog_status]}
@@ -173,96 +204,180 @@ export function GameGrid({ games, viewMode, onQuickLaunch, onToggleFavorite }: G
                 gap: `${CARD_GAP}px`,
               }}
             >
-              {rowGames.map((game) => (
-                <article
-                  key={game.id}
-                  className="group relative flex flex-col"
-                  data-testid="game-card"
-                >
-                  <div className="relative aspect-[2/3] w-full overflow-hidden rounded-lg border border-[#232B3D] bg-[#141925] transition-colors group-hover:border-[#4C82FF]/80">
-                    <button
-                      type="button"
-                      onClick={() => navigate(`/game/${game.id}`)}
-                      className="block h-full w-full text-left"
-                      aria-label={`Abrir detalhes de ${game.canonical_title}`}
-                    >
-                      <GameArtwork
-                        gameId={game.id}
-                        title={game.canonical_title}
-                        providerId={game.primary_provider_id}
-                        hasArtwork={Boolean(game.cover_cache_path)}
-                        artworkPath={game.cover_cache_path}
-                        kind="cover"
-                        className="transition-transform duration-200 group-hover:scale-[1.03]"
-                      />
-                    </button>
-
-                    <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-[#090B10]/90 via-[#090B10]/40 to-transparent opacity-0 transition-opacity group-hover:opacity-100" />
-
-                    <button
-                      type="button"
-                      aria-label={
-                        game.is_favorite
-                          ? `Remover ${game.canonical_title} dos favoritos`
-                          : `Favoritar ${game.canonical_title}`
-                      }
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onToggleFavorite(game);
-                      }}
-                      className={`absolute right-2 top-2 rounded-md bg-[#090B10]/75 p-1.5 backdrop-blur-sm transition-opacity ${
-                        game.is_favorite
-                          ? 'opacity-100 text-[#F5B749]'
-                          : 'opacity-0 text-[#EEF2FA] group-hover:opacity-100'
-                      }`}
-                    >
-                      <Star className={`h-3.5 w-3.5 ${game.is_favorite ? 'fill-current' : ''}`} />
-                    </button>
-
-                    {game.is_installed && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onQuickLaunch(game);
-                        }}
-                        className="absolute bottom-2.5 right-2.5 inline-flex items-center gap-1 rounded-md bg-[#4C82FF] px-2.5 py-1.5 text-xs font-semibold text-white opacity-0 shadow-sm transition-opacity hover:bg-[#3B71EE] group-hover:opacity-100 focus:opacity-100"
-                      >
-                        <Play className="h-3 w-3 fill-current" />
-                        Jogar
-                      </button>
-                    )}
-                  </div>
-
-                  <div className="mt-2 flex items-start justify-between gap-2 px-0.5">
-                    <div className="min-w-0">
+              {rowGames.map((game) => {
+                const menuOpen = openMenuGameId === game.id;
+                return (
+                  <article
+                    key={game.id}
+                    onMouseEnter={() => setHoveredGameId(game.id)}
+                    onMouseLeave={() => setHoveredGameId((cur) => (cur === game.id ? null : cur))}
+                    className="group relative flex flex-col"
+                    data-testid="game-card"
+                  >
+                    <div className="relative aspect-[2/3] w-full overflow-hidden rounded-lg border border-[#232B3D] bg-[#141925] transition-colors group-hover:border-[#4C82FF]/80">
                       <button
                         type="button"
                         onClick={() => navigate(`/game/${game.id}`)}
-                        className="block w-full truncate text-left text-sm font-medium text-[#EEF2FA] hover:text-[#4C82FF]"
+                        className="block h-full w-full text-left"
+                        aria-label={`Abrir detalhes de ${game.canonical_title}`}
                       >
-                        {game.canonical_title}
+                        <GameArtwork
+                          gameId={game.id}
+                          title={game.canonical_title}
+                          providerId={game.primary_provider_id}
+                          hasArtwork={Boolean(game.cover_cache_path)}
+                          artworkPath={game.cover_cache_path}
+                          kind="cover"
+                          isHovered={hoveredGameId === game.id}
+                          className="transition-transform duration-200 group-hover:scale-[1.03]"
+                        />
                       </button>
-                      <div className="mt-0.5 flex items-center gap-2 text-xs text-[#94A0B8]">
-                        <span className="truncate">
-                          {providerDisplayName(game.primary_provider_id)}
-                        </span>
-                        {game.size_bytes != null && game.size_bytes > 0 && (
-                          <span className="tabular-nums text-[#6E7C99]">
-                            {formatBytes(game.size_bytes)}
-                          </span>
-                        )}
-                      </div>
+
+                      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-[#090B10]/90 via-[#090B10]/40 to-transparent opacity-0 transition-opacity group-hover:opacity-100" />
+
+                      {(onOpenArtwork || onOpenFolder || onToggleHidden) && (
+                        <div className="absolute left-2 top-2 z-10">
+                          <button
+                            type="button"
+                            aria-label={`Mais ações para ${game.canonical_title}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setOpenMenuGameId(menuOpen ? null : game.id);
+                            }}
+                            className={`rounded-md bg-[#090B10]/75 p-1.5 text-[#EEF2FA] backdrop-blur-sm transition-opacity ${
+                              menuOpen
+                                ? 'opacity-100'
+                                : 'opacity-0 group-hover:opacity-100 focus:opacity-100'
+                            }`}
+                          >
+                            <MoreHorizontal className="h-3.5 w-3.5" />
+                          </button>
+
+                          {menuOpen && (
+                            <div
+                              role="menu"
+                              tabIndex={-1}
+                              onClick={(e) => e.stopPropagation()}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Escape') setOpenMenuGameId(null);
+                              }}
+                              className="mt-1 w-44 rounded-lg border border-[#232B3D] bg-[#11151E] p-1 shadow-xl"
+                            >
+                              {onOpenArtwork && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenMenuGameId(null);
+                                    onOpenArtwork(game);
+                                  }}
+                                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-[#EEF2FA] hover:bg-[#181E2B]"
+                                >
+                                  <ImageIcon className="h-3.5 w-3.5 text-[#4C82FF]" />
+                                  Personalizar artes
+                                </button>
+                              )}
+                              {onOpenFolder && game.is_installed && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenMenuGameId(null);
+                                    onOpenFolder(game);
+                                  }}
+                                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-[#EEF2FA] hover:bg-[#181E2B]"
+                                >
+                                  <FolderOpen className="h-3.5 w-3.5 text-[#94A0B8]" />
+                                  Abrir pasta
+                                </button>
+                              )}
+                              {onToggleHidden && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenMenuGameId(null);
+                                    onToggleHidden(game);
+                                  }}
+                                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-[#EEF2FA] hover:bg-[#181E2B]"
+                                >
+                                  {game.is_hidden ? (
+                                    <Eye className="h-3.5 w-3.5 text-[#94A0B8]" />
+                                  ) : (
+                                    <EyeOff className="h-3.5 w-3.5 text-[#94A0B8]" />
+                                  )}
+                                  {game.is_hidden ? 'Exibir na biblioteca' : 'Ocultar jogo'}
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      <button
+                        type="button"
+                        aria-label={
+                          game.is_favorite
+                            ? `Remover ${game.canonical_title} dos favoritos`
+                            : `Favoritar ${game.canonical_title}`
+                        }
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleFavorite(game);
+                        }}
+                        className={`absolute right-2 top-2 rounded-md bg-[#090B10]/75 p-1.5 backdrop-blur-sm transition-opacity ${
+                          game.is_favorite
+                            ? 'opacity-100 text-[#F5B749]'
+                            : 'opacity-0 text-[#EEF2FA] group-hover:opacity-100'
+                        }`}
+                      >
+                        <Star className={`h-3.5 w-3.5 ${game.is_favorite ? 'fill-current' : ''}`} />
+                      </button>
+
+                      {game.is_installed && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onQuickLaunch(game);
+                          }}
+                          className="absolute bottom-2.5 right-2.5 inline-flex items-center gap-1 rounded-md bg-[#4C82FF] px-2.5 py-1.5 text-xs font-semibold text-white opacity-0 shadow-sm transition-opacity hover:bg-[#3B71EE] group-hover:opacity-100 focus:opacity-100"
+                        >
+                          <Play className="h-3 w-3 fill-current" />
+                          Jogar
+                        </button>
+                      )}
                     </div>
-                    <span
-                      className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${
-                        game.is_installed ? 'bg-[#2FD187]' : 'bg-[#4E5A73]'
-                      }`}
-                      title={game.is_installed ? 'Instalado' : 'Não instalado'}
-                    />
-                  </div>
-                </article>
-              ))}
+
+                    <div className="mt-2 flex items-start justify-between gap-2 px-0.5">
+                      <div className="min-w-0">
+                        <button
+                          type="button"
+                          onClick={() => navigate(`/game/${game.id}`)}
+                          className="block w-full truncate text-left text-sm font-medium text-[#EEF2FA] hover:text-[#4C82FF]"
+                        >
+                          {game.canonical_title}
+                        </button>
+                        <div className="mt-0.5 flex items-center gap-2 text-xs text-[#94A0B8]">
+                          <span className="truncate">
+                            {game.provider_ids.length > 1
+                              ? `${providerDisplayName(game.primary_provider_id)} +${game.provider_ids.length - 1}`
+                              : providerDisplayName(game.primary_provider_id)}
+                          </span>
+                          {game.size_bytes != null && game.size_bytes > 0 && (
+                            <span className="tabular-nums text-[#6E7C99]">
+                              {formatBytes(game.size_bytes)}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <span
+                        className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${
+                          game.is_installed ? 'bg-[#2FD187]' : 'bg-[#4E5A73]'
+                        }`}
+                        title={game.is_installed ? 'Instalado' : 'Não instalado'}
+                      />
+                    </div>
+                  </article>
+                );
+              })}
             </div>
           );
         })}

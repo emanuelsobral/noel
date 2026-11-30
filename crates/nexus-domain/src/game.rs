@@ -220,7 +220,9 @@ pub struct ProviderGameView {
     pub commercial_origin: Option<String>,
     pub raw_title: String,
     pub entitlement_type: EntitlementType,
+    pub grouping_origin: String,
     pub grouping_confidence: f64,
+    pub playtime_seconds: Option<i64>,
     pub last_seen_at: DateTime<Utc>,
 }
 
@@ -260,6 +262,9 @@ pub struct GameDetail {
     pub is_favorite: bool,
     pub is_hidden: bool,
     pub preferred_provider_id: Option<String>,
+    pub preferred_installation_id: Option<Uuid>,
+    pub is_manual_only: bool,
+    pub can_ungroup: bool,
     pub description: Option<String>,
     pub developer: Option<String>,
     pub publisher: Option<String>,
@@ -294,12 +299,87 @@ pub enum LibrarySort {
 pub struct LibraryFilter {
     pub search: Option<String>,
     pub provider_id: Option<String>,
+    #[serde(default)]
     pub installed_only: bool,
+    #[serde(default)]
+    pub not_installed_only: bool,
+    #[serde(default)]
     pub favorites_only: bool,
+    #[serde(default)]
     pub include_hidden: bool,
     pub backlog_status: Option<BacklogStatus>,
     pub volume_root: Option<String>,
+    #[serde(default)]
     pub sort: LibrarySort,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ImportConflictView {
+    pub id: Uuid,
+    pub candidate_game_id: Uuid,
+    pub candidate_title: String,
+    pub incoming_provider_game_id: Uuid,
+    pub provider_id: String,
+    pub external_id: String,
+    pub raw_title: String,
+    pub confidence_score: f64,
+    pub reason: String,
+    pub status: String,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConflictResolutionAction {
+    Merge,
+    KeepSeparate,
+    Dismiss,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProviderCountSummary {
+    pub provider_id: String,
+    pub total: i64,
+    pub installed: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VolumeStorageSummary {
+    pub volume_root: String,
+    pub installed_count: i64,
+    pub size_bytes: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DashboardSummary {
+    pub hero_game: Option<GameCardSummary>,
+    pub continue_playing: Vec<GameCardSummary>,
+    pub favorites: Vec<GameCardSummary>,
+    pub recently_added: Vec<GameCardSummary>,
+    pub total_games: i64,
+    pub installed_games: i64,
+    pub total_installed_bytes: i64,
+    pub total_playtime_seconds: i64,
+    pub provider_counts: Vec<ProviderCountSummary>,
+    pub volume_stats: Vec<VolumeStorageSummary>,
+    pub pending_conflicts_count: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SteamWebApiStatus {
+    pub configured: bool,
+    pub steam_id: Option<String>,
+    pub detected_steam_id: Option<String>,
+    pub storage_backend: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SteamWebApiSyncSummary {
+    pub total_owned: usize,
+    pub newly_imported: usize,
+    pub updated: usize,
+    pub playtime_updated: usize,
+    pub warning: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -323,6 +403,59 @@ pub fn normalize_sort_title(title: &str) -> String {
     trimmed
 }
 
+/// Normalizes a game title for multiplatform deduplication (strips trademarks, store suffixes,
+/// punctuation, and collapses whitespace while preserving sequel numbers and core edition words).
+pub fn normalize_dedup_title(title: &str) -> String {
+    let mut s = title.trim().to_lowercase();
+    for suffix in [
+        " - amazon prime",
+        " (amazon prime)",
+        " - epic games",
+        " - gog edition",
+        " - steam edition",
+    ] {
+        if let Some(stripped) = s.strip_suffix(suffix) {
+            s = stripped.to_string();
+        }
+    }
+
+    let cleaned: String = s
+        .chars()
+        .map(|c| {
+            if matches!(c, '™' | '®' | '©') {
+                ' '
+            } else if c.is_alphanumeric() {
+                c
+            } else {
+                ' '
+            }
+        })
+        .collect();
+
+    cleaned.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Computes token Jaccard similarity in `[0.0, 1.0]` between two normalized titles.
+pub fn title_token_similarity(a: &str, b: &str) -> f64 {
+    let na = normalize_dedup_title(a);
+    let nb = normalize_dedup_title(b);
+    if na.is_empty() || nb.is_empty() {
+        return 0.0;
+    }
+    if na == nb {
+        return 1.0;
+    }
+    let set_a: std::collections::HashSet<&str> = na.split_whitespace().collect();
+    let set_b: std::collections::HashSet<&str> = nb.split_whitespace().collect();
+    let intersection = set_a.intersection(&set_b).count();
+    let union = set_a.union(&set_b).count();
+    if union == 0 {
+        0.0
+    } else {
+        intersection as f64 / union as f64
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -334,5 +467,18 @@ mod tests {
             "last of us™ part i"
         );
         assert_eq!(normalize_sort_title("Terraria"), "terraria");
+    }
+
+    #[test]
+    fn dedup_title_normalizes_trademarks_and_store_suffixes() {
+        assert_eq!(
+            normalize_dedup_title("Tomb Raider: Underworld - Amazon Prime"),
+            normalize_dedup_title("Tomb Raider™: Underworld")
+        );
+        assert!(title_token_similarity("Control Ultimate Edition", "Control") >= 0.3);
+        assert_eq!(
+            title_token_similarity("Hollow Knight: Silksong", "Hollow Knight™ Silksong"),
+            1.0
+        );
     }
 }

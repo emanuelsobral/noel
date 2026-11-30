@@ -2,9 +2,10 @@ use std::sync::Arc;
 
 use nexus_database::NexusDatabase;
 use nexus_domain::{
-    ArtworkKind, DiscoverySummary, GameCardSummary, GameDetail, LaunchStatusEvent, LibraryFilter,
+    ArtworkKind, BatchArtworkSummary, ConflictResolutionAction, DashboardSummary, DiscoverySummary,
+    GameCardSummary, GameDetail, ImportConflictView, LaunchStatusEvent, LibraryFilter,
     ManualGameInput, ProviderStatusView, SteamGridDbAsset, SteamGridDbGame, SteamGridDbStatus,
-    UpdateGameUserData,
+    SteamWebApiStatus, SteamWebApiSyncSummary, UpdateGameUserData,
 };
 use nexus_providers::{ManualProvider, ProviderRegistry};
 use tokio::sync::Mutex;
@@ -17,15 +18,19 @@ use crate::discovery::DiscoveryEngine;
 use crate::events::EventSink;
 use crate::launch::{LaunchEngine, ProcessSpawner, WindowsProcessSpawner};
 use crate::paths::NexusPaths;
+use crate::steam_api::SteamWebApiService;
 
 /// Primary application facade decoupling desktop UI (and future CLI/Console Mode) from internals.
 pub struct NexusCore {
     paths: NexusPaths,
     db: NexusDatabase,
+    events: Arc<dyn EventSink>,
     discovery: DiscoveryEngine,
     launcher: LaunchEngine,
     artwork: ArtworkService,
+    steam_api: SteamWebApiService,
     active_discovery_cancel: Mutex<Option<CancellationToken>>,
+    active_batch_art_cancel: Mutex<Option<CancellationToken>>,
 }
 
 impl NexusCore {
@@ -34,21 +39,25 @@ impl NexusCore {
         events: Arc<dyn EventSink>,
     ) -> Result<Self, CoreError> {
         let db = NexusDatabase::connect_file(paths.db_path()).await?;
-        let registry = Arc::new(ProviderRegistry::with_phase1_defaults());
+        let registry = Arc::new(ProviderRegistry::with_phase2a_defaults());
         let discovery = DiscoveryEngine::new(db.clone(), registry, Arc::clone(&events));
         discovery.sync_provider_descriptors().await?;
 
         let spawner: Arc<dyn ProcessSpawner> = Arc::new(WindowsProcessSpawner);
-        let launcher = LaunchEngine::new(db.clone(), events, spawner);
+        let launcher = LaunchEngine::new(db.clone(), Arc::clone(&events), spawner);
         let artwork = ArtworkService::new(db.clone(), paths.clone())?;
+        let steam_api = SteamWebApiService::new(db.clone())?;
 
         Ok(Self {
             paths,
             db,
+            events,
             discovery,
             launcher,
             artwork,
+            steam_api,
             active_discovery_cancel: Mutex::new(None),
+            active_batch_art_cancel: Mutex::new(None),
         })
     }
 
@@ -90,6 +99,10 @@ impl NexusCore {
         }
     }
 
+    pub async fn get_dashboard_summary(&self) -> Result<DashboardSummary, CoreError> {
+        Ok(self.db.get_dashboard_summary().await?)
+    }
+
     pub async fn list_games(
         &self,
         filter: &LibraryFilter,
@@ -115,6 +128,58 @@ impl NexusCore {
         Ok(self.db.get_game_detail(game_id).await?)
     }
 
+    pub async fn update_manual_game(
+        &self,
+        game_id: Uuid,
+        input: &ManualGameInput,
+    ) -> Result<GameDetail, CoreError> {
+        let discovered = ManualProvider::build_manual_installation(input)?;
+        Ok(self.db.update_manual_game(game_id, &discovered).await?)
+    }
+
+    pub async fn delete_manual_game(&self, game_id: Uuid) -> Result<(), CoreError> {
+        Ok(self.db.delete_manual_game(game_id).await?)
+    }
+
+    pub async fn set_preferred_platform(
+        &self,
+        game_id: Uuid,
+        provider_id: &str,
+        installation_id: Option<Uuid>,
+    ) -> Result<GameDetail, CoreError> {
+        Ok(self
+            .db
+            .set_preferred_platform(game_id, provider_id, installation_id)
+            .await?)
+    }
+
+    pub async fn merge_games(
+        &self,
+        target_game_id: Uuid,
+        source_game_id: Uuid,
+    ) -> Result<GameDetail, CoreError> {
+        Ok(self.db.merge_games(target_game_id, source_game_id).await?)
+    }
+
+    pub async fn ungroup_provider_game(
+        &self,
+        provider_game_id: Uuid,
+    ) -> Result<GameDetail, CoreError> {
+        Ok(self.db.ungroup_provider_game(provider_game_id).await?)
+    }
+
+    pub async fn list_import_conflicts(&self) -> Result<Vec<ImportConflictView>, CoreError> {
+        Ok(self.db.list_import_conflicts().await?)
+    }
+
+    pub async fn resolve_import_conflict(
+        &self,
+        conflict_id: Uuid,
+        action: ConflictResolutionAction,
+    ) -> Result<(), CoreError> {
+        Ok(self.db.resolve_import_conflict(conflict_id, action).await?)
+    }
+
     pub async fn list_providers(&self) -> Result<Vec<ProviderStatusView>, CoreError> {
         Ok(self.db.list_provider_statuses().await?)
     }
@@ -129,6 +194,26 @@ impl NexusCore {
         installation_id: Option<Uuid>,
     ) -> Result<LaunchStatusEvent, CoreError> {
         self.launcher.launch_game(game_id, installation_id).await
+    }
+
+    pub async fn request_install_game(
+        &self,
+        game_id: Uuid,
+        provider_id: &str,
+    ) -> Result<String, CoreError> {
+        self.launcher
+            .request_install_game(game_id, provider_id)
+            .await
+    }
+
+    pub async fn request_uninstall_game(
+        &self,
+        game_id: Uuid,
+        provider_id: &str,
+    ) -> Result<String, CoreError> {
+        self.launcher
+            .request_uninstall_game(game_id, provider_id)
+            .await
     }
 
     pub async fn open_installation_folder(
@@ -147,6 +232,26 @@ impl NexusCore {
 
     pub async fn set_preference(&self, key: &str, value_json: &str) -> Result<(), CoreError> {
         Ok(self.db.set_preference(key, value_json).await?)
+    }
+
+    pub async fn steam_web_api_status(&self) -> Result<SteamWebApiStatus, CoreError> {
+        self.steam_api.status().await
+    }
+
+    pub async fn configure_steam_web_api(
+        &self,
+        api_key: Option<&str>,
+        steam_id: Option<&str>,
+    ) -> Result<SteamWebApiStatus, CoreError> {
+        self.steam_api.configure(api_key, steam_id).await
+    }
+
+    pub async fn delete_steam_web_api_key(&self) -> Result<SteamWebApiStatus, CoreError> {
+        self.steam_api.delete_credentials().await
+    }
+
+    pub async fn sync_steam_owned_games(&self) -> Result<SteamWebApiSyncSummary, CoreError> {
+        self.steam_api.sync_owned_games().await
     }
 
     pub fn steamgriddb_status(&self) -> Result<SteamGridDbStatus, CoreError> {
@@ -216,5 +321,31 @@ impl NexusCore {
         kind: ArtworkKind,
     ) -> Result<GameDetail, CoreError> {
         self.artwork.reset_artwork(game_id, kind).await
+    }
+
+    pub async fn fill_missing_artwork(&self) -> Result<BatchArtworkSummary, CoreError> {
+        let token = CancellationToken::new();
+        {
+            let mut slot = self.active_batch_art_cancel.lock().await;
+            if let Some(prev) = slot.replace(token.clone()) {
+                prev.cancel();
+            }
+        }
+
+        let result = self
+            .artwork
+            .fill_missing_artwork(Arc::clone(&self.events), token)
+            .await;
+
+        let mut slot = self.active_batch_art_cancel.lock().await;
+        *slot = None;
+        result
+    }
+
+    pub async fn cancel_batch_artwork(&self) {
+        let slot = self.active_batch_art_cancel.lock().await;
+        if let Some(ref token) = *slot {
+            token.cancel();
+        }
     }
 }

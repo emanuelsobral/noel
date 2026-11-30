@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { providerDisplayName } from '../lib/format';
 import { buildGameArtworkUrl, isTauriRuntime } from '../lib/ipc';
@@ -13,6 +13,10 @@ interface GameArtworkProps {
   artworkPath?: string | null;
   kind: ArtworkKind;
   className?: string;
+  /** Optional hover state from parent card so `.webm` honors `hover` animation preference. */
+  isHovered?: boolean;
+  /** Always animate regardless of hover mode (e.g. hero banner on detail/home page). */
+  forceAnimate?: boolean;
 }
 
 function initialsFromTitle(title: string): string {
@@ -33,9 +37,13 @@ export function GameArtwork({
   artworkPath,
   kind,
   className = '',
+  isHovered = false,
+  forceAnimate = false,
 }: GameArtworkProps) {
   const artworkRevision = useUiStore((s) => s.artworkRevision);
+  const animationMode = useUiStore((s) => s.artworkAnimationMode);
   const [failed, setFailed] = useState(false);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
 
   useEffect(() => {
     if (gameId || hasArtwork || artworkRevision > 0) {
@@ -45,6 +53,19 @@ export function GameArtwork({
 
   const canRenderMedia = hasArtwork && !failed && isTauriRuntime();
   const isVideo = Boolean(artworkPath?.toLowerCase().endsWith('.webm'));
+  const shouldPlayVideo = forceAnimate || animationMode === 'always' || isHovered;
+
+  useEffect(() => {
+    const vid = videoRef.current;
+    if (!vid || !isVideo) return;
+    if (shouldPlayVideo) {
+      void vid.play().catch(() => {
+        // Autoplay may be deferred until loadeddata
+      });
+    } else {
+      vid.pause();
+    }
+  }, [isVideo, shouldPlayVideo]);
 
   if (canRenderMedia) {
     const objectClass = kind === 'logo' || kind === 'icon' ? 'object-contain' : 'object-cover';
@@ -53,12 +74,18 @@ export function GameArtwork({
     if (isVideo) {
       return (
         <video
+          ref={videoRef}
           src={src}
           aria-label={`Arte animada de ${title}`}
-          autoPlay
+          autoPlay={shouldPlayVideo}
           loop
           muted
           playsInline
+          onLoadedData={(e) => {
+            if (!shouldPlayVideo) {
+              e.currentTarget.pause();
+            }
+          }}
           onError={() => setFailed(true)}
           className={`h-full w-full ${objectClass} ${className}`}
         />

@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { FolderOpen, X } from 'lucide-react';
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, useEffect, useState } from 'react';
 
 import { isTauriRuntime, nexusApi } from '../lib/ipc';
 import { useUiStore } from '../store/uiStore';
@@ -8,6 +8,7 @@ import { useUiStore } from '../store/uiStore';
 export function ManualGameModal() {
   const open = useUiStore((s) => s.manualModalOpen);
   const setOpen = useUiStore((s) => s.setManualModalOpen);
+  const editingGame = useUiStore((s) => s.editingManualGame);
   const queryClient = useQueryClient();
 
   const [title, setTitle] = useState('');
@@ -17,9 +18,33 @@ export function ManualGameModal() {
   const [originLabel, setOriginLabel] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const isEditing = Boolean(editingGame);
+
+  useEffect(() => {
+    if (!open) return;
+    if (editingGame) {
+      const inst = editingGame.installations[0];
+      const target = inst?.launch_targets[0];
+      const pg = editingGame.provider_games[0];
+      setTitle(editingGame.canonical_title);
+      setExecutablePath(target?.target_value ?? '');
+      setWorkingDir(target?.working_dir ?? inst?.install_path ?? '');
+      setArgsText((target?.allowed_args ?? []).join(' '));
+      setOriginLabel(pg?.commercial_origin === 'manual' ? '' : (pg?.commercial_origin ?? ''));
+      setErrorMsg(null);
+    } else {
+      setTitle('');
+      setExecutablePath('');
+      setWorkingDir('');
+      setArgsText('');
+      setOriginLabel('');
+      setErrorMsg(null);
+    }
+  }, [open, editingGame]);
+
   const mutation = useMutation({
-    mutationFn: () =>
-      nexusApi.addManualGame({
+    mutationFn: () => {
+      const payload = {
         title: title.trim(),
         executable_path: executablePath.trim(),
         working_dir: workingDir.trim() ? workingDir.trim() : null,
@@ -29,16 +54,20 @@ export function ManualGameModal() {
           .filter(Boolean),
         origin_label: originLabel.trim() ? originLabel.trim() : null,
         monitor_process_name: null,
-      }),
+      };
+      if (editingGame) {
+        return nexusApi.updateManualGame(editingGame.id, payload);
+      }
+      return nexusApi.addManualGame(payload);
+    },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['games'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       void queryClient.invalidateQueries({ queryKey: ['providers'] });
       void queryClient.invalidateQueries({ queryKey: ['volumes'] });
-      setTitle('');
-      setExecutablePath('');
-      setWorkingDir('');
-      setArgsText('');
-      setOriginLabel('');
+      if (editingGame) {
+        void queryClient.invalidateQueries({ queryKey: ['game-detail', editingGame.id] });
+      }
       setErrorMsg(null);
       setOpen(false);
     },
@@ -94,10 +123,12 @@ export function ManualGameModal() {
               className="text-lg font-semibold text-[#EEF2FA]"
               style={{ fontFamily: 'var(--font-display)' }}
             >
-              Adicionar jogo manual
+              {isEditing ? 'Editar jogo manual' : 'Adicionar jogo manual'}
             </h2>
             <p className="mt-0.5 text-xs text-[#94A0B8]">
-              Cadastre jogos DRM-free, indie ou portáteis com validação segura de executável.
+              {isEditing
+                ? 'Atualize o nome, executável, diretório de trabalho ou argumentos de inicialização.'
+                : 'Cadastre jogos DRM-free, indie ou portáteis com validação segura de executável.'}
             </p>
           </div>
           <button
@@ -217,7 +248,11 @@ export function ManualGameModal() {
               disabled={mutation.isPending}
               className="rounded-lg bg-[#4C82FF] px-4 py-2 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
             >
-              {mutation.isPending ? 'Salvando...' : 'Adicionar à biblioteca'}
+              {mutation.isPending
+                ? 'Salvando...'
+                : isEditing
+                  ? 'Salvar alterações'
+                  : 'Adicionar à biblioteca'}
             </button>
           </div>
         </form>

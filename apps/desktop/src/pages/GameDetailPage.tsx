@@ -1,14 +1,19 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
+  Check,
+  Download,
   Eye,
   EyeOff,
   FolderOpen,
   HardDrive,
   ImageIcon,
+  Pencil,
   Play,
   Save,
   Star,
+  Trash2,
+  Unlink,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
@@ -43,6 +48,7 @@ export function GameDetailPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const setLaunchStatus = useUiStore((s) => s.setLaunchStatus);
+  const openEditManualGame = useUiStore((s) => s.openEditManualGame);
 
   const detailQuery = useQuery({
     queryKey: ['game-detail', gameId],
@@ -53,6 +59,8 @@ export function GameDetailPage() {
   const [notesDraft, setNotesDraft] = useState('');
   const [notesSaved, setNotesSaved] = useState(false);
   const [artworkModalOpen, setArtworkModalOpen] = useState(false);
+  const [confirmDeleteManual, setConfirmDeleteManual] = useState(false);
+  const [confirmUninstallProvider, setConfirmUninstallProvider] = useState<string | null>(null);
 
   useEffect(() => {
     if (detailQuery.data) {
@@ -60,21 +68,23 @@ export function GameDetailPage() {
     }
   }, [detailQuery.data]);
 
+  const invalidateAll = () => {
+    void queryClient.invalidateQueries({ queryKey: ['game-detail', gameId] });
+    void queryClient.invalidateQueries({ queryKey: ['games'] });
+    void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+  };
+
   const updateMutation = useMutation({
     mutationFn: (patch: Parameters<typeof nexusApi.updateGameUserData>[1]) =>
       nexusApi.updateGameUserData(gameId ?? '', patch),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['game-detail', gameId] });
-      void queryClient.invalidateQueries({ queryKey: ['games'] });
-    },
+    onSuccess: invalidateAll,
   });
 
   const launchMutation = useMutation({
     mutationFn: (installationId?: string) => nexusApi.launchGame(gameId ?? '', installationId),
     onSuccess: (event) => {
       setLaunchStatus(event);
-      void queryClient.invalidateQueries({ queryKey: ['game-detail', gameId] });
-      void queryClient.invalidateQueries({ queryKey: ['games'] });
+      invalidateAll();
     },
     onError: (err) => {
       setLaunchStatus({
@@ -85,6 +95,92 @@ export function GameDetailPage() {
         pid: null,
         timestamp: new Date().toISOString(),
       });
+    },
+  });
+
+  const installMutation = useMutation({
+    mutationFn: (providerId: string) => nexusApi.requestInstallGame(gameId ?? '', providerId),
+    onSuccess: (_uri, providerId) => {
+      setLaunchStatus({
+        game_id: gameId ?? '',
+        installation_id: '',
+        state: 'launching_client',
+        message: `Solicitação de instalação enviada para ${providerDisplayName(providerId)}.`,
+        pid: null,
+        timestamp: new Date().toISOString(),
+      });
+    },
+    onError: (err) => {
+      setLaunchStatus({
+        game_id: gameId ?? '',
+        installation_id: '',
+        state: 'failed',
+        message: err instanceof Error ? err.message : String(err),
+        pid: null,
+        timestamp: new Date().toISOString(),
+      });
+    },
+  });
+
+  const uninstallMutation = useMutation({
+    mutationFn: (providerId: string) => nexusApi.requestUninstallGame(gameId ?? '', providerId),
+    onSuccess: (_uri, providerId) => {
+      setConfirmUninstallProvider(null);
+      setLaunchStatus({
+        game_id: gameId ?? '',
+        installation_id: '',
+        state: 'launching_client',
+        message: `Fluxo oficial de desinstalação aberto no ${providerDisplayName(providerId)}.`,
+        pid: null,
+        timestamp: new Date().toISOString(),
+      });
+    },
+    onError: (err) => {
+      setConfirmUninstallProvider(null);
+      setLaunchStatus({
+        game_id: gameId ?? '',
+        installation_id: '',
+        state: 'failed',
+        message: err instanceof Error ? err.message : String(err),
+        pid: null,
+        timestamp: new Date().toISOString(),
+      });
+    },
+  });
+
+  const setPreferredMutation = useMutation({
+    mutationFn: ({
+      providerId,
+      installationId,
+    }: {
+      providerId: string;
+      installationId?: string | null;
+    }) => nexusApi.setPreferredPlatform(gameId ?? '', providerId, installationId),
+    onSuccess: invalidateAll,
+  });
+
+  const ungroupMutation = useMutation({
+    mutationFn: (providerGameId: string) => nexusApi.ungroupProviderGame(providerGameId),
+    onSuccess: () => {
+      invalidateAll();
+      setLaunchStatus({
+        game_id: gameId ?? '',
+        installation_id: '',
+        state: 'ended',
+        message: 'Plataforma desagrupada em um registro separado na biblioteca.',
+        pid: null,
+        timestamp: new Date().toISOString(),
+      });
+    },
+  });
+
+  const deleteManualMutation = useMutation({
+    mutationFn: () => nexusApi.deleteManualGame(gameId ?? ''),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['games'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      void queryClient.invalidateQueries({ queryKey: ['providers'] });
+      navigate('/library');
     },
   });
 
@@ -116,7 +212,7 @@ export function GameDetailPage() {
       <div className="p-8">
         <button
           type="button"
-          onClick={() => navigate('/')}
+          onClick={() => navigate('/library')}
           className="inline-flex items-center gap-1.5 text-xs text-[#94A0B8] hover:text-[#EEF2FA]"
         >
           <ArrowLeft className="h-4 w-4" />
@@ -131,10 +227,25 @@ export function GameDetailPage() {
 
   const game = detailQuery.data;
   const primaryInstall =
+    (game.preferred_installation_id
+      ? game.installations.find(
+          (i) => i.id === game.preferred_installation_id && i.install_state === 'installed',
+        )
+      : undefined) ??
+    (game.preferred_provider_id
+      ? game.installations.find(
+          (i) => i.provider_id === game.preferred_provider_id && i.install_state === 'installed',
+        )
+      : undefined) ??
     game.installations.find((i) => i.install_state === 'installed') ??
     game.installations[0] ??
     null;
+
   const canLaunch = primaryInstall?.install_state === 'installed';
+  const primaryUninstalledProvider = !canLaunch
+    ? (game.provider_games.find((pg) => pg.provider_id === game.preferred_provider_id) ??
+      game.provider_games.find((pg) => ['steam', 'gog', 'epic'].includes(pg.provider_id)))
+    : null;
 
   const handleSaveNotes = () => {
     updateMutation.mutate(
@@ -158,6 +269,7 @@ export function GameDetailPage() {
           hasArtwork={Boolean(game.banner_cache_path)}
           artworkPath={game.banner_cache_path}
           kind="banner"
+          forceAnimate
           className="opacity-55"
         />
         <div className="absolute inset-0 bg-gradient-to-t from-[#090B10] via-[#090B10]/65 to-[#090B10]/30" />
@@ -183,6 +295,7 @@ export function GameDetailPage() {
                 hasArtwork={Boolean(game.cover_cache_path)}
                 artworkPath={game.cover_cache_path}
                 kind="cover"
+                forceAnimate
               />
             </div>
 
@@ -200,20 +313,27 @@ export function GameDetailPage() {
                     />
                   </div>
                 )}
-                <span className="rounded border border-[#232B3D] bg-[#11151E]/90 px-2 py-0.5 text-[#EEF2FA]">
-                  {providerDisplayName(game.preferred_provider_id)}
-                </span>
-                {primaryInstall && (
+                {game.provider_games.map((pg) => (
                   <span
-                    className={`rounded px-2 py-0.5 font-medium ${
-                      primaryInstall.install_state === 'installed'
-                        ? 'bg-[#2FD187]/15 text-[#2FD187]'
-                        : 'bg-[#F5B749]/15 text-[#F5B749]'
+                    key={pg.id}
+                    className={`rounded border px-2 py-0.5 ${
+                      pg.provider_id === game.preferred_provider_id
+                        ? 'border-[#4C82FF]/60 bg-[#4C82FF]/15 text-[#EEF2FA]'
+                        : 'border-[#232B3D] bg-[#11151E]/90 text-[#94A0B8]'
                     }`}
                   >
-                    {INSTALL_STATE_LABELS[primaryInstall.install_state]}
+                    {providerDisplayName(pg.provider_id)}
                   </span>
-                )}
+                ))}
+                <span
+                  className={`rounded px-2 py-0.5 font-medium ${
+                    canLaunch ? 'bg-[#2FD187]/15 text-[#2FD187]' : 'bg-[#F5B749]/15 text-[#F5B749]'
+                  }`}
+                >
+                  {primaryInstall
+                    ? INSTALL_STATE_LABELS[primaryInstall.install_state]
+                    : 'Não instalado'}
+                </span>
               </div>
               {game.logo_cache_path ? (
                 <div className="mt-2.5 h-16 max-w-md">
@@ -224,6 +344,7 @@ export function GameDetailPage() {
                     hasArtwork={Boolean(game.logo_cache_path)}
                     artworkPath={game.logo_cache_path}
                     kind="logo"
+                    forceAnimate
                     className="object-left"
                   />
                 </div>
@@ -250,20 +371,31 @@ export function GameDetailPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            <button
-              type="button"
-              disabled={!canLaunch || launchMutation.isPending}
-              onClick={() => launchMutation.mutate(primaryInstall?.id)}
-              title={
-                canLaunch
-                  ? 'Iniciar jogo pelo método autorizado'
-                  : 'Jogo não está instalado localmente'
-              }
-              className="inline-flex items-center gap-2 rounded-lg bg-[#4C82FF] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#3B71EE] disabled:cursor-not-allowed disabled:opacity-45"
-            >
-              <Play className="h-4 w-4 fill-current" />
-              {canLaunch ? 'Jogar' : 'Indisponível localmente'}
-            </button>
+            {canLaunch ? (
+              <button
+                type="button"
+                disabled={launchMutation.isPending}
+                onClick={() => launchMutation.mutate(primaryInstall?.id)}
+                className="inline-flex items-center gap-2 rounded-lg bg-[#4C82FF] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-45"
+              >
+                <Play className="h-4 w-4 fill-current" />
+                Jogar ({providerDisplayName(primaryInstall?.provider_id ?? null)})
+              </button>
+            ) : primaryUninstalledProvider ? (
+              <button
+                type="button"
+                disabled={installMutation.isPending}
+                onClick={() => installMutation.mutate(primaryUninstalledProvider.provider_id)}
+                className="inline-flex items-center gap-2 rounded-lg bg-[#4C82FF] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-45"
+              >
+                <Download className="h-4 w-4" />
+                {primaryUninstalledProvider.provider_id === 'steam'
+                  ? 'Instalar na Steam'
+                  : primaryUninstalledProvider.provider_id === 'gog'
+                    ? 'Abrir no GOG Galaxy'
+                    : `Instalar (${providerDisplayName(primaryUninstalledProvider.provider_id)})`}
+              </button>
+            ) : null}
 
             <button
               type="button"
@@ -283,6 +415,27 @@ export function GameDetailPage() {
                 <FolderOpen className="h-4 w-4" />
                 Abrir pasta
               </button>
+            )}
+
+            {game.is_manual_only && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => openEditManualGame(game)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#232B3D] bg-[#181E2B] px-3 py-2.5 text-xs font-medium text-[#EEF2FA] hover:border-[#3A4868]"
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                  Editar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteManual(true)}
+                  aria-label="Remover jogo manual da biblioteca"
+                  className="rounded-lg border border-[#F05D6C]/40 bg-[#F05D6C]/10 p-2.5 text-[#F7A3AC] hover:bg-[#F05D6C]/20"
+                >
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              </>
             )}
 
             <button
@@ -313,41 +466,180 @@ export function GameDetailPage() {
 
       <div className="grid grid-cols-1 gap-6 p-6 lg:grid-cols-3">
         <section className="space-y-6 lg:col-span-2">
-          <div className="rounded-xl border border-[#232B3D] bg-[#11151E] p-5">
-            <h2 className="text-sm font-semibold text-[#EEF2FA]">Instalações detectadas</h2>
-            {game.installations.length === 0 ? (
-              <p className="mt-2 text-xs text-[#94A0B8]">
-                Nenhuma instalação local registrada para este título.
-              </p>
-            ) : (
-              <div className="mt-3 space-y-3">
-                {game.installations.map((inst) => (
-                  <div
-                    key={inst.id}
-                    className="rounded-lg border border-[#232B3D] bg-[#0D1017] p-4"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <HardDrive className="h-4 w-4 text-[#4C82FF]" />
-                        <span className="text-xs font-semibold text-[#EEF2FA]">
-                          {providerDisplayName(inst.provider_id)}
-                        </span>
-                        <span className="text-xs text-[#94A0B8]">
-                          · {INSTALL_STATE_LABELS[inst.install_state]}
-                        </span>
-                      </div>
-                      <span className="tabular-nums text-xs text-[#94A0B8]">
-                        {formatBytes(inst.size_bytes)}
-                      </span>
-                    </div>
-                    <p className="mt-2 break-all text-xs text-[#94A0B8]">{inst.install_path}</p>
-                    <p className="mt-1 text-[11px] text-[#6E7C99]">
-                      Origem da descoberta: {inst.discovery_source}
-                    </p>
-                  </div>
-                ))}
+          {(game.description ||
+            game.developer ||
+            game.publisher ||
+            game.release_date ||
+            game.genres.length > 0) && (
+            <div className="rounded-xl border border-[#232B3D] bg-[#11151E] p-5">
+              <h2 className="text-sm font-semibold text-[#EEF2FA]">Sobre o jogo</h2>
+              {game.description && (
+                <p className="mt-2 text-xs leading-relaxed text-[#CBD5E8]">{game.description}</p>
+              )}
+              <div className="mt-3 flex flex-wrap gap-x-6 gap-y-2 text-xs text-[#94A0B8]">
+                {game.developer && (
+                  <span>
+                    <strong className="text-[#EEF2FA]">Estúdio:</strong> {game.developer}
+                  </span>
+                )}
+                {game.publisher && (
+                  <span>
+                    <strong className="text-[#EEF2FA]">Publicadora:</strong> {game.publisher}
+                  </span>
+                )}
+                {game.release_date && (
+                  <span>
+                    <strong className="text-[#EEF2FA]">Lançamento:</strong> {game.release_date}
+                  </span>
+                )}
               </div>
-            )}
+              {game.genres.length > 0 && (
+                <div className="mt-3 flex flex-wrap gap-1.5">
+                  {game.genres.map((genre) => (
+                    <span
+                      key={genre}
+                      className="rounded-md border border-[#232B3D] bg-[#0D1017] px-2 py-0.5 text-[11px] text-[#94A0B8]"
+                    >
+                      {genre}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="rounded-xl border border-[#232B3D] bg-[#11151E] p-5">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold text-[#EEF2FA]">
+                Plataformas e instalações ({game.provider_games.length})
+              </h2>
+              {game.can_ungroup && (
+                <span className="rounded bg-[#4C82FF]/15 px-2 py-0.5 text-[11px] text-[#CFE0FF]">
+                  Agrupado multiplataforma
+                </span>
+              )}
+            </div>
+
+            <div className="mt-3 space-y-3">
+              {game.provider_games.map((pg) => {
+                const inst = game.installations.find((i) => i.provider_game_id === pg.id);
+                const isInstalled = inst?.install_state === 'installed';
+                const isPreferred = game.preferred_provider_id === pg.provider_id;
+                const supportsRemoteInstall = ['steam', 'gog', 'epic'].includes(pg.provider_id);
+                const supportsRemoteUninstall = ['steam', 'gog'].includes(pg.provider_id);
+
+                return (
+                  <div
+                    key={pg.id}
+                    className={`rounded-lg border p-4 ${
+                      isPreferred
+                        ? 'border-[#4C82FF]/50 bg-[#0F1624]'
+                        : 'border-[#232B3D] bg-[#0D1017]'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <HardDrive className="h-4 w-4 text-[#4C82FF]" />
+                          <span className="text-xs font-semibold text-[#EEF2FA]">
+                            {providerDisplayName(pg.provider_id)}
+                          </span>
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                              isInstalled
+                                ? 'bg-[#2FD187]/15 text-[#2FD187]'
+                                : 'bg-[#232B3D] text-[#94A0B8]'
+                            }`}
+                          >
+                            {inst ? INSTALL_STATE_LABELS[inst.install_state] : 'Não instalado'}
+                          </span>
+                          {isPreferred && (
+                            <span className="inline-flex items-center gap-1 rounded bg-[#4C82FF]/20 px-1.5 py-0.5 text-[10px] font-medium text-[#CFE0FF]">
+                              <Check className="h-2.5 w-2.5" />
+                              Padrão
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-[#94A0B8]">
+                          ID {pg.external_id}
+                          {pg.playtime_seconds != null && pg.playtime_seconds > 0
+                            ? ` · Tempo oficial: ${formatPlaytime(pg.playtime_seconds)}`
+                            : ''}
+                          {inst?.size_bytes != null ? ` · ${formatBytes(inst.size_bytes)}` : ''}
+                        </p>
+                        {inst && (
+                          <p className="break-all text-[11px] text-[#6E7C99]">
+                            {inst.install_path}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        {isInstalled && inst && (
+                          <button
+                            type="button"
+                            onClick={() => launchMutation.mutate(inst.id)}
+                            className="inline-flex items-center gap-1 rounded-md bg-[#4C82FF] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#3B71EE]"
+                          >
+                            <Play className="h-3 w-3 fill-current" />
+                            Jogar
+                          </button>
+                        )}
+                        {!isInstalled && supportsRemoteInstall && (
+                          <button
+                            type="button"
+                            onClick={() => installMutation.mutate(pg.provider_id)}
+                            className="inline-flex items-center gap-1 rounded-md bg-[#4C82FF]/15 px-2.5 py-1.5 text-xs font-medium text-[#CFE0FF] hover:bg-[#4C82FF]/25"
+                          >
+                            <Download className="h-3 w-3" />
+                            {pg.provider_id === 'steam'
+                              ? 'Instalar na Steam'
+                              : pg.provider_id === 'gog'
+                                ? 'Abrir no GOG'
+                                : 'Instalar'}
+                          </button>
+                        )}
+                        {!isPreferred && game.provider_games.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPreferredMutation.mutate({
+                                providerId: pg.provider_id,
+                                installationId: inst?.id ?? null,
+                              })
+                            }
+                            className="rounded-md border border-[#232B3D] bg-[#181E2B] px-2.5 py-1.5 text-xs text-[#EEF2FA] hover:border-[#3A4868]"
+                          >
+                            Definir como padrão
+                          </button>
+                        )}
+                        {isInstalled && supportsRemoteUninstall && (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmUninstallProvider(pg.provider_id)}
+                            className="rounded-md border border-[#F05D6C]/40 bg-[#F05D6C]/10 px-2.5 py-1.5 text-xs text-[#F7A3AC] hover:bg-[#F05D6C]/20"
+                          >
+                            Desinstalar
+                          </button>
+                        )}
+                        {game.can_ungroup && (
+                          <button
+                            type="button"
+                            disabled={ungroupMutation.isPending}
+                            onClick={() => ungroupMutation.mutate(pg.id)}
+                            title="Separar esta plataforma em um card independente na biblioteca"
+                            className="inline-flex items-center gap-1 rounded-md border border-[#232B3D] bg-[#11151E] px-2 py-1.5 text-xs text-[#94A0B8] hover:text-[#EEF2FA]"
+                          >
+                            <Unlink className="h-3 w-3" />
+                            Desagrupar
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
 
           <div className="rounded-xl border border-[#232B3D] bg-[#11151E] p-5">
@@ -406,28 +698,6 @@ export function GameDetailPage() {
               </div>
             </div>
           </div>
-
-          <div className="rounded-xl border border-[#232B3D] bg-[#11151E] p-5">
-            <h2 className="text-sm font-semibold text-[#EEF2FA]">Registros de provedores</h2>
-            <div className="mt-3 space-y-2.5">
-              {game.provider_games.map((pg) => (
-                <div
-                  key={pg.id}
-                  className="rounded-lg border border-[#232B3D] bg-[#0D1017] p-3 text-xs"
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="font-medium text-[#EEF2FA]">
-                      {providerDisplayName(pg.provider_id)}
-                    </span>
-                    <span className="tabular-nums text-[#6E7C99]">ID {pg.external_id}</span>
-                  </div>
-                  <p className="mt-1 text-[11px] text-[#94A0B8]">
-                    Última verificação: {formatDateTimePtBr(pg.last_seen_at)}
-                  </p>
-                </div>
-              ))}
-            </div>
-          </div>
         </aside>
       </div>
 
@@ -436,6 +706,75 @@ export function GameDetailPage() {
         game={game}
         onClose={() => setArtworkModalOpen(false)}
       />
+
+      {confirmDeleteManual && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md rounded-xl border border-[#232B3D] bg-[#11151E] p-6 shadow-2xl">
+            <h2 className="text-base font-semibold text-[#EEF2FA]">Remover jogo manual?</h2>
+            <p className="mt-2 text-xs leading-relaxed text-[#94A0B8]">
+              O registro de <strong className="text-[#EEF2FA]">{game.canonical_title}</strong> será
+              removido da biblioteca do NEXUS. Nenhum arquivo do jogo no disco será apagado.
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteManual(false)}
+                className="rounded-lg border border-[#232B3D] px-4 py-2 text-xs text-[#94A0B8] hover:text-[#EEF2FA]"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={deleteManualMutation.isPending}
+                onClick={() => deleteManualMutation.mutate()}
+                className="rounded-lg bg-[#F05D6C] px-4 py-2 text-xs font-semibold text-white hover:bg-[#DC4B5A] disabled:opacity-50"
+              >
+                {deleteManualMutation.isPending ? 'Removendo...' : 'Remover da biblioteca'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {confirmUninstallProvider && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md rounded-xl border border-[#232B3D] bg-[#11151E] p-6 shadow-2xl">
+            <h2 className="text-base font-semibold text-[#EEF2FA]">
+              Abrir desinstalação no {providerDisplayName(confirmUninstallProvider)}?
+            </h2>
+            <p className="mt-2 text-xs leading-relaxed text-[#94A0B8]">
+              O NEXUS nunca apaga arquivos diretamente. Vamos acionar o diálogo oficial de
+              desinstalação do {providerDisplayName(confirmUninstallProvider)} para{' '}
+              <strong className="text-[#EEF2FA]">{game.canonical_title}</strong>.
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmUninstallProvider(null)}
+                className="rounded-lg border border-[#232B3D] px-4 py-2 text-xs text-[#94A0B8] hover:text-[#EEF2FA]"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={uninstallMutation.isPending}
+                onClick={() => uninstallMutation.mutate(confirmUninstallProvider)}
+                className="rounded-lg bg-[#F05D6C] px-4 py-2 text-xs font-semibold text-white hover:bg-[#DC4B5A] disabled:opacity-50"
+              >
+                Continuar no launcher
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

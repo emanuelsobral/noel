@@ -5,8 +5,10 @@ use nexus_core::events::{DiscoveryProgressEvent, EventSink};
 use nexus_core::logging::init_logging;
 use nexus_core::{NexusCore, NexusPaths};
 use nexus_domain::{
-    ArtworkKind, DiscoverySummary, GameCardSummary, GameDetail, LaunchStatusEvent, LibraryFilter,
-    ManualGameInput, ProviderStatusView, SteamGridDbAsset, SteamGridDbGame, SteamGridDbStatus,
+    ArtworkKind, BatchArtworkProgressEvent, BatchArtworkSummary, ConflictResolutionAction,
+    DashboardSummary, DiscoverySummary, GameCardSummary, GameDetail, ImportConflictView,
+    LaunchStatusEvent, LibraryFilter, ManualGameInput, ProviderStatusView, SteamGridDbAsset,
+    SteamGridDbGame, SteamGridDbStatus, SteamWebApiStatus, SteamWebApiSyncSummary,
     UpdateGameUserData,
 };
 use serde::Serialize;
@@ -36,6 +38,10 @@ impl EventSink for TauriEventSink {
     fn emit_launch_status(&self, event: LaunchStatusEvent) {
         let _ = self.app.emit("nexus://launch-status", event);
     }
+
+    fn emit_batch_artwork_progress(&self, event: BatchArtworkProgressEvent) {
+        let _ = self.app.emit("nexus://batch-artwork-progress", event);
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -51,6 +57,15 @@ struct DiagnosticsSnapshot {
 
 fn parse_uuid(raw: &str) -> Result<Uuid, String> {
     Uuid::parse_str(raw.trim()).map_err(|_| format!("ID inválido: {raw}"))
+}
+
+#[tauri::command]
+async fn get_dashboard_summary(state: State<'_, AppState>) -> Result<DashboardSummary, String> {
+    state
+        .core
+        .get_dashboard_summary()
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -105,6 +120,102 @@ async fn add_manual_game(
 }
 
 #[tauri::command]
+async fn update_manual_game(
+    state: State<'_, AppState>,
+    game_id: String,
+    input: ManualGameInput,
+) -> Result<GameDetail, String> {
+    let id = parse_uuid(&game_id)?;
+    state
+        .core
+        .update_manual_game(id, &input)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn delete_manual_game(state: State<'_, AppState>, game_id: String) -> Result<(), String> {
+    let id = parse_uuid(&game_id)?;
+    state
+        .core
+        .delete_manual_game(id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn set_preferred_platform(
+    state: State<'_, AppState>,
+    game_id: String,
+    provider_id: String,
+    installation_id: Option<String>,
+) -> Result<GameDetail, String> {
+    let g_id = parse_uuid(&game_id)?;
+    let inst_id = match installation_id {
+        Some(raw) => Some(parse_uuid(&raw)?),
+        None => None,
+    };
+    state
+        .core
+        .set_preferred_platform(g_id, provider_id.trim(), inst_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn merge_games(
+    state: State<'_, AppState>,
+    target_game_id: String,
+    source_game_id: String,
+) -> Result<GameDetail, String> {
+    let target = parse_uuid(&target_game_id)?;
+    let source = parse_uuid(&source_game_id)?;
+    state
+        .core
+        .merge_games(target, source)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn ungroup_provider_game(
+    state: State<'_, AppState>,
+    provider_game_id: String,
+) -> Result<GameDetail, String> {
+    let pg_id = parse_uuid(&provider_game_id)?;
+    state
+        .core
+        .ungroup_provider_game(pg_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn list_import_conflicts(
+    state: State<'_, AppState>,
+) -> Result<Vec<ImportConflictView>, String> {
+    state
+        .core
+        .list_import_conflicts()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn resolve_import_conflict(
+    state: State<'_, AppState>,
+    conflict_id: String,
+    action: ConflictResolutionAction,
+) -> Result<(), String> {
+    let id = parse_uuid(&conflict_id)?;
+    state
+        .core
+        .resolve_import_conflict(id, action)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn list_providers(state: State<'_, AppState>) -> Result<Vec<ProviderStatusView>, String> {
     state.core.list_providers().await.map_err(|e| e.to_string())
 }
@@ -151,6 +262,34 @@ async fn launch_game(
 }
 
 #[tauri::command]
+async fn request_install_game(
+    state: State<'_, AppState>,
+    game_id: String,
+    provider_id: String,
+) -> Result<String, String> {
+    let g_id = parse_uuid(&game_id)?;
+    state
+        .core
+        .request_install_game(g_id, provider_id.trim())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn request_uninstall_game(
+    state: State<'_, AppState>,
+    game_id: String,
+    provider_id: String,
+) -> Result<String, String> {
+    let g_id = parse_uuid(&game_id)?;
+    state
+        .core
+        .request_uninstall_game(g_id, provider_id.trim())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn open_installation_folder(
     state: State<'_, AppState>,
     game_id: String,
@@ -164,6 +303,70 @@ async fn open_installation_folder(
     state
         .core
         .open_installation_folder(g_id, inst_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn get_preference(state: State<'_, AppState>, key: String) -> Result<Option<String>, String> {
+    state
+        .core
+        .get_preference(key.trim())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn set_preference(
+    state: State<'_, AppState>,
+    key: String,
+    value_json: String,
+) -> Result<(), String> {
+    state
+        .core
+        .set_preference(key.trim(), &value_json)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn get_steam_web_api_status(state: State<'_, AppState>) -> Result<SteamWebApiStatus, String> {
+    state
+        .core
+        .steam_web_api_status()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn configure_steam_web_api(
+    state: State<'_, AppState>,
+    api_key: Option<String>,
+    steam_id: Option<String>,
+) -> Result<SteamWebApiStatus, String> {
+    state
+        .core
+        .configure_steam_web_api(api_key.as_deref(), steam_id.as_deref())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn delete_steam_web_api_key(state: State<'_, AppState>) -> Result<SteamWebApiStatus, String> {
+    state
+        .core
+        .delete_steam_web_api_key()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn sync_steam_owned_games(
+    state: State<'_, AppState>,
+) -> Result<SteamWebApiSyncSummary, String> {
+    state
+        .core
+        .sync_steam_owned_games()
         .await
         .map_err(|e| e.to_string())
 }
@@ -278,6 +481,21 @@ async fn reset_artwork(
 }
 
 #[tauri::command]
+async fn fill_missing_artwork(state: State<'_, AppState>) -> Result<BatchArtworkSummary, String> {
+    state
+        .core
+        .fill_missing_artwork()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn cancel_batch_artwork(state: State<'_, AppState>) -> Result<(), String> {
+    state.core.cancel_batch_artwork().await;
+    Ok(())
+}
+
+#[tauri::command]
 async fn get_app_diagnostics(state: State<'_, AppState>) -> Result<DiagnosticsSnapshot, String> {
     let all_games = state
         .core
@@ -328,7 +546,7 @@ fn mime_for_image_path(path: &Path) -> Option<&'static str> {
 pub fn run() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        // Validated read-only artwork protocol: serves ONLY cover/banner files registered in SQLite for a known game UUID.
+        // Validated read-only artwork protocol: serves ONLY cover/banner/logo/icon files registered in SQLite for a known game UUID.
         .register_asynchronous_uri_scheme_protocol("nexusart", |ctx, request, responder| {
             let app = ctx.app_handle().clone();
             let uri_path = request.uri().path().trim_matches('/').to_string();
@@ -430,16 +648,32 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            get_dashboard_summary,
             list_games,
             get_game_detail,
             update_game_user_data,
             add_manual_game,
+            update_manual_game,
+            delete_manual_game,
+            set_preferred_platform,
+            merge_games,
+            ungroup_provider_game,
+            list_import_conflicts,
+            resolve_import_conflict,
             list_providers,
             list_volumes,
             run_discovery,
             cancel_discovery,
             launch_game,
+            request_install_game,
+            request_uninstall_game,
             open_installation_folder,
+            get_preference,
+            set_preference,
+            get_steam_web_api_status,
+            configure_steam_web_api,
+            delete_steam_web_api_key,
+            sync_steam_owned_games,
             get_steamgriddb_status,
             set_steamgriddb_api_key,
             delete_steamgriddb_api_key,
@@ -449,6 +683,8 @@ pub fn run() {
             apply_remote_artwork,
             apply_local_artwork,
             reset_artwork,
+            fill_missing_artwork,
+            cancel_batch_artwork,
             get_app_diagnostics,
         ]);
 

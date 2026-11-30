@@ -1,12 +1,19 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { EyeOff, LayoutGrid, List, Plus, RefreshCw, RotateCcw, Star } from 'lucide-react';
-import { useMemo } from 'react';
+import { EyeOff, LayoutGrid, List, Plus, RefreshCw, RotateCcw, Sparkles, Star } from 'lucide-react';
+import { useMemo, useState } from 'react';
 
+import { ArtworkPickerModal } from '../components/ArtworkPickerModal';
 import { GameGrid } from '../components/GameGrid';
 import { BACKLOG_LABELS, providerDisplayName } from '../lib/format';
 import { nexusApi } from '../lib/ipc';
-import { useUiStore } from '../store/uiStore';
-import type { BacklogStatus, GameCardSummary, LibraryFilter, LibrarySort } from '../types/ipc';
+import { type InstallFilterMode, useUiStore } from '../store/uiStore';
+import type {
+  BacklogStatus,
+  GameCardSummary,
+  GameDetail,
+  LibraryFilter,
+  LibrarySort,
+} from '../types/ipc';
 
 interface LibraryPageProps {
   installedOnly?: boolean;
@@ -42,6 +49,8 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
   const setVolumeFilter = useUiStore((s) => s.setVolumeFilter);
   const backlogFilter = useUiStore((s) => s.backlogFilter);
   const setBacklogFilter = useUiStore((s) => s.setBacklogFilter);
+  const installFilter = useUiStore((s) => s.installFilter);
+  const setInstallFilter = useUiStore((s) => s.setInstallFilter);
   const favoritesOnly = useUiStore((s) => s.favoritesOnly);
   const setFavoritesOnly = useUiStore((s) => s.setFavoritesOnly);
   const includeHidden = useUiStore((s) => s.includeHidden);
@@ -51,12 +60,16 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
   const resetFilters = useUiStore((s) => s.resetFilters);
   const setManualModalOpen = useUiStore((s) => s.setManualModalOpen);
   const setLaunchStatus = useUiStore((s) => s.setLaunchStatus);
+  const batchArtworkProgress = useUiStore((s) => s.batchArtworkProgress);
+
+  const [artworkTargetGame, setArtworkTargetGame] = useState<GameDetail | null>(null);
 
   const filter: LibraryFilter = useMemo(
     () => ({
       search: search.trim() ? search.trim() : null,
       provider_id: providerFilter,
-      installed_only: installedOnly,
+      installed_only: installedOnly || installFilter === 'installed',
+      not_installed_only: !installedOnly && installFilter === 'not_installed',
       favorites_only: favoritesOnly,
       include_hidden: includeHidden,
       backlog_status: backlogFilter,
@@ -67,6 +80,7 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
       search,
       providerFilter,
       installedOnly,
+      installFilter,
       favoritesOnly,
       includeHidden,
       backlogFilter,
@@ -90,11 +104,26 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
     queryFn: () => nexusApi.listProviders(),
   });
 
+  const sgdbStatusQuery = useQuery({
+    queryKey: ['steamgriddb-status'],
+    queryFn: () => nexusApi.getSteamGridDbStatus(),
+  });
+
   const toggleFavMutation = useMutation({
     mutationFn: (game: GameCardSummary) =>
       nexusApi.updateGameUserData(game.id, { is_favorite: !game.is_favorite }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['games'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+    },
+  });
+
+  const toggleHiddenMutation = useMutation({
+    mutationFn: (game: GameCardSummary) =>
+      nexusApi.updateGameUserData(game.id, { is_hidden: !game.is_hidden }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['games'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
     },
   });
 
@@ -103,7 +132,22 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
     onSuccess: (event) => {
       setLaunchStatus(event);
       void queryClient.invalidateQueries({ queryKey: ['games'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
     },
+    onError: (err) => {
+      setLaunchStatus({
+        game_id: '',
+        installation_id: '',
+        state: 'failed',
+        message: err instanceof Error ? err.message : String(err),
+        pid: null,
+        timestamp: new Date().toISOString(),
+      });
+    },
+  });
+
+  const openFolderMutation = useMutation({
+    mutationFn: (game: GameCardSummary) => nexusApi.openInstallationFolder(game.id),
     onError: (err) => {
       setLaunchStatus({
         game_id: '',
@@ -120,10 +164,55 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
     mutationFn: () => nexusApi.runDiscovery(),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['games'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       void queryClient.invalidateQueries({ queryKey: ['providers'] });
       void queryClient.invalidateQueries({ queryKey: ['volumes'] });
     },
   });
+
+  const batchArtMutation = useMutation({
+    mutationFn: () => nexusApi.fillMissingArtwork(),
+    onSuccess: (summary) => {
+      setLaunchStatus({
+        game_id: '',
+        installation_id: '',
+        state: 'ended',
+        message: summary.cancelled
+          ? `Busca em lote cancelada (${summary.updated} jogos atualizados).`
+          : `Artes faltantes concluídas: ${summary.updated} atualizados, ${summary.skipped} sem alteração.`,
+        pid: null,
+        timestamp: new Date().toISOString(),
+      });
+      void queryClient.invalidateQueries({ queryKey: ['games'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+    },
+    onError: (err) => {
+      setLaunchStatus({
+        game_id: '',
+        installation_id: '',
+        state: 'failed',
+        message: err instanceof Error ? err.message : String(err),
+        pid: null,
+        timestamp: new Date().toISOString(),
+      });
+    },
+  });
+
+  const handleOpenArtworkModal = async (game: GameCardSummary) => {
+    try {
+      const detail = await nexusApi.getGameDetail(game.id);
+      setArtworkTargetGame(detail);
+    } catch (err) {
+      setLaunchStatus({
+        game_id: game.id,
+        installation_id: '',
+        state: 'failed',
+        message: err instanceof Error ? err.message : String(err),
+        pid: null,
+        timestamp: new Date().toISOString(),
+      });
+    }
+  };
 
   const activeProviders = useMemo(
     () =>
@@ -138,11 +227,16 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
       providerFilter ||
       volumeFilter ||
       backlogFilter ||
+      (!installedOnly && installFilter !== 'all') ||
       favoritesOnly ||
       includeHidden,
   );
 
   const games = gamesQuery.data ?? [];
+  const missingCoverCount = useMemo(
+    () => games.filter((g) => !g.cover_cache_path || !g.banner_cache_path).length,
+    [games],
+  );
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -160,6 +254,19 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {!installedOnly && (
+            <select
+              aria-label="Filtrar por estado de instalação"
+              value={installFilter}
+              onChange={(e) => setInstallFilter(e.target.value as InstallFilterMode)}
+              className="rounded-lg border border-[#232B3D] bg-[#11151E] px-2.5 py-1.5 text-xs text-[#EEF2FA]"
+            >
+              <option value="all">Todos os jogos</option>
+              <option value="installed">Apenas instalados</option>
+              <option value="not_installed">Não instalados</option>
+            </select>
+          )}
+
           <select
             aria-label="Filtrar por plataforma"
             value={providerFilter ?? ''}
@@ -229,6 +336,19 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
             <EyeOff className="h-3.5 w-3.5" />
             Ocultos
           </button>
+
+          {sgdbStatusQuery.data?.configured && missingCoverCount > 0 && (
+            <button
+              type="button"
+              disabled={batchArtMutation.isPending || Boolean(batchArtworkProgress)}
+              onClick={() => batchArtMutation.mutate()}
+              title="Preenche automaticamente capas e banners faltantes sem sobrescrever artes existentes ou travadas"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#4C82FF]/50 bg-[#4C82FF]/12 px-2.5 py-1.5 text-xs font-medium text-[#CFE0FF] hover:bg-[#4C82FF]/20 disabled:opacity-50"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-[#4C82FF]" />
+              Buscar artes faltantes ({missingCoverCount})
+            </button>
+          )}
 
           <select
             aria-label="Ordenar jogos"
@@ -330,7 +450,7 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
           <p className="mt-1.5 max-w-md text-sm text-[#94A0B8]">
             {hasActiveFilters
               ? 'Limpe os filtros aplicados ou ajuste o termo de busca para visualizar seus jogos.'
-              : 'Execute uma descoberta para importar suas bibliotecas Steam locais ou cadastre um jogo manualmente.'}
+              : 'Execute uma descoberta para importar suas bibliotecas Steam, Epic e GOG ou cadastre um jogo manualmente.'}
           </p>
           <div className="mt-5 flex flex-wrap justify-center gap-3">
             {hasActiveFilters ? (
@@ -369,6 +489,17 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
           viewMode={viewMode}
           onQuickLaunch={(game) => launchMutation.mutate(game)}
           onToggleFavorite={(game) => toggleFavMutation.mutate(game)}
+          onOpenArtwork={(game) => void handleOpenArtworkModal(game)}
+          onOpenFolder={(game) => openFolderMutation.mutate(game)}
+          onToggleHidden={(game) => toggleHiddenMutation.mutate(game)}
+        />
+      )}
+
+      {artworkTargetGame && (
+        <ArtworkPickerModal
+          open={Boolean(artworkTargetGame)}
+          game={artworkTargetGame}
+          onClose={() => setArtworkTargetGame(null)}
         />
       )}
     </div>

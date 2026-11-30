@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   HardDrive,
+  Home,
   Library,
   PanelLeftClose,
   PanelLeftOpen,
@@ -9,6 +10,7 @@ import {
   RefreshCw,
   Search,
   Settings,
+  X,
 } from 'lucide-react';
 import { type ReactNode, useEffect, useRef } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
@@ -22,7 +24,8 @@ interface AppShellProps {
 }
 
 const NAV_ITEMS = [
-  { to: '/', label: 'Biblioteca', icon: Library },
+  { to: '/', label: 'Início', icon: Home },
+  { to: '/library', label: 'Biblioteca', icon: Library },
   { to: '/installed', label: 'Instalados', icon: HardDrive },
   { to: '/integrations', label: 'Integrações', icon: Plug },
   { to: '/settings', label: 'Configurações', icon: Settings },
@@ -37,6 +40,7 @@ export function AppShell({ children }: AppShellProps) {
   const isDiscovering = useUiStore((s) => s.isDiscovering);
   const discoveryMessage = useUiStore((s) => s.discoveryMessage);
   const setDiscovering = useUiStore((s) => s.setDiscovering);
+  const batchArtworkProgress = useUiStore((s) => s.batchArtworkProgress);
   const lastLaunchStatus = useUiStore((s) => s.lastLaunchStatus);
   const setLaunchStatus = useUiStore((s) => s.setLaunchStatus);
 
@@ -49,8 +53,8 @@ export function AppShell({ children }: AppShellProps) {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        if (location.pathname !== '/' && location.pathname !== '/installed') {
-          navigate('/');
+        if (location.pathname !== '/library' && location.pathname !== '/installed') {
+          navigate('/library');
         }
         searchInputRef.current?.focus();
       }
@@ -66,10 +70,12 @@ export function AppShell({ children }: AppShellProps) {
     },
     onSettled: () => {
       setDiscovering(false);
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       void queryClient.invalidateQueries({ queryKey: ['games'] });
       void queryClient.invalidateQueries({ queryKey: ['providers'] });
       void queryClient.invalidateQueries({ queryKey: ['volumes'] });
       void queryClient.invalidateQueries({ queryKey: ['diagnostics'] });
+      void queryClient.invalidateQueries({ queryKey: ['import-conflicts'] });
     },
   });
 
@@ -132,7 +138,7 @@ export function AppShell({ children }: AppShellProps) {
 
         {!sidebarCollapsed && (
           <div className="border-t border-[#232B3D] p-3 text-[11px] text-[#6E7C99]">
-            NEXUS Gaming Hub · Fase 1
+            NEXUS Gaming Hub · Fase 2A
           </div>
         )}
       </aside>
@@ -147,8 +153,8 @@ export function AppShell({ children }: AppShellProps) {
               value={search}
               onChange={(e) => {
                 setSearch(e.target.value);
-                if (location.pathname !== '/' && location.pathname !== '/installed') {
-                  navigate('/');
+                if (location.pathname !== '/library' && location.pathname !== '/installed') {
+                  navigate('/library');
                 }
               }}
               placeholder="Buscar na biblioteca... (Ctrl+K)"
@@ -193,6 +199,35 @@ export function AppShell({ children }: AppShellProps) {
             </button>
           </div>
         </header>
+
+        {batchArtworkProgress && !batchArtworkProgress.done && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex items-center justify-between border-b border-[#232B3D] bg-[#131C30] px-5 py-2 text-xs text-[#CFE0FF]"
+          >
+            <div className="flex items-center gap-3">
+              <span className="h-2 w-2 animate-pulse rounded-full bg-[#4C82FF]" />
+              <span>
+                Buscando artes faltantes ({batchArtworkProgress.processed}/
+                {batchArtworkProgress.total})
+                {batchArtworkProgress.current_game_title
+                  ? ` — ${batchArtworkProgress.current_game_title}`
+                  : ''}
+                {' · '}
+                {batchArtworkProgress.updated} atualizados
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => void nexusApi.cancelBatchArtwork()}
+              className="inline-flex items-center gap-1 rounded border border-[#232B3D] bg-[#090B10]/60 px-2.5 py-1 text-[11px] text-[#EEF2FA] hover:border-[#F05D6C]"
+            >
+              <X className="h-3 w-3" />
+              Cancelar
+            </button>
+          </div>
+        )}
 
         {lastLaunchStatus && (
           <div

@@ -1,13 +1,36 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, Database, FileText, KeyRound, ShieldCheck, Trash2 } from 'lucide-react';
-import { type FormEvent, useState } from 'react';
+import {
+  CheckCircle2,
+  CloudDownload,
+  Database,
+  FileText,
+  Film,
+  GitMerge,
+  KeyRound,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
+import { type FormEvent, useEffect, useState } from 'react';
 
-import { nexusApi } from '../lib/ipc';
+import { providerDisplayName } from '../lib/format';
+import { isTauriRuntime, nexusApi } from '../lib/ipc';
+import { type ArtworkAnimationMode, useUiStore } from '../store/uiStore';
 
 export function SettingsPage() {
   const queryClient = useQueryClient();
+  const animationMode = useUiStore((s) => s.artworkAnimationMode);
+  const setArtworkAnimationMode = useUiStore((s) => s.setArtworkAnimationMode);
+  const batchArtworkProgress = useUiStore((s) => s.batchArtworkProgress);
+
   const [apiKeyDraft, setApiKeyDraft] = useState('');
   const [keyMessage, setKeyMessage] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+
+  const [steamApiKeyDraft, setSteamApiKeyDraft] = useState('');
+  const [steamIdDraft, setSteamIdDraft] = useState('');
+  const [steamMessage, setSteamMessage] = useState<{ kind: 'ok' | 'err'; text: string } | null>(
+    null,
+  );
 
   const diagQuery = useQuery({
     queryKey: ['diagnostics'],
@@ -18,6 +41,22 @@ export function SettingsPage() {
     queryKey: ['steamgriddb-status'],
     queryFn: () => nexusApi.getSteamGridDbStatus(),
   });
+
+  const steamWebStatusQuery = useQuery({
+    queryKey: ['steam-web-api-status'],
+    queryFn: () => nexusApi.getSteamWebApiStatus(),
+  });
+
+  const conflictsQuery = useQuery({
+    queryKey: ['import-conflicts'],
+    queryFn: () => nexusApi.listImportConflicts(),
+  });
+
+  useEffect(() => {
+    if (steamWebStatusQuery.data?.steam_id && !steamIdDraft) {
+      setSteamIdDraft(steamWebStatusQuery.data.steam_id);
+    }
+  }, [steamWebStatusQuery.data?.steam_id, steamIdDraft]);
 
   const saveKeyMutation = useMutation({
     mutationFn: (key: string) => nexusApi.setSteamGridDbApiKey(key),
@@ -54,6 +93,89 @@ export function SettingsPage() {
     },
   });
 
+  const batchArtMutation = useMutation({
+    mutationFn: () => nexusApi.fillMissingArtwork(),
+    onSuccess: (summary) => {
+      setKeyMessage({
+        kind: 'ok',
+        text: summary.cancelled
+          ? `Busca cancelada (${summary.updated} jogos atualizados).`
+          : `Busca concluída: ${summary.updated} atualizados, ${summary.skipped} sem alteração.`,
+      });
+      void queryClient.invalidateQueries({ queryKey: ['games'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+    },
+    onError: (err) => {
+      setKeyMessage({
+        kind: 'err',
+        text: err instanceof Error ? err.message : String(err),
+      });
+    },
+  });
+
+  const saveSteamApiMutation = useMutation({
+    mutationFn: () =>
+      nexusApi.configureSteamWebApi(steamApiKeyDraft.trim() || null, steamIdDraft.trim() || null),
+    onSuccess: () => {
+      setSteamApiKeyDraft('');
+      setSteamMessage({
+        kind: 'ok',
+        text: 'Configuração da Steam Web API salva com segurança no Windows Credential Manager.',
+      });
+      void queryClient.invalidateQueries({ queryKey: ['steam-web-api-status'] });
+    },
+    onError: (err) => {
+      setSteamMessage({
+        kind: 'err',
+        text: err instanceof Error ? err.message : String(err),
+      });
+    },
+  });
+
+  const deleteSteamApiMutation = useMutation({
+    mutationFn: () => nexusApi.deleteSteamWebApiKey(),
+    onSuccess: () => {
+      setSteamMessage({
+        kind: 'ok',
+        text: 'Chave Steam Web API removida do Windows Credential Manager.',
+      });
+      void queryClient.invalidateQueries({ queryKey: ['steam-web-api-status'] });
+    },
+  });
+
+  const syncSteamOwnedMutation = useMutation({
+    mutationFn: () => nexusApi.syncSteamOwnedGames(),
+    onSuccess: (summary) => {
+      setSteamMessage({
+        kind: summary.warning ? 'err' : 'ok',
+        text:
+          summary.warning ??
+          `Sincronizado: ${summary.total_owned} jogos na conta (${summary.newly_imported} novos, ${summary.playtime_updated} com tempo oficial).`,
+      });
+      void queryClient.invalidateQueries({ queryKey: ['games'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      void queryClient.invalidateQueries({ queryKey: ['providers'] });
+      void queryClient.invalidateQueries({ queryKey: ['diagnostics'] });
+      void queryClient.invalidateQueries({ queryKey: ['import-conflicts'] });
+    },
+    onError: (err) => {
+      setSteamMessage({
+        kind: 'err',
+        text: err instanceof Error ? err.message : String(err),
+      });
+    },
+  });
+
+  const resolveConflictMutation = useMutation({
+    mutationFn: ({ id, action }: { id: string; action: 'merge' | 'keep_separate' }) =>
+      nexusApi.resolveImportConflict(id, action),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['import-conflicts'] });
+      void queryClient.invalidateQueries({ queryKey: ['games'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+    },
+  });
+
   const handleSaveKey = (e: FormEvent) => {
     e.preventDefault();
     setKeyMessage(null);
@@ -61,8 +183,23 @@ export function SettingsPage() {
     saveKeyMutation.mutate(apiKeyDraft.trim());
   };
 
+  const handleSaveSteamApi = (e: FormEvent) => {
+    e.preventDefault();
+    setSteamMessage(null);
+    saveSteamApiMutation.mutate();
+  };
+
+  const handleChangeAnimationMode = (mode: ArtworkAnimationMode) => {
+    setArtworkAnimationMode(mode);
+    if (isTauriRuntime()) {
+      void nexusApi.setPreference('artwork_animation_mode', JSON.stringify(mode));
+    }
+  };
+
   const diag = diagQuery.data;
   const sgdb = sgdbStatusQuery.data;
+  const steamWeb = steamWebStatusQuery.data;
+  const conflicts = conflictsQuery.data ?? [];
 
   return (
     <div className="flex-1 overflow-y-auto p-6">
@@ -74,11 +211,132 @@ export function SettingsPage() {
           Configurações e diagnóstico local
         </h1>
         <p className="mt-1 text-xs text-[#94A0B8]">
-          Armazenamento local-first sob Known Folders do Windows, sem envio de telemetria.
+          Armazenamento local-first sob Known Folders do Windows, credenciais no Credential Manager
+          e zero telemetria.
         </p>
       </div>
 
       <div className="mt-6 grid max-w-4xl grid-cols-1 gap-4 md:grid-cols-2">
+        <section className="rounded-xl border border-[#232B3D] bg-[#11151E] p-5 md:col-span-2">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2 text-sm font-semibold text-[#EEF2FA]">
+              <CloudDownload className="h-4 w-4 text-[#4C82FF]" />
+              Steam Web API — Biblioteca completa (jogos não instalados e horas oficiais)
+            </div>
+            {steamWeb && (
+              <span
+                className={`inline-flex items-center gap-1.5 rounded px-2.5 py-0.5 text-[11px] font-medium ${
+                  steamWeb.configured
+                    ? 'bg-[#2FD187]/15 text-[#2FD187]'
+                    : 'border border-[#232B3D] bg-[#0D1017] text-[#94A0B8]'
+                }`}
+              >
+                {steamWeb.configured && <CheckCircle2 className="h-3 w-3" />}
+                {steamWeb.configured
+                  ? `Configurada (${steamWeb.storage_backend})`
+                  : 'Opcional · Não configurada'}
+              </span>
+            )}
+          </div>
+
+          <p className="mt-2 text-xs leading-relaxed text-[#94A0B8]">
+            Importa todos os jogos da sua conta Steam — inclusive os que ainda não estão instalados
+            (com botão <strong className="text-[#EEF2FA]">Instalar na Steam</strong>) e o tempo de
+            jogo oficial. Gere sua chave gratuita em{' '}
+            <span className="text-[#EEF2FA]">steamcommunity.com/dev/apikey</span> e mantenha
+            &ldquo;Detalhes de jogos&rdquo; como público no perfil Steam.
+          </p>
+
+          <form
+            onSubmit={handleSaveSteamApi}
+            className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2"
+          >
+            <div>
+              <label htmlFor="steam-web-key" className="block text-[11px] text-[#94A0B8]">
+                Steam Web API Key
+              </label>
+              <input
+                id="steam-web-key"
+                type="password"
+                value={steamApiKeyDraft}
+                onChange={(e) => setSteamApiKeyDraft(e.target.value)}
+                placeholder={
+                  steamWeb?.configured
+                    ? 'Digite nova chave para substituir...'
+                    : 'Cole sua Steam Web API Key...'
+                }
+                autoComplete="off"
+                className="mt-1 w-full rounded-lg border border-[#232B3D] bg-[#090B10] px-3 py-2 text-xs text-[#EEF2FA] placeholder:text-[#5B6780] focus:border-[#4C82FF] focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="steam-id64" className="block text-[11px] text-[#94A0B8]">
+                SteamID64{' '}
+                {steamWeb?.detected_steam_id ? '(detectado automaticamente da Steam local)' : ''}
+              </label>
+              <input
+                id="steam-id64"
+                type="text"
+                value={steamIdDraft}
+                onChange={(e) => setSteamIdDraft(e.target.value)}
+                placeholder="Ex.: 76561198000000000"
+                className="mt-1 w-full rounded-lg border border-[#232B3D] bg-[#090B10] px-3 py-2 text-xs text-[#EEF2FA] placeholder:text-[#5B6780] focus:border-[#4C82FF] focus:outline-none"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 sm:col-span-2">
+              <button
+                type="submit"
+                disabled={
+                  saveSteamApiMutation.isPending ||
+                  (!steamApiKeyDraft.trim() && !steamIdDraft.trim())
+                }
+                className="rounded-lg bg-[#181E2B] border border-[#232B3D] px-4 py-2 text-xs font-semibold text-[#EEF2FA] hover:border-[#3A4868] disabled:opacity-50"
+              >
+                {saveSteamApiMutation.isPending ? 'Salvando...' : 'Salvar configuração'}
+              </button>
+
+              {steamWeb?.configured && (
+                <>
+                  <button
+                    type="button"
+                    disabled={syncSteamOwnedMutation.isPending}
+                    onClick={() => syncSteamOwnedMutation.mutate()}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#4C82FF] px-4 py-2 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
+                  >
+                    <CloudDownload className="h-3.5 w-3.5" />
+                    {syncSteamOwnedMutation.isPending
+                      ? 'Sincronizando conta Steam...'
+                      : 'Sincronizar biblioteca Steam'}
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={deleteSteamApiMutation.isPending}
+                    onClick={() => deleteSteamApiMutation.mutate()}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#F05D6C]/40 bg-[#F05D6C]/10 px-3 py-2 text-xs font-medium text-[#F7A3AC] hover:bg-[#F05D6C]/20"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Remover chave
+                  </button>
+                </>
+              )}
+            </div>
+          </form>
+
+          {steamMessage && (
+            <p
+              role="status"
+              className={`mt-3 text-xs ${
+                steamMessage.kind === 'ok' ? 'text-[#2FD187]' : 'text-[#F7A3AC]'
+              }`}
+            >
+              {steamMessage.text}
+            </p>
+          )}
+        </section>
+
         <section className="rounded-xl border border-[#232B3D] bg-[#11151E] p-5 md:col-span-2">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2 text-sm font-semibold text-[#EEF2FA]">
@@ -103,8 +361,7 @@ export function SettingsPage() {
             Gere sua chave gratuita em{' '}
             <span className="text-[#EEF2FA]">steamgriddb.com/profile/preferences/api</span> e cole
             abaixo. A chave é armazenada exclusivamente no{' '}
-            <strong className="text-[#EEF2FA]">Windows Credential Manager</strong> e nunca é gravada
-            no banco SQLite nem em logs.
+            <strong className="text-[#EEF2FA]">Windows Credential Manager</strong>.
           </p>
 
           <form onSubmit={handleSaveKey} className="mt-4 flex flex-wrap items-center gap-2.5">
@@ -129,15 +386,26 @@ export function SettingsPage() {
               {saveKeyMutation.isPending ? 'Salvando...' : 'Salvar chave'}
             </button>
             {sgdb?.configured && (
-              <button
-                type="button"
-                disabled={deleteKeyMutation.isPending}
-                onClick={() => deleteKeyMutation.mutate()}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#F05D6C]/40 bg-[#F05D6C]/10 px-3 py-2 text-xs font-medium text-[#F7A3AC] hover:bg-[#F05D6C]/20 disabled:opacity-50"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                Remover
-              </button>
+              <>
+                <button
+                  type="button"
+                  disabled={batchArtMutation.isPending || Boolean(batchArtworkProgress)}
+                  onClick={() => batchArtMutation.mutate()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#4C82FF]/50 bg-[#4C82FF]/15 px-3 py-2 text-xs font-medium text-[#CFE0FF] hover:bg-[#4C82FF]/25 disabled:opacity-50"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  Buscar artes faltantes
+                </button>
+                <button
+                  type="button"
+                  disabled={deleteKeyMutation.isPending}
+                  onClick={() => deleteKeyMutation.mutate()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#F05D6C]/40 bg-[#F05D6C]/10 px-3 py-2 text-xs font-medium text-[#F7A3AC] hover:bg-[#F05D6C]/20 disabled:opacity-50"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Remover
+                </button>
+              </>
             )}
           </form>
 
@@ -152,6 +420,97 @@ export function SettingsPage() {
             </p>
           )}
         </section>
+
+        <section className="rounded-xl border border-[#232B3D] bg-[#11151E] p-5 md:col-span-2">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <div className="flex items-center gap-2 text-sm font-semibold text-[#EEF2FA]">
+                <Film className="h-4 w-4 text-[#4C82FF]" />
+                Reprodução de artes animadas (.webm) na grade
+              </div>
+              <p className="mt-1 text-xs text-[#94A0B8]">
+                Escolha se capas animadas em vídeo reproduzem continuamente ou apenas ao passar o
+                mouse (menor uso de GPU/bateria em bibliotecas grandes).
+              </p>
+            </div>
+            <fieldset className="inline-flex rounded-lg border border-[#232B3D] bg-[#090B10] p-1">
+              <button
+                type="button"
+                aria-pressed={animationMode === 'always'}
+                onClick={() => handleChangeAnimationMode('always')}
+                className={`rounded-md px-3 py-1.5 text-xs font-medium ${
+                  animationMode === 'always'
+                    ? 'bg-[#4C82FF] text-white'
+                    : 'text-[#94A0B8] hover:text-[#EEF2FA]'
+                }`}
+              >
+                Sempre animadas
+              </button>
+              <button
+                type="button"
+                aria-pressed={animationMode === 'hover'}
+                onClick={() => handleChangeAnimationMode('hover')}
+                className={`rounded-md px-3 py-1.5 text-xs font-medium ${
+                  animationMode === 'hover'
+                    ? 'bg-[#4C82FF] text-white'
+                    : 'text-[#94A0B8] hover:text-[#EEF2FA]'
+                }`}
+              >
+                Apenas no hover
+              </button>
+            </fieldset>
+          </div>
+        </section>
+
+        {conflicts.length > 0 && (
+          <section className="rounded-xl border border-[#F5B749]/40 bg-[#11151E] p-5 md:col-span-2">
+            <div className="flex items-center gap-2 text-sm font-semibold text-[#EEF2FA]">
+              <GitMerge className="h-4 w-4 text-[#F5B749]" />
+              Revisão de agrupamento multiplataforma ({conflicts.length})
+            </div>
+            <p className="mt-1 text-xs text-[#94A0B8]">
+              Correspondências ambíguas nunca são mescladas à força. Escolha abaixo se cada par é o
+              mesmo jogo ou deve permanecer separado:
+            </p>
+            <div className="mt-4 space-y-2.5">
+              {conflicts.map((c) => (
+                <div
+                  key={c.id}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#232B3D] bg-[#0D1017] p-3.5 text-xs"
+                >
+                  <div>
+                    <p className="font-medium text-[#EEF2FA]">
+                      {c.raw_title} ({providerDisplayName(c.provider_id)}) ↔ {c.candidate_title}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-[#94A0B8]">
+                      {c.reason} · Confiança {Math.round(c.confidence_score * 100)}%
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={resolveConflictMutation.isPending}
+                      onClick={() => resolveConflictMutation.mutate({ id: c.id, action: 'merge' })}
+                      className="rounded-md bg-[#4C82FF] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#3B71EE]"
+                    >
+                      Agrupar
+                    </button>
+                    <button
+                      type="button"
+                      disabled={resolveConflictMutation.isPending}
+                      onClick={() =>
+                        resolveConflictMutation.mutate({ id: c.id, action: 'keep_separate' })
+                      }
+                      className="rounded-md border border-[#232B3D] bg-[#181E2B] px-3 py-1.5 text-xs text-[#EEF2FA] hover:border-[#3A4868]"
+                    >
+                      Manter separados
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
 
         <section className="rounded-xl border border-[#232B3D] bg-[#11151E] p-5">
           <div className="flex items-center gap-2 text-sm font-semibold text-[#EEF2FA]">

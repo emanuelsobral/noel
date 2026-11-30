@@ -102,16 +102,28 @@
 
 ## 6. GOG GALAXY (`provider_id = "gog"`)
 
-### Evidências Locais Verificadas (2026-11-30)
+### Evidências Locais Verificadas (2026-11-30 — Fase 2A)
 - **Executável:** `C:\Program Files (x86)\GOG Galaxy\GalaxyClient.exe` (v`2.0.86.13`)
 - **Registro:** `HKLM\SOFTWARE\WOW6432Node\GOG.com\GalaxyClient\paths` (`client = C:\Program Files (x86)\GOG Galaxy`); `GOG.com\Games` (0 instalações diretas no momento).
 - **Protocolo:** `goggalaxy://` → `"C:\Program Files (x86)\GOG Galaxy\GalaxyClient.exe" /urlProtocol="%1"`
-- **Dados locais:** `%PROGRAMDATA%\GOG.com\Galaxy\storage\galaxy-2.0.db` (**SQLite 3, 17,9 MB**!) e `config.json`.
+- **Dados locais:** `%PROGRAMDATA%\GOG.com\Galaxy\storage\galaxy-2.0.db` (**SQLite 3, 17,9 MB** — exige cópia temporária somente leitura pois `ProgramData` bloqueia criação de `-shm` por processo não elevado!) e `%PROGRAMDATA%\GOG.com\Galaxy\webcache\<userId>\<plataforma>\<id>\<arquivo>`.
 
-### Estratégia Técnica
-- Descobrir instalações DRM-free/GOG via `HKLM\SOFTWARE\WOW6432Node\GOG.com\Games\*` e metadados/instalações via `galaxy-2.0.db` (aberto em modo estritamente somente leitura ou via snapshot temporário quando houver lock do cliente GOG).
-- **Regra crítica anti-duplicação (Seção 10.6):** o `galaxy-2.0.db` armazena jogos de outras plataformas sincronizados por plugins do próprio GOG Galaxy. O adaptador **deve** inspecionar o prefixo da plataforma (`releaseKey` começando com `gog_`) e jamais reimportar jogos `steam_*`, `epic_*`, `xbox_*` como se fossem propriedade GOG.
-- Suporte a lançamento direto do executável DRM-free (quando validado) ou via `GalaxyClient.exe /command=runGame /gameId=<id>`.
+### Mapa Completo de Dados Encontrados em `galaxy-2.0.db` (Uso Atual vs Fases Futuras)
+1. **Importado na Fase 2A (estritamente nativo `gog_*`, zero duplicação cross-platform):**
+   - `LibraryReleases` + `ReleaseProperties`: **243** entradas `gog_*`, sendo **183 jogos base visíveis** (`isDlc = 0, isVisibleInLibrary = 1`), `9` DLCs filtradas e `51` subentradas ocultas de bundles filtradas quando não instaladas.
+   - `GamePieces` (`title`, `originalTitle`, `meta`, `originalMeta`, `summary`, `allGameReleases`): títulos, descrições, estúdios, publicadoras, gêneros, data de lançamento e **mapeamento oficial multiplataforma `allGameReleases`** (ex.: `Control Ultimate Edition` mapeia `steam_870780`, `epic_Calluna`, `xboxone_951560105` → usado na tabela `game_external_aliases` para deduplicação determinística 98%!).
+   - `WebCache` + `WebCacheResources` + `WebCacheResourceTypes`: capas verticais (`verticalCover`), banners (`background`) e ícones (`squareIcon`) em `.webp` já cacheados localmente no disco (0 requisições de rede!).
+   - `GameTimes` + `LastPlayedDates` (filtrados para `gog_*`): snapshots oficiais de tempo jogado e última execução.
+   - `InstalledBaseProducts` + `PlayTasks`/`PlayTaskLaunchParameters` (filtrados para `gog_*` com executável existente e validado no disco) + registro `GOG.com\Games\*`.
+2. **Dados Ricos Preservados e Documentados para Fases Futuras (NÃO importados como jogos GOG na Fase 2A):**
+   - **Outras plataformas presentes em `LibraryReleases` (referência secundária para Fases 2D/2F/3):** `xboxone` (`69` jogos, `12.211 min` em `GameTimes`), `origin`/EA (`41` jogos, `3.139 min`), `uplay`/Ubisoft (`39` jogos, `3.098 min`) e `steam` (`1` jogo). **Nunca** importados como propriedade GOG.
+   - **Conquistas locais (`Achievements`, `UserAchievements`, `LocalizedAchievements` — Fase 4):** **9.660** registros de conquistas (`5.462` GOG, `3.563` Xbox, `591` Origin/EA, `44` Steam) e **20.507** traduções localizadas com ícones desbloqueados/bloqueados e raridade.
+   - **Saves em nuvem e datas de aquisição (`CloudSavesLocations` — 6 entradas; `ProductPurchaseDates` — 393 entradas — Fase 5):** mapeamento de diretórios de saves e histórico de aquisição para timeline/backup.
+
+### Estratégia Técnica Implementada (Fase 2A)
+- Cópia temporária segura (`TempDir`) de `galaxy-2.0.db` (+ `-wal`/`-shm` se presentes) aberta em modo `read_only(true)` sem travar o GOG Galaxy nem gravar em `ProgramData`.
+- **Regra crítica anti-duplicação (Seção 10.6):** filtro estrito `WHERE releaseKey LIKE 'gog_%'` + teste de regressão dedicado garantindo que `steam_*`, `epic_*`, `xboxone_*`, `origin_*` e `uplay_*` nunca sejam importados como jogos GOG.
+- Suporte a lançamento direto do executável DRM-free (quando validado no disco) ou via protocolo `goggalaxy://openGameView/<productId>`.
 
 ---
 

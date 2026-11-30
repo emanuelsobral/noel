@@ -4,11 +4,16 @@ import { open } from '@tauri-apps/plugin-dialog';
 
 import type {
   ArtworkKind,
+  BatchArtworkProgressEvent,
+  BatchArtworkSummary,
+  ConflictResolutionAction,
+  DashboardSummary,
   DiagnosticsSnapshot,
   DiscoveryProgressEvent,
   DiscoverySummary,
   GameCardSummary,
   GameDetail,
+  ImportConflictView,
   LaunchStatusEvent,
   LibraryFilter,
   ManualGameInput,
@@ -16,6 +21,8 @@ import type {
   SteamGridDbAsset,
   SteamGridDbGame,
   SteamGridDbStatus,
+  SteamWebApiStatus,
+  SteamWebApiSyncSummary,
   UpdateGameUserData,
 } from '../types/ipc';
 
@@ -33,6 +40,9 @@ export function buildGameArtworkUrl(gameId: string, kind: ArtworkKind, revision?
 }
 
 export const nexusApi = {
+  getDashboardSummary: (): Promise<DashboardSummary> =>
+    invoke<DashboardSummary>('get_dashboard_summary'),
+
   listGames: (filter: LibraryFilter): Promise<GameCardSummary[]> =>
     invoke<GameCardSummary[]>('list_games', { filter }),
 
@@ -44,6 +54,35 @@ export const nexusApi = {
 
   addManualGame: (input: ManualGameInput): Promise<GameDetail> =>
     invoke<GameDetail>('add_manual_game', { input }),
+
+  updateManualGame: (gameId: string, input: ManualGameInput): Promise<GameDetail> =>
+    invoke<GameDetail>('update_manual_game', { gameId, input }),
+
+  deleteManualGame: (gameId: string): Promise<void> =>
+    invoke<void>('delete_manual_game', { gameId }),
+
+  setPreferredPlatform: (
+    gameId: string,
+    providerId: string,
+    installationId?: string | null,
+  ): Promise<GameDetail> =>
+    invoke<GameDetail>('set_preferred_platform', {
+      gameId,
+      providerId,
+      installationId: installationId ?? null,
+    }),
+
+  mergeGames: (targetGameId: string, sourceGameId: string): Promise<GameDetail> =>
+    invoke<GameDetail>('merge_games', { targetGameId, sourceGameId }),
+
+  ungroupProviderGame: (providerGameId: string): Promise<GameDetail> =>
+    invoke<GameDetail>('ungroup_provider_game', { providerGameId }),
+
+  listImportConflicts: (): Promise<ImportConflictView[]> =>
+    invoke<ImportConflictView[]>('list_import_conflicts'),
+
+  resolveImportConflict: (conflictId: string, action: ConflictResolutionAction): Promise<void> =>
+    invoke<void>('resolve_import_conflict', { conflictId, action }),
 
   listProviders: (): Promise<ProviderStatusView[]> =>
     invoke<ProviderStatusView[]>('list_providers'),
@@ -63,14 +102,44 @@ export const nexusApi = {
       installationId: installationId ?? null,
     }),
 
+  requestInstallGame: (gameId: string, providerId: string): Promise<string> =>
+    invoke<string>('request_install_game', { gameId, providerId }),
+
+  requestUninstallGame: (gameId: string, providerId: string): Promise<string> =>
+    invoke<string>('request_uninstall_game', { gameId, providerId }),
+
   openInstallationFolder: (gameId: string, installationId?: string): Promise<string> =>
     invoke<string>('open_installation_folder', {
       gameId,
       installationId: installationId ?? null,
     }),
 
+  getPreference: (key: string): Promise<string | null> =>
+    invoke<string | null>('get_preference', { key }),
+
+  setPreference: (key: string, valueJson: string): Promise<void> =>
+    invoke<void>('set_preference', { key, valueJson }),
+
   getDiagnostics: (): Promise<DiagnosticsSnapshot> =>
     invoke<DiagnosticsSnapshot>('get_app_diagnostics'),
+
+  getSteamWebApiStatus: (): Promise<SteamWebApiStatus> =>
+    invoke<SteamWebApiStatus>('get_steam_web_api_status'),
+
+  configureSteamWebApi: (
+    apiKey?: string | null,
+    steamId?: string | null,
+  ): Promise<SteamWebApiStatus> =>
+    invoke<SteamWebApiStatus>('configure_steam_web_api', {
+      apiKey: apiKey ?? null,
+      steamId: steamId ?? null,
+    }),
+
+  deleteSteamWebApiKey: (): Promise<SteamWebApiStatus> =>
+    invoke<SteamWebApiStatus>('delete_steam_web_api_key'),
+
+  syncSteamOwnedGames: (): Promise<SteamWebApiSyncSummary> =>
+    invoke<SteamWebApiSyncSummary>('sync_steam_owned_games'),
 
   getSteamGridDbStatus: (): Promise<SteamGridDbStatus> =>
     invoke<SteamGridDbStatus>('get_steamgriddb_status'),
@@ -102,6 +171,11 @@ export const nexusApi = {
 
   resetArtwork: (gameId: string, kind: ArtworkKind): Promise<GameDetail> =>
     invoke<GameDetail>('reset_artwork', { gameId, kind }),
+
+  fillMissingArtwork: (): Promise<BatchArtworkSummary> =>
+    invoke<BatchArtworkSummary>('fill_missing_artwork'),
+
+  cancelBatchArtwork: (): Promise<void> => invoke<void>('cancel_batch_artwork'),
 
   pickExecutableFile: async (): Promise<string | null> => {
     const selected = await open({
@@ -136,4 +210,7 @@ export const nexusApi = {
 
   onLaunchStatus: (cb: (event: LaunchStatusEvent) => void): Promise<UnlistenFn> =>
     listen<LaunchStatusEvent>('nexus://launch-status', (e) => cb(e.payload)),
+
+  onBatchArtworkProgress: (cb: (event: BatchArtworkProgressEvent) => void): Promise<UnlistenFn> =>
+    listen<BatchArtworkProgressEvent>('nexus://batch-artwork-progress', (e) => cb(e.payload)),
 };

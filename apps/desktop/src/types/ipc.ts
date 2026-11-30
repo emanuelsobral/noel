@@ -75,6 +75,83 @@ export interface SteamGridDbStatus {
   storage_backend: string;
 }
 
+export interface BatchArtworkProgressEvent {
+  processed: number;
+  total: number;
+  updated: number;
+  skipped: number;
+  failed: number;
+  current_game_title: string | null;
+  done: boolean;
+  cancelled: boolean;
+}
+
+export interface BatchArtworkSummary {
+  processed: number;
+  total: number;
+  updated: number;
+  skipped: number;
+  failed: number;
+  cancelled: boolean;
+}
+
+export interface SteamWebApiStatus {
+  configured: boolean;
+  steam_id: string | null;
+  detected_steam_id: string | null;
+  storage_backend: string;
+}
+
+export interface SteamWebApiSyncSummary {
+  total_owned: number;
+  newly_imported: number;
+  updated: number;
+  playtime_updated: number;
+  warning: string | null;
+}
+
+export interface ImportConflictView {
+  id: string;
+  candidate_game_id: string;
+  candidate_title: string;
+  incoming_provider_game_id: string;
+  provider_id: string;
+  external_id: string;
+  raw_title: string;
+  confidence_score: number;
+  reason: string;
+  status: string;
+  created_at: string;
+}
+
+export type ConflictResolutionAction = 'merge' | 'keep_separate' | 'dismiss';
+
+export interface ProviderCountSummary {
+  provider_id: string;
+  total: number;
+  installed: number;
+}
+
+export interface VolumeStorageSummary {
+  volume_root: string;
+  installed_count: number;
+  size_bytes: number;
+}
+
+export interface DashboardSummary {
+  hero_game: GameCardSummary | null;
+  continue_playing: GameCardSummary[];
+  favorites: GameCardSummary[];
+  recently_added: GameCardSummary[];
+  total_games: number;
+  installed_games: number;
+  total_installed_bytes: number;
+  total_playtime_seconds: number;
+  provider_counts: ProviderCountSummary[];
+  volume_stats: VolumeStorageSummary[];
+  pending_conflicts_count: number;
+}
+
 export interface GameCardSummary {
   id: string;
   canonical_title: string;
@@ -104,7 +181,9 @@ export interface ProviderGameView {
   commercial_origin: string | null;
   raw_title: string;
   entitlement_type: string;
+  grouping_origin: string;
   grouping_confidence: number;
+  playtime_seconds: number | null;
   last_seen_at: string;
 }
 
@@ -141,6 +220,9 @@ export interface GameDetail {
   is_favorite: boolean;
   is_hidden: boolean;
   preferred_provider_id: string | null;
+  preferred_installation_id: string | null;
+  is_manual_only: boolean;
+  can_ungroup: boolean;
   description: string | null;
   developer: string | null;
   publisher: string | null;
@@ -164,6 +246,7 @@ export interface LibraryFilter {
   search: string | null;
   provider_id: string | null;
   installed_only: boolean;
+  not_installed_only?: boolean;
   favorites_only: boolean;
   include_hidden: boolean;
   backlog_status: BacklogStatus | null;

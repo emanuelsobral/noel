@@ -5,11 +5,13 @@ use std::str::FromStr;
 use chrono::{DateTime, Utc};
 use nexus_domain::{
     ArtworkKind, AuthStatus, BacklogStatus, CapabilityKey, CapabilityStatus, ClientDetection,
-    DiscoveredInstallation, EntitlementType, GameCardSummary, GameDetail, GameKind,
-    ImplementationStatus, InstallState, InstallationView, LaunchTargetKind, LaunchTargetView,
-    LibraryFilter, LibrarySort, ProviderCapability, ProviderCategory, ProviderDescriptor,
+    ConflictResolutionAction, DashboardSummary, DiscoveredInstallation, EntitlementType,
+    GameCardSummary, GameDetail, GameKind, ImplementationStatus, ImportConflictView, InstallState,
+    InstallationView, LaunchTargetKind, LaunchTargetView, LibraryFilter, LibrarySort,
+    ProviderCapability, ProviderCategory, ProviderCountSummary, ProviderDescriptor,
     ProviderGameView, ProviderStatusView, UpdateGameUserData, ValidationStatus,
-    normalize_sort_title, normalize_windows_path,
+    VolumeStorageSummary, normalize_dedup_title, normalize_sort_title, normalize_windows_path,
+    title_token_similarity,
 };
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 use sqlx::{QueryBuilder, Row, Sqlite, SqlitePool};
@@ -185,7 +187,9 @@ impl NexusDatabase {
         Ok(())
     }
 
-    /// Idempotently upserts a discovered game installation, preserving user-locked/edited fields.
+    /// Idempotently upserts a discovered game (installed or owned-uninstalled), applying
+    /// multiplatform deduplication, external alias resolution, conflict logging, metadata
+    /// enrichment, and playtime snapshot tracking without overwriting user-locked fields.
     pub async fn upsert_discovered_installation(
         &self,
         item: &DiscoveredInstallation,
@@ -194,10 +198,15 @@ impl NexusDatabase {
         let normalized_path = normalize_windows_path(&item.install_path);
         let sort_title = normalize_sort_title(&item.title);
         let last_played_str = item.last_played_at.map(|dt| dt.to_rfc3339());
+        let genres_json = if item.genres.is_empty() {
+            None
+        } else {
+            Some(serde_json::to_string(&item.genres)?)
+        };
 
         let mut tx = self.pool.begin().await?;
 
-        // Check if this (provider_id, external_id) already exists
+        // 1. Check if this (provider_id, external_id) already exists
         let existing_pg = sqlx::query(
             "SELECT id, game_id FROM provider_games WHERE provider_id = ?1 AND external_id = ?2",
         )
@@ -212,43 +221,16 @@ impl NexusDatabase {
             let pg_id = Uuid::parse_str(&pg_id_str)?;
             let g_id = Uuid::parse_str(&game_id_str)?;
 
-            // Check locked fields on existing game before updating cover/banner/title
-            let locked_raw: String =
-                sqlx::query_scalar("SELECT locked_fields_json FROM games WHERE id = ?1")
-                    .bind(&game_id_str)
-                    .fetch_one(&mut *tx)
-                    .await?;
-            let locked_fields: Vec<String> = serde_json::from_str(&locked_raw).unwrap_or_default();
-            let title_locked = locked_fields.iter().any(|f| f == "canonical_title");
-            let cover_locked = locked_fields.iter().any(|f| f == "cover_cache_path");
-            let banner_locked = locked_fields.iter().any(|f| f == "banner_cache_path");
-
-            sqlx::query(
-                r#"
-                UPDATE games
-                SET canonical_title = CASE WHEN ?1 THEN canonical_title ELSE ?2 END,
-                    sort_title = CASE WHEN ?1 THEN sort_title ELSE ?3 END,
-                    cover_cache_path = CASE WHEN ?4 OR ?5 IS NULL THEN cover_cache_path ELSE ?5 END,
-                    banner_cache_path = CASE WHEN ?6 OR ?7 IS NULL THEN banner_cache_path ELSE ?7 END,
-                    last_played_at = COALESCE(
-                        CASE WHEN ?8 IS NOT NULL AND (last_played_at IS NULL OR ?8 > last_played_at) THEN ?8 ELSE last_played_at END,
-                        last_played_at
-                    ),
-                    updated_at = ?9
-                WHERE id = ?10
-                "#,
+            Self::enrich_existing_game_tx(
+                &mut tx,
+                &game_id_str,
+                item,
+                &sort_title,
+                &last_played_str,
+                genres_json.as_deref(),
+                &now,
+                true,
             )
-            .bind(i64::from(title_locked))
-            .bind(&item.title)
-            .bind(&sort_title)
-            .bind(i64::from(cover_locked))
-            .bind(&item.cover_local_path)
-            .bind(i64::from(banner_locked))
-            .bind(&item.banner_local_path)
-            .bind(&last_played_str)
-            .bind(&now)
-            .bind(&game_id_str)
-            .execute(&mut *tx)
             .await?;
 
             sqlx::query(
@@ -256,7 +238,7 @@ impl NexusDatabase {
                 UPDATE provider_games
                 SET raw_title = ?1,
                     commercial_origin = COALESCE(?2, commercial_origin),
-                    entitlement_type = ?3,
+                    entitlement_type = CASE WHEN ?3 != 'unknown' THEN ?3 ELSE entitlement_type END,
                     source_metadata_json = ?4,
                     last_seen_at = ?5,
                     updated_at = ?5
@@ -274,154 +256,588 @@ impl NexusDatabase {
 
             (g_id, pg_id)
         } else {
-            let g_id = Uuid::new_v4();
+            // 2. Multiplatform deduplication lookup (only against games that don't already have this provider)
+            let dedup_match =
+                Self::find_dedup_candidate_tx(&mut tx, item, &normalized_path).await?;
             let pg_id = Uuid::new_v4();
-            let g_id_str = g_id.to_string();
             let pg_id_str = pg_id.to_string();
 
-            sqlx::query(
-                r#"
-                INSERT INTO games (
-                    id, canonical_title, sort_title, game_kind, backlog_status,
-                    preferred_provider_id, cover_cache_path, banner_cache_path,
-                    last_played_at, data_source, confidence, created_at, updated_at
-                )
-                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 1.0, ?11, ?11)
-                "#,
-            )
-            .bind(&g_id_str)
-            .bind(&item.title)
-            .bind(&sort_title)
-            .bind(item.game_kind.as_str())
-            .bind(BacklogStatus::NeverPlayed.as_str())
-            .bind(&item.provider_id)
-            .bind(&item.cover_local_path)
-            .bind(&item.banner_local_path)
-            .bind(&last_played_str)
-            .bind(&item.provider_id)
-            .bind(&now)
-            .execute(&mut *tx)
-            .await?;
+            match dedup_match {
+                Some(DedupOutcome::AutoMerge {
+                    game_id: matched_id,
+                    confidence,
+                }) => {
+                    let g_id_str = matched_id.to_string();
+                    Self::enrich_existing_game_tx(
+                        &mut tx,
+                        &g_id_str,
+                        item,
+                        &sort_title,
+                        &last_played_str,
+                        genres_json.as_deref(),
+                        &now,
+                        false,
+                    )
+                    .await?;
 
-            sqlx::query(
-                r#"
-                INSERT INTO provider_games (
-                    id, game_id, provider_id, external_id, commercial_origin,
-                    raw_title, entitlement_type, grouping_origin, grouping_confidence,
-                    source_metadata_json, last_seen_at, created_at, updated_at
-                )
-                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'automatic', 1.0, ?8, ?9, ?9, ?9)
-                "#,
-            )
-            .bind(&pg_id_str)
-            .bind(&g_id_str)
-            .bind(&item.provider_id)
-            .bind(&item.external_id)
-            .bind(&item.commercial_origin)
-            .bind(&item.title)
-            .bind(item.entitlement_type.as_str())
-            .bind(&item.source_metadata_json)
-            .bind(&now)
-            .execute(&mut *tx)
-            .await?;
+                    sqlx::query(
+                        r#"
+                        INSERT INTO provider_games (
+                            id, game_id, provider_id, external_id, commercial_origin,
+                            raw_title, entitlement_type, grouping_origin, grouping_confidence,
+                            source_metadata_json, last_seen_at, created_at, updated_at
+                        )
+                        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'automatic', ?8, ?9, ?10, ?10, ?10)
+                        "#,
+                    )
+                    .bind(&pg_id_str)
+                    .bind(&g_id_str)
+                    .bind(&item.provider_id)
+                    .bind(&item.external_id)
+                    .bind(&item.commercial_origin)
+                    .bind(&item.title)
+                    .bind(item.entitlement_type.as_str())
+                    .bind(confidence)
+                    .bind(&item.source_metadata_json)
+                    .bind(&now)
+                    .execute(&mut *tx)
+                    .await?;
 
-            (g_id, pg_id)
+                    (matched_id, pg_id)
+                }
+                maybe_ambiguous => {
+                    let g_id = Uuid::new_v4();
+                    let g_id_str = g_id.to_string();
+
+                    sqlx::query(
+                        r#"
+                        INSERT INTO games (
+                            id, canonical_title, sort_title, game_kind, backlog_status,
+                            preferred_provider_id, description, developer, publisher, release_date,
+                            genres_json, cover_cache_path, banner_cache_path, icon_cache_path,
+                            last_played_at, data_source, confidence, created_at, updated_at
+                        )
+                        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, 1.0, ?17, ?17)
+                        "#,
+                    )
+                    .bind(&g_id_str)
+                    .bind(&item.title)
+                    .bind(&sort_title)
+                    .bind(item.game_kind.as_str())
+                    .bind(BacklogStatus::NeverPlayed.as_str())
+                    .bind(&item.provider_id)
+                    .bind(&item.description)
+                    .bind(&item.developer)
+                    .bind(&item.publisher)
+                    .bind(&item.release_date)
+                    .bind(genres_json.as_deref().unwrap_or("[]"))
+                    .bind(&item.cover_local_path)
+                    .bind(&item.banner_local_path)
+                    .bind(&item.icon_local_path)
+                    .bind(&last_played_str)
+                    .bind(&item.provider_id)
+                    .bind(&now)
+                    .execute(&mut *tx)
+                    .await?;
+
+                    sqlx::query(
+                        r#"
+                        INSERT INTO provider_games (
+                            id, game_id, provider_id, external_id, commercial_origin,
+                            raw_title, entitlement_type, grouping_origin, grouping_confidence,
+                            source_metadata_json, last_seen_at, created_at, updated_at
+                        )
+                        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'automatic', 1.0, ?8, ?9, ?9, ?9)
+                        "#,
+                    )
+                    .bind(&pg_id_str)
+                    .bind(&g_id_str)
+                    .bind(&item.provider_id)
+                    .bind(&item.external_id)
+                    .bind(&item.commercial_origin)
+                    .bind(&item.title)
+                    .bind(item.entitlement_type.as_str())
+                    .bind(&item.source_metadata_json)
+                    .bind(&now)
+                    .execute(&mut *tx)
+                    .await?;
+
+                    if let Some(DedupOutcome::Ambiguous {
+                        candidate_game_id,
+                        confidence,
+                        reason,
+                    }) = maybe_ambiguous
+                    {
+                        let conflict_id = Uuid::new_v4().to_string();
+                        sqlx::query(
+                            r#"
+                            INSERT OR IGNORE INTO import_conflicts (
+                                id, candidate_game_id, incoming_provider_game_id,
+                                provider_id, external_id, raw_title, confidence_score,
+                                reason, status, created_at
+                            )
+                            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'pending', ?9)
+                            "#,
+                        )
+                        .bind(&conflict_id)
+                        .bind(candidate_game_id.to_string())
+                        .bind(&pg_id_str)
+                        .bind(&item.provider_id)
+                        .bind(&item.external_id)
+                        .bind(&item.title)
+                        .bind(confidence)
+                        .bind(&reason)
+                        .bind(&now)
+                        .execute(&mut *tx)
+                        .await?;
+                    }
+
+                    (g_id, pg_id)
+                }
+            }
         };
 
-        // Refresh FTS5 row for this game
-        Self::refresh_fts_tx(&mut tx, &game_id.to_string()).await?;
-
-        // Upsert installation
+        let game_id_str = game_id.to_string();
         let pg_id_str = provider_game_id.to_string();
-        let existing_inst: Option<String> = sqlx::query_scalar(
-            "SELECT id FROM installations WHERE provider_game_id = ?1 AND normalized_path = ?2",
-        )
-        .bind(&pg_id_str)
-        .bind(&normalized_path)
-        .fetch_optional(&mut *tx)
-        .await?;
 
-        let installation_id = if let Some(inst_id_str) = existing_inst {
-            sqlx::query(
-                r#"
-                UPDATE installations
-                SET install_path = ?1,
-                    volume_root = ?2,
-                    size_bytes = ?3,
-                    install_state = ?4,
-                    discovery_source = ?5,
-                    last_verified_at = ?6,
-                    updated_at = ?6
-                WHERE id = ?7
-                "#,
-            )
-            .bind(&item.install_path)
-            .bind(&item.volume_root)
-            .bind(item.size_bytes)
-            .bind(item.install_state.as_str())
-            .bind(&item.discovery_source)
-            .bind(&now)
-            .bind(&inst_id_str)
-            .execute(&mut *tx)
-            .await?;
-            Uuid::parse_str(&inst_id_str)?
-        } else {
-            let inst_id = Uuid::new_v4();
-            let inst_id_str = inst_id.to_string();
-            sqlx::query(
-                r#"
-                INSERT INTO installations (
-                    id, provider_game_id, install_path, normalized_path, volume_root,
-                    size_bytes, install_state, discovery_source, last_verified_at,
-                    created_at, updated_at
+        // 3. Persist cross-platform aliases (e.g. from GOG allGameReleases) for deterministic future dedup
+        for (alias_provider, alias_external_id) in &item.cross_platform_aliases {
+            if !alias_provider.trim().is_empty() && !alias_external_id.trim().is_empty() {
+                sqlx::query(
+                    r#"
+                    INSERT OR IGNORE INTO game_external_aliases (game_id, alias_provider_id, alias_external_id, source)
+                    VALUES (?1, ?2, ?3, ?4)
+                    "#,
                 )
-                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?9)
-                "#,
-            )
-            .bind(&inst_id_str)
-            .bind(&pg_id_str)
-            .bind(&item.install_path)
-            .bind(&normalized_path)
-            .bind(&item.volume_root)
-            .bind(item.size_bytes)
-            .bind(item.install_state.as_str())
-            .bind(&item.discovery_source)
-            .bind(&now)
-            .execute(&mut *tx)
-            .await?;
-            inst_id
-        };
+                .bind(&game_id_str)
+                .bind(alias_provider.trim())
+                .bind(alias_external_id.trim())
+                .bind(&item.provider_id)
+                .execute(&mut *tx)
+                .await?;
+            }
+        }
 
-        // Upsert launch target
-        let target_id = Uuid::new_v4().to_string();
-        let args_json = serde_json::to_string(&item.launch_target.allowed_args)?;
-        sqlx::query(
-            r#"
-            INSERT INTO launch_targets (
-                id, installation_id, target_kind, target_value, working_dir,
-                allowed_args_json, monitor_process_name, is_default, created_at, updated_at
+        // 4. Refresh FTS5 row for this game
+        Self::refresh_fts_tx(&mut tx, &game_id_str).await?;
+
+        // 5. Upsert installation + launch target only when installed/on-disk (never fake empty installs)
+        let has_concrete_installation =
+            item.install_state != InstallState::Uninstalled || !normalized_path.is_empty();
+
+        if has_concrete_installation {
+            let existing_inst: Option<String> = sqlx::query_scalar(
+                "SELECT id FROM installations WHERE provider_game_id = ?1 AND normalized_path = ?2",
             )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1, ?8, ?8)
-            ON CONFLICT(installation_id, target_kind, target_value) DO UPDATE SET
-                working_dir = excluded.working_dir,
-                allowed_args_json = excluded.allowed_args_json,
-                monitor_process_name = excluded.monitor_process_name,
-                updated_at = excluded.updated_at
-            "#,
-        )
-        .bind(&target_id)
-        .bind(installation_id.to_string())
-        .bind(item.launch_target.target_kind.as_str())
-        .bind(&item.launch_target.target_value)
-        .bind(&item.launch_target.working_dir)
-        .bind(&args_json)
-        .bind(&item.launch_target.monitor_process_name)
-        .bind(&now)
-        .execute(&mut *tx)
-        .await?;
+            .bind(&pg_id_str)
+            .bind(&normalized_path)
+            .fetch_optional(&mut *tx)
+            .await?;
+
+            let installation_id = if let Some(inst_id_str) = existing_inst {
+                sqlx::query(
+                    r#"
+                    UPDATE installations
+                    SET install_path = ?1,
+                        volume_root = ?2,
+                        size_bytes = COALESCE(?3, size_bytes),
+                        install_state = ?4,
+                        discovery_source = ?5,
+                        last_verified_at = ?6,
+                        updated_at = ?6
+                    WHERE id = ?7
+                    "#,
+                )
+                .bind(&item.install_path)
+                .bind(&item.volume_root)
+                .bind(item.size_bytes)
+                .bind(item.install_state.as_str())
+                .bind(&item.discovery_source)
+                .bind(&now)
+                .bind(&inst_id_str)
+                .execute(&mut *tx)
+                .await?;
+                Uuid::parse_str(&inst_id_str)?
+            } else {
+                let inst_id = Uuid::new_v4();
+                let inst_id_str = inst_id.to_string();
+                sqlx::query(
+                    r#"
+                    INSERT INTO installations (
+                        id, provider_game_id, install_path, normalized_path, volume_root,
+                        size_bytes, install_state, discovery_source, last_verified_at,
+                        created_at, updated_at
+                    )
+                    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?9)
+                    "#,
+                )
+                .bind(&inst_id_str)
+                .bind(&pg_id_str)
+                .bind(&item.install_path)
+                .bind(&normalized_path)
+                .bind(&item.volume_root)
+                .bind(item.size_bytes)
+                .bind(item.install_state.as_str())
+                .bind(&item.discovery_source)
+                .bind(&now)
+                .execute(&mut *tx)
+                .await?;
+                inst_id
+            };
+
+            if !item.launch_target.target_value.trim().is_empty() {
+                let target_id = Uuid::new_v4().to_string();
+                let args_json = serde_json::to_string(&item.launch_target.allowed_args)?;
+                sqlx::query(
+                    r#"
+                    INSERT INTO launch_targets (
+                        id, installation_id, target_kind, target_value, working_dir,
+                        allowed_args_json, monitor_process_name, is_default, created_at, updated_at
+                    )
+                    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1, ?8, ?8)
+                    ON CONFLICT(installation_id, target_kind, target_value) DO UPDATE SET
+                        working_dir = excluded.working_dir,
+                        allowed_args_json = excluded.allowed_args_json,
+                        monitor_process_name = excluded.monitor_process_name,
+                        updated_at = excluded.updated_at
+                    "#,
+                )
+                .bind(&target_id)
+                .bind(installation_id.to_string())
+                .bind(item.launch_target.target_kind.as_str())
+                .bind(&item.launch_target.target_value)
+                .bind(&item.launch_target.working_dir)
+                .bind(&args_json)
+                .bind(&item.launch_target.monitor_process_name)
+                .bind(&now)
+                .execute(&mut *tx)
+                .await?;
+            }
+        }
+
+        // 6. Record official playtime snapshot when provided (keeps official playtime separate & idempotent)
+        if let Some(secs) = item.playtime_seconds
+            && secs > 0
+        {
+            Self::record_playtime_snapshot_tx(
+                &mut tx,
+                &game_id_str,
+                &pg_id_str,
+                &format!("{}_official", item.provider_id),
+                secs,
+                &now,
+            )
+            .await?;
+        }
 
         tx.commit().await?;
         Ok(game_id)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn enrich_existing_game_tx(
+        tx: &mut sqlx::Transaction<'_, Sqlite>,
+        game_id_str: &str,
+        item: &DiscoveredInstallation,
+        sort_title: &str,
+        last_played_str: &Option<String>,
+        genres_json: Option<&str>,
+        now: &str,
+        is_same_provider_update: bool,
+    ) -> Result<(), DatabaseError> {
+        let locked_raw: String =
+            sqlx::query_scalar("SELECT locked_fields_json FROM games WHERE id = ?1")
+                .bind(game_id_str)
+                .fetch_one(&mut **tx)
+                .await?;
+        let locked_fields: Vec<String> = serde_json::from_str(&locked_raw).unwrap_or_default();
+        let title_locked =
+            !is_same_provider_update || locked_fields.iter().any(|f| f == "canonical_title");
+        let cover_locked = locked_fields.iter().any(|f| f == "cover_cache_path");
+        let banner_locked = locked_fields.iter().any(|f| f == "banner_cache_path");
+        let icon_locked = locked_fields.iter().any(|f| f == "icon_cache_path");
+
+        sqlx::query(
+            r#"
+            UPDATE games
+            SET canonical_title = CASE WHEN ?1 THEN canonical_title ELSE ?2 END,
+                sort_title = CASE WHEN ?1 THEN sort_title ELSE ?3 END,
+                description = COALESCE(description, ?4),
+                developer = COALESCE(developer, ?5),
+                publisher = COALESCE(publisher, ?6),
+                release_date = COALESCE(release_date, ?7),
+                genres_json = CASE WHEN genres_json = '[]' AND ?8 IS NOT NULL THEN ?8 ELSE genres_json END,
+                cover_cache_path = CASE
+                    WHEN ?9 OR ?10 IS NULL THEN cover_cache_path
+                    WHEN cover_cache_path IS NULL OR ?16 THEN ?10
+                    ELSE cover_cache_path
+                END,
+                banner_cache_path = CASE
+                    WHEN ?11 OR ?12 IS NULL THEN banner_cache_path
+                    WHEN banner_cache_path IS NULL OR ?16 THEN ?12
+                    ELSE banner_cache_path
+                END,
+                icon_cache_path = CASE
+                    WHEN ?13 OR ?14 IS NULL THEN icon_cache_path
+                    WHEN icon_cache_path IS NULL OR ?16 THEN ?14
+                    ELSE icon_cache_path
+                END,
+                last_played_at = COALESCE(
+                    CASE WHEN ?15 IS NOT NULL AND (last_played_at IS NULL OR ?15 > last_played_at) THEN ?15 ELSE last_played_at END,
+                    last_played_at
+                ),
+                updated_at = ?17
+            WHERE id = ?18
+            "#,
+        )
+        .bind(i64::from(title_locked))
+        .bind(&item.title)
+        .bind(sort_title)
+        .bind(&item.description)
+        .bind(&item.developer)
+        .bind(&item.publisher)
+        .bind(&item.release_date)
+        .bind(genres_json)
+        .bind(i64::from(cover_locked))
+        .bind(&item.cover_local_path)
+        .bind(i64::from(banner_locked))
+        .bind(&item.banner_local_path)
+        .bind(i64::from(icon_locked))
+        .bind(&item.icon_local_path)
+        .bind(last_played_str)
+        .bind(i64::from(is_same_provider_update))
+        .bind(now)
+        .bind(game_id_str)
+        .execute(&mut **tx)
+        .await?;
+        Ok(())
+    }
+
+    async fn find_dedup_candidate_tx(
+        tx: &mut sqlx::Transaction<'_, Sqlite>,
+        item: &DiscoveredInstallation,
+        normalized_path: &str,
+    ) -> Result<Option<DedupOutcome>, DatabaseError> {
+        // Never auto-merge manual entries unless identical path
+        if !normalized_path.is_empty() {
+            let by_path: Option<String> = sqlx::query_scalar(
+                r#"
+                SELECT pg.game_id
+                FROM installations i
+                JOIN provider_games pg ON pg.id = i.provider_game_id
+                WHERE i.normalized_path = ?1
+                  AND pg.provider_id != ?2
+                LIMIT 1
+                "#,
+            )
+            .bind(normalized_path)
+            .bind(&item.provider_id)
+            .fetch_optional(&mut **tx)
+            .await?;
+
+            if let Some(game_id_str) = by_path {
+                return Ok(Some(DedupOutcome::AutoMerge {
+                    game_id: Uuid::parse_str(&game_id_str)?,
+                    confidence: 1.0,
+                }));
+            }
+        }
+
+        if item.provider_id == "manual" {
+            return Ok(None);
+        }
+
+        // Cross-platform alias lookup (either existing alias points to this item, or this item's aliases match an existing provider_game)
+        let by_existing_alias: Option<String> = sqlx::query_scalar(
+            r#"
+            SELECT a.game_id
+            FROM game_external_aliases a
+            WHERE a.alias_provider_id = ?1
+              AND a.alias_external_id = ?2
+              AND NOT EXISTS (
+                  SELECT 1 FROM provider_games pg
+                  WHERE pg.game_id = a.game_id AND pg.provider_id = ?1
+              )
+            LIMIT 1
+            "#,
+        )
+        .bind(&item.provider_id)
+        .bind(&item.external_id)
+        .fetch_optional(&mut **tx)
+        .await?;
+
+        if let Some(game_id_str) = by_existing_alias {
+            return Ok(Some(DedupOutcome::AutoMerge {
+                game_id: Uuid::parse_str(&game_id_str)?,
+                confidence: 0.98,
+            }));
+        }
+
+        for (alias_provider, alias_ext) in &item.cross_platform_aliases {
+            let by_incoming_alias: Option<String> = sqlx::query_scalar(
+                r#"
+                SELECT pg.game_id
+                FROM provider_games pg
+                WHERE pg.provider_id = ?1
+                  AND pg.external_id = ?2
+                  AND NOT EXISTS (
+                      SELECT 1 FROM provider_games pg2
+                      WHERE pg2.game_id = pg.game_id AND pg2.provider_id = ?3
+                  )
+                LIMIT 1
+                "#,
+            )
+            .bind(alias_provider)
+            .bind(alias_ext)
+            .bind(&item.provider_id)
+            .fetch_optional(&mut **tx)
+            .await?;
+
+            if let Some(game_id_str) = by_incoming_alias {
+                return Ok(Some(DedupOutcome::AutoMerge {
+                    game_id: Uuid::parse_str(&game_id_str)?,
+                    confidence: 0.98,
+                }));
+            }
+        }
+
+        // Normalized title match across games that don't already contain this provider
+        let incoming_norm = normalize_dedup_title(&item.title);
+        if incoming_norm.len() < 3 {
+            return Ok(None);
+        }
+
+        let candidates = sqlx::query(
+            r#"
+            SELECT g.id, g.canonical_title
+            FROM games g
+            WHERE NOT EXISTS (
+                SELECT 1 FROM provider_games pg
+                WHERE pg.game_id = g.id AND pg.provider_id = ?1
+            )
+            "#,
+        )
+        .bind(&item.provider_id)
+        .fetch_all(&mut **tx)
+        .await?;
+
+        let mut best_ambiguous: Option<(Uuid, f64, String)> = None;
+        for row in candidates {
+            let id_str: String = row.try_get("id")?;
+            let title: String = row.try_get("canonical_title")?;
+            let existing_norm = normalize_dedup_title(&title);
+
+            if existing_norm == incoming_norm {
+                return Ok(Some(DedupOutcome::AutoMerge {
+                    game_id: Uuid::parse_str(&id_str)?,
+                    confidence: 0.92,
+                }));
+            }
+
+            let sim = title_token_similarity(&item.title, &title);
+            if sim >= 0.72
+                && best_ambiguous
+                    .as_ref()
+                    .is_none_or(|(_, best, _)| sim > *best)
+            {
+                best_ambiguous = Some((
+                    Uuid::parse_str(&id_str)?,
+                    sim,
+                    format!("Título semelhante ({:.0}%) com \"{title}\"", sim * 100.0),
+                ));
+            }
+        }
+
+        if let Some((candidate_game_id, confidence, reason)) = best_ambiguous {
+            return Ok(Some(DedupOutcome::Ambiguous {
+                candidate_game_id,
+                confidence,
+                reason,
+            }));
+        }
+
+        Ok(None)
+    }
+
+    async fn record_playtime_snapshot_tx(
+        tx: &mut sqlx::Transaction<'_, Sqlite>,
+        game_id_str: &str,
+        pg_id_str: &str,
+        source: &str,
+        playtime_seconds: i64,
+        now: &str,
+    ) -> Result<(), DatabaseError> {
+        let last_recorded: Option<i64> = sqlx::query_scalar(
+            r#"
+            SELECT playtime_seconds
+            FROM playtime_snapshots
+            WHERE provider_game_id = ?1 AND source = ?2
+            ORDER BY captured_at DESC
+            LIMIT 1
+            "#,
+        )
+        .bind(pg_id_str)
+        .bind(source)
+        .fetch_optional(&mut **tx)
+        .await?;
+
+        if last_recorded != Some(playtime_seconds) {
+            let snap_id = Uuid::new_v4().to_string();
+            sqlx::query(
+                r#"
+                INSERT INTO playtime_snapshots (id, game_id, provider_game_id, source, playtime_seconds, captured_at)
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                "#,
+            )
+            .bind(&snap_id)
+            .bind(game_id_str)
+            .bind(pg_id_str)
+            .bind(source)
+            .bind(playtime_seconds)
+            .bind(now)
+            .execute(&mut **tx)
+            .await?;
+        }
+
+        Self::recalculate_game_playtime_tx(tx, game_id_str, now).await?;
+        Ok(())
+    }
+
+    async fn recalculate_game_playtime_tx(
+        tx: &mut sqlx::Transaction<'_, Sqlite>,
+        game_id_str: &str,
+        now: &str,
+    ) -> Result<(), DatabaseError> {
+        // Sum the max official playtime across each distinct provider_game belonging to this game
+        let total_secs: i64 = sqlx::query_scalar(
+            r#"
+            SELECT COALESCE(SUM(max_secs), 0)
+            FROM (
+                SELECT MAX(playtime_seconds) AS max_secs
+                FROM playtime_snapshots
+                WHERE game_id = ?1
+                GROUP BY provider_game_id
+            )
+            "#,
+        )
+        .bind(game_id_str)
+        .fetch_one(&mut **tx)
+        .await?;
+
+        sqlx::query(
+            r#"
+            UPDATE games
+            SET total_playtime_seconds = MAX(total_playtime_seconds, ?1),
+                updated_at = ?2
+            WHERE id = ?3
+            "#,
+        )
+        .bind(total_secs)
+        .bind(now)
+        .bind(game_id_str)
+        .execute(&mut **tx)
+        .await?;
+        Ok(())
     }
 
     async fn refresh_fts_tx(
@@ -463,6 +879,516 @@ impl NexusDatabase {
             .execute(&mut **tx)
             .await?;
         }
+        Ok(())
+    }
+
+    /// Sets the user's preferred platform/installation for a multiplatform canonical game.
+    pub async fn set_preferred_platform(
+        &self,
+        game_id: Uuid,
+        provider_id: &str,
+        installation_id: Option<Uuid>,
+    ) -> Result<GameDetail, DatabaseError> {
+        let id_str = game_id.to_string();
+        let now = Utc::now().to_rfc3339();
+
+        let belongs: Option<String> = sqlx::query_scalar(
+            "SELECT id FROM provider_games WHERE game_id = ?1 AND provider_id = ?2 LIMIT 1",
+        )
+        .bind(&id_str)
+        .bind(provider_id)
+        .fetch_optional(&self.pool)
+        .await?;
+
+        if belongs.is_none() {
+            return Err(DatabaseError::NotFound {
+                entity: "provider_game",
+                id: format!("{game_id}:{provider_id}"),
+            });
+        }
+
+        let inst_str = installation_id.map(|u| u.to_string());
+        sqlx::query(
+            r#"
+            UPDATE games
+            SET preferred_provider_id = ?1,
+                preferred_installation_id = ?2,
+                updated_at = ?3
+            WHERE id = ?4
+            "#,
+        )
+        .bind(provider_id)
+        .bind(&inst_str)
+        .bind(&now)
+        .bind(&id_str)
+        .execute(&self.pool)
+        .await?;
+
+        self.get_game_detail(game_id).await
+    }
+
+    /// Merges `source_game_id` into `target_game_id`, preserving all `provider_games` and `installations`.
+    pub async fn merge_games(
+        &self,
+        target_game_id: Uuid,
+        source_game_id: Uuid,
+    ) -> Result<GameDetail, DatabaseError> {
+        if target_game_id == source_game_id {
+            return self.get_game_detail(target_game_id).await;
+        }
+        let target_str = target_game_id.to_string();
+        let source_str = source_game_id.to_string();
+        let now = Utc::now().to_rfc3339();
+
+        let mut tx = self.pool.begin().await?;
+
+        let source_row = sqlx::query("SELECT * FROM games WHERE id = ?1")
+            .bind(&source_str)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(|| DatabaseError::NotFound {
+                entity: "game",
+                id: source_str.clone(),
+            })?;
+
+        let target_exists: Option<String> =
+            sqlx::query_scalar("SELECT id FROM games WHERE id = ?1")
+                .bind(&target_str)
+                .fetch_optional(&mut *tx)
+                .await?;
+        if target_exists.is_none() {
+            return Err(DatabaseError::NotFound {
+                entity: "game",
+                id: target_str,
+            });
+        }
+
+        // Move provider_games, playtime_snapshots, and aliases to target
+        sqlx::query(
+            "UPDATE provider_games SET game_id = ?1, grouping_origin = 'manual', updated_at = ?2 WHERE game_id = ?3",
+        )
+        .bind(&target_str)
+        .bind(&now)
+        .bind(&source_str)
+        .execute(&mut *tx)
+        .await?;
+
+        sqlx::query("UPDATE playtime_snapshots SET game_id = ?1 WHERE game_id = ?2")
+            .bind(&target_str)
+            .bind(&source_str)
+            .execute(&mut *tx)
+            .await?;
+
+        sqlx::query(
+            r#"
+            INSERT OR IGNORE INTO game_external_aliases (game_id, alias_provider_id, alias_external_id, source)
+            SELECT ?1, alias_provider_id, alias_external_id, source
+            FROM game_external_aliases
+            WHERE game_id = ?2
+            "#,
+        )
+        .bind(&target_str)
+        .bind(&source_str)
+        .execute(&mut *tx)
+        .await?;
+
+        // Fill any missing metadata/art on target from source
+        let src_fav: i64 = source_row.try_get("is_favorite")?;
+        let src_desc: Option<String> = source_row.try_get("description")?;
+        let src_dev: Option<String> = source_row.try_get("developer")?;
+        let src_pub: Option<String> = source_row.try_get("publisher")?;
+        let src_rel: Option<String> = source_row.try_get("release_date")?;
+        let src_cover: Option<String> = source_row.try_get("cover_cache_path")?;
+        let src_banner: Option<String> = source_row.try_get("banner_cache_path")?;
+        let src_logo: Option<String> = source_row.try_get("logo_cache_path")?;
+        let src_icon: Option<String> = source_row.try_get("icon_cache_path")?;
+        let src_last_played: Option<String> = source_row.try_get("last_played_at")?;
+
+        sqlx::query(
+            r#"
+            UPDATE games
+            SET is_favorite = MAX(is_favorite, ?1),
+                description = COALESCE(description, ?2),
+                developer = COALESCE(developer, ?3),
+                publisher = COALESCE(publisher, ?4),
+                release_date = COALESCE(release_date, ?5),
+                cover_cache_path = COALESCE(cover_cache_path, ?6),
+                banner_cache_path = COALESCE(banner_cache_path, ?7),
+                logo_cache_path = COALESCE(logo_cache_path, ?8),
+                icon_cache_path = COALESCE(icon_cache_path, ?9),
+                last_played_at = COALESCE(
+                    CASE WHEN ?10 IS NOT NULL AND (last_played_at IS NULL OR ?10 > last_played_at) THEN ?10 ELSE last_played_at END,
+                    last_played_at
+                ),
+                updated_at = ?11
+            WHERE id = ?12
+            "#,
+        )
+        .bind(src_fav)
+        .bind(&src_desc)
+        .bind(&src_dev)
+        .bind(&src_pub)
+        .bind(&src_rel)
+        .bind(&src_cover)
+        .bind(&src_banner)
+        .bind(&src_logo)
+        .bind(&src_icon)
+        .bind(&src_last_played)
+        .bind(&now)
+        .bind(&target_str)
+        .execute(&mut *tx)
+        .await?;
+
+        sqlx::query("DELETE FROM games_fts WHERE game_id = ?1")
+            .bind(&source_str)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM games WHERE id = ?1")
+            .bind(&source_str)
+            .execute(&mut *tx)
+            .await?;
+
+        Self::recalculate_game_playtime_tx(&mut tx, &target_str, &now).await?;
+        Self::refresh_fts_tx(&mut tx, &target_str).await?;
+        tx.commit().await?;
+
+        self.get_game_detail(target_game_id).await
+    }
+
+    /// Reversibly splits a `provider_game` into its own standalone canonical `games` entry.
+    pub async fn ungroup_provider_game(
+        &self,
+        provider_game_id: Uuid,
+    ) -> Result<GameDetail, DatabaseError> {
+        let pg_id_str = provider_game_id.to_string();
+        let now = Utc::now().to_rfc3339();
+
+        let mut tx = self.pool.begin().await?;
+
+        let pg_row = sqlx::query(
+            "SELECT id, game_id, provider_id, raw_title FROM provider_games WHERE id = ?1",
+        )
+        .bind(&pg_id_str)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| DatabaseError::NotFound {
+            entity: "provider_game",
+            id: pg_id_str.clone(),
+        })?;
+
+        let old_game_id: String = pg_row.try_get("game_id")?;
+        let provider_id: String = pg_row.try_get("provider_id")?;
+        let raw_title: String = pg_row.try_get("raw_title")?;
+
+        let sibling_count: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM provider_games WHERE game_id = ?1")
+                .bind(&old_game_id)
+                .fetch_one(&mut *tx)
+                .await?;
+
+        if sibling_count <= 1 {
+            return Err(DatabaseError::NotFound {
+                entity: "multiplatform_group",
+                id: old_game_id,
+            });
+        }
+
+        let new_game_id = Uuid::new_v4();
+        let new_game_id_str = new_game_id.to_string();
+        let sort_title = normalize_sort_title(&raw_title);
+
+        sqlx::query(
+            r#"
+            INSERT INTO games (
+                id, canonical_title, sort_title, game_kind, backlog_status,
+                preferred_provider_id, data_source, confidence, created_at, updated_at
+            )
+            VALUES (?1, ?2, ?3, 'launcher_dependent', 'never_played', ?4, ?4, 1.0, ?5, ?5)
+            "#,
+        )
+        .bind(&new_game_id_str)
+        .bind(&raw_title)
+        .bind(&sort_title)
+        .bind(&provider_id)
+        .bind(&now)
+        .execute(&mut *tx)
+        .await?;
+
+        sqlx::query(
+            "UPDATE provider_games SET game_id = ?1, grouping_origin = 'manual_ungrouped', updated_at = ?2 WHERE id = ?3",
+        )
+        .bind(&new_game_id_str)
+        .bind(&now)
+        .bind(&pg_id_str)
+        .execute(&mut *tx)
+        .await?;
+
+        sqlx::query("UPDATE playtime_snapshots SET game_id = ?1 WHERE provider_game_id = ?2")
+            .bind(&new_game_id_str)
+            .bind(&pg_id_str)
+            .execute(&mut *tx)
+            .await?;
+
+        // Update preferred_provider_id on old game if it pointed to the ungrouped provider
+        let next_provider: Option<String> = sqlx::query_scalar(
+            "SELECT provider_id FROM provider_games WHERE game_id = ?1 ORDER BY provider_id ASC LIMIT 1",
+        )
+        .bind(&old_game_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        sqlx::query(
+            r#"
+            UPDATE games
+            SET preferred_provider_id = CASE WHEN preferred_provider_id = ?1 THEN ?2 ELSE preferred_provider_id END,
+                preferred_installation_id = NULL,
+                updated_at = ?3
+            WHERE id = ?4
+            "#,
+        )
+        .bind(&provider_id)
+        .bind(&next_provider)
+        .bind(&now)
+        .bind(&old_game_id)
+        .execute(&mut *tx)
+        .await?;
+
+        Self::recalculate_game_playtime_tx(&mut tx, &old_game_id, &now).await?;
+        Self::recalculate_game_playtime_tx(&mut tx, &new_game_id_str, &now).await?;
+        Self::refresh_fts_tx(&mut tx, &old_game_id).await?;
+        Self::refresh_fts_tx(&mut tx, &new_game_id_str).await?;
+
+        tx.commit().await?;
+        self.get_game_detail(new_game_id).await
+    }
+
+    pub async fn list_import_conflicts(&self) -> Result<Vec<ImportConflictView>, DatabaseError> {
+        let rows = sqlx::query(
+            r#"
+            SELECT
+                c.id,
+                c.candidate_game_id,
+                g.canonical_title AS candidate_title,
+                c.incoming_provider_game_id,
+                c.provider_id,
+                c.external_id,
+                c.raw_title,
+                c.confidence_score,
+                c.reason,
+                c.status,
+                c.created_at
+            FROM import_conflicts c
+            JOIN games g ON g.id = c.candidate_game_id
+            WHERE c.status = 'pending'
+            ORDER BY c.confidence_score DESC, c.created_at DESC
+            "#,
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        let mut list = Vec::with_capacity(rows.len());
+        for r in rows {
+            let created_raw: String = r.try_get("created_at")?;
+            let created_at = DateTime::parse_from_rfc3339(&created_raw)
+                .map(|dt| dt.with_timezone(&Utc))
+                .unwrap_or_else(|_| Utc::now());
+
+            list.push(ImportConflictView {
+                id: Uuid::parse_str(&r.try_get::<String, _>("id")?)?,
+                candidate_game_id: Uuid::parse_str(&r.try_get::<String, _>("candidate_game_id")?)?,
+                candidate_title: r.try_get("candidate_title")?,
+                incoming_provider_game_id: Uuid::parse_str(
+                    &r.try_get::<String, _>("incoming_provider_game_id")?,
+                )?,
+                provider_id: r.try_get("provider_id")?,
+                external_id: r.try_get("external_id")?,
+                raw_title: r.try_get("raw_title")?,
+                confidence_score: r.try_get("confidence_score")?,
+                reason: r.try_get("reason")?,
+                status: r.try_get("status")?,
+                created_at,
+            });
+        }
+
+        Ok(list)
+    }
+
+    pub async fn resolve_import_conflict(
+        &self,
+        conflict_id: Uuid,
+        action: ConflictResolutionAction,
+    ) -> Result<(), DatabaseError> {
+        let id_str = conflict_id.to_string();
+        let now = Utc::now().to_rfc3339();
+
+        let row = sqlx::query(
+            r#"
+            SELECT c.candidate_game_id, pg.game_id AS incoming_game_id
+            FROM import_conflicts c
+            JOIN provider_games pg ON pg.id = c.incoming_provider_game_id
+            WHERE c.id = ?1
+            "#,
+        )
+        .bind(&id_str)
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or_else(|| DatabaseError::NotFound {
+            entity: "import_conflict",
+            id: id_str.clone(),
+        })?;
+
+        let candidate_game_id = Uuid::parse_str(&row.try_get::<String, _>("candidate_game_id")?)?;
+        let incoming_game_id = Uuid::parse_str(&row.try_get::<String, _>("incoming_game_id")?)?;
+
+        let new_status = match action {
+            ConflictResolutionAction::Merge => {
+                self.merge_games(candidate_game_id, incoming_game_id)
+                    .await?;
+                "merged"
+            }
+            ConflictResolutionAction::KeepSeparate => "kept_separate",
+            ConflictResolutionAction::Dismiss => "dismissed",
+        };
+
+        sqlx::query("UPDATE import_conflicts SET status = ?1, resolved_at = ?2 WHERE id = ?3")
+            .bind(new_status)
+            .bind(&now)
+            .bind(&id_str)
+            .execute(&self.pool)
+            .await?;
+
+        Ok(())
+    }
+
+    /// Updates a manual-only game's title, executable path, working directory, arguments, and origin.
+    pub async fn update_manual_game(
+        &self,
+        game_id: Uuid,
+        updated: &DiscoveredInstallation,
+    ) -> Result<GameDetail, DatabaseError> {
+        let detail = self.get_game_detail(game_id).await?;
+        if !detail.is_manual_only {
+            return Err(DatabaseError::NotFound {
+                entity: "manual_game",
+                id: game_id.to_string(),
+            });
+        }
+
+        let id_str = game_id.to_string();
+        let now = Utc::now().to_rfc3339();
+        let sort_title = normalize_sort_title(&updated.title);
+        let normalized_path = normalize_windows_path(&updated.install_path);
+        let args_json = serde_json::to_string(&updated.launch_target.allowed_args)?;
+
+        let mut tx = self.pool.begin().await?;
+
+        sqlx::query(
+            "UPDATE games SET canonical_title = ?1, sort_title = ?2, updated_at = ?3 WHERE id = ?4",
+        )
+        .bind(&updated.title)
+        .bind(&sort_title)
+        .bind(&now)
+        .bind(&id_str)
+        .execute(&mut *tx)
+        .await?;
+
+        if let Some(pg) = detail.provider_games.first() {
+            sqlx::query(
+                r#"
+                UPDATE provider_games
+                SET raw_title = ?1,
+                    commercial_origin = ?2,
+                    source_metadata_json = ?3,
+                    updated_at = ?4
+                WHERE id = ?5
+                "#,
+            )
+            .bind(&updated.title)
+            .bind(&updated.commercial_origin)
+            .bind(&updated.source_metadata_json)
+            .bind(&now)
+            .bind(pg.id.to_string())
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        if let Some(inst) = detail.installations.first() {
+            let inst_str = inst.id.to_string();
+            sqlx::query(
+                r#"
+                UPDATE installations
+                SET install_path = ?1,
+                    normalized_path = ?2,
+                    volume_root = ?3,
+                    install_state = ?4,
+                    last_verified_at = ?5,
+                    updated_at = ?5
+                WHERE id = ?6
+                "#,
+            )
+            .bind(&updated.install_path)
+            .bind(&normalized_path)
+            .bind(&updated.volume_root)
+            .bind(updated.install_state.as_str())
+            .bind(&now)
+            .bind(&inst_str)
+            .execute(&mut *tx)
+            .await?;
+
+            sqlx::query("DELETE FROM launch_targets WHERE installation_id = ?1")
+                .bind(&inst_str)
+                .execute(&mut *tx)
+                .await?;
+
+            let target_id = Uuid::new_v4().to_string();
+            sqlx::query(
+                r#"
+                INSERT INTO launch_targets (
+                    id, installation_id, target_kind, target_value, working_dir,
+                    allowed_args_json, monitor_process_name, is_default, created_at, updated_at
+                )
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1, ?8, ?8)
+                "#,
+            )
+            .bind(&target_id)
+            .bind(&inst_str)
+            .bind(updated.launch_target.target_kind.as_str())
+            .bind(&updated.launch_target.target_value)
+            .bind(&updated.launch_target.working_dir)
+            .bind(&args_json)
+            .bind(&updated.launch_target.monitor_process_name)
+            .bind(&now)
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        Self::refresh_fts_tx(&mut tx, &id_str).await?;
+        tx.commit().await?;
+
+        self.get_game_detail(game_id).await
+    }
+
+    /// Deletes a manual-only game from NEXUS (never touches game files on disk).
+    pub async fn delete_manual_game(&self, game_id: Uuid) -> Result<(), DatabaseError> {
+        let detail = self.get_game_detail(game_id).await?;
+        if !detail.is_manual_only {
+            return Err(DatabaseError::NotFound {
+                entity: "manual_game",
+                id: game_id.to_string(),
+            });
+        }
+
+        let id_str = game_id.to_string();
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("DELETE FROM games_fts WHERE game_id = ?1")
+            .bind(&id_str)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM games WHERE id = ?1")
+            .bind(&id_str)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
         Ok(())
     }
 
@@ -528,6 +1454,10 @@ impl NexusDatabase {
             qb.push(
                 " AND EXISTS (SELECT 1 FROM provider_games pgi JOIN installations ii ON ii.provider_game_id = pgi.id WHERE pgi.game_id = g.id AND ii.install_state = 'installed')",
             );
+        } else if filter.not_installed_only {
+            qb.push(
+                " AND NOT EXISTS (SELECT 1 FROM provider_games pgi JOIN installations ii ON ii.provider_game_id = pgi.id WHERE pgi.game_id = g.id AND ii.install_state = 'installed')",
+            );
         }
         if let Some(ref volume_root) = filter.volume_root
             && !volume_root.trim().is_empty()
@@ -579,58 +1509,223 @@ impl NexusDatabase {
         let mut results = Vec::with_capacity(rows.len());
 
         for row in rows {
-            let id_str: String = row.try_get("id")?;
-            let provider_csv: Option<String> = row.try_get("provider_ids_csv")?;
-            let provider_ids: Vec<String> = provider_csv
-                .map(|s| {
-                    s.split(',')
-                        .filter(|p| !p.is_empty())
-                        .map(str::to_string)
-                        .collect()
-                })
-                .unwrap_or_default();
-            let preferred_provider_id: Option<String> = row.try_get("preferred_provider_id")?;
-            let primary_provider_id =
-                preferred_provider_id.or_else(|| provider_ids.first().cloned());
-            let install_rank: i64 = row.try_get("install_rank")?;
-            let install_state = match install_rank {
-                3 => InstallState::Installed,
-                2 => InstallState::Incomplete,
-                1 => InstallState::MissingVolume,
-                _ => InstallState::Uninstalled,
-            };
-            let last_played_raw: Option<String> = row.try_get("last_played_at")?;
-            let last_played_at = last_played_raw
-                .as_deref()
-                .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
-                .map(|dt| dt.with_timezone(&Utc));
-
-            results.push(GameCardSummary {
-                id: Uuid::parse_str(&id_str)?,
-                canonical_title: row.try_get("canonical_title")?,
-                sort_title: row.try_get("sort_title")?,
-                game_kind: GameKind::from_db(&row.try_get::<String, _>("game_kind")?),
-                backlog_status: BacklogStatus::from_db(
-                    &row.try_get::<String, _>("backlog_status")?,
-                ),
-                is_favorite: row.try_get::<i64, _>("is_favorite")? != 0,
-                is_hidden: row.try_get::<i64, _>("is_hidden")? != 0,
-                primary_provider_id,
-                provider_ids,
-                is_installed: row.try_get::<i64, _>("is_installed")? != 0,
-                install_state,
-                size_bytes: row.try_get("size_bytes")?,
-                volume_root: row.try_get("volume_root")?,
-                cover_cache_path: row.try_get("cover_cache_path")?,
-                banner_cache_path: row.try_get("banner_cache_path")?,
-                logo_cache_path: row.try_get("logo_cache_path")?,
-                icon_cache_path: row.try_get("icon_cache_path")?,
-                total_playtime_seconds: row.try_get("total_playtime_seconds")?,
-                last_played_at,
-            });
+            results.push(Self::map_card_row(&row)?);
         }
 
         Ok(results)
+    }
+
+    fn map_card_row(row: &sqlx::sqlite::SqliteRow) -> Result<GameCardSummary, DatabaseError> {
+        let id_str: String = row.try_get("id")?;
+        let provider_csv: Option<String> = row.try_get("provider_ids_csv")?;
+        let provider_ids: Vec<String> = provider_csv
+            .map(|s| {
+                s.split(',')
+                    .filter(|p| !p.is_empty())
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let preferred_provider_id: Option<String> = row.try_get("preferred_provider_id")?;
+        let primary_provider_id = preferred_provider_id.or_else(|| provider_ids.first().cloned());
+        let install_rank: i64 = row.try_get("install_rank")?;
+        let install_state = match install_rank {
+            3 => InstallState::Installed,
+            2 => InstallState::Incomplete,
+            1 => InstallState::MissingVolume,
+            _ => InstallState::Uninstalled,
+        };
+        let last_played_raw: Option<String> = row.try_get("last_played_at")?;
+        let last_played_at = last_played_raw
+            .as_deref()
+            .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+            .map(|dt| dt.with_timezone(&Utc));
+
+        Ok(GameCardSummary {
+            id: Uuid::parse_str(&id_str)?,
+            canonical_title: row.try_get("canonical_title")?,
+            sort_title: row.try_get("sort_title")?,
+            game_kind: GameKind::from_db(&row.try_get::<String, _>("game_kind")?),
+            backlog_status: BacklogStatus::from_db(&row.try_get::<String, _>("backlog_status")?),
+            is_favorite: row.try_get::<i64, _>("is_favorite")? != 0,
+            is_hidden: row.try_get::<i64, _>("is_hidden")? != 0,
+            primary_provider_id,
+            provider_ids,
+            is_installed: row.try_get::<i64, _>("is_installed")? != 0,
+            install_state,
+            size_bytes: row.try_get("size_bytes")?,
+            volume_root: row.try_get("volume_root")?,
+            cover_cache_path: row.try_get("cover_cache_path")?,
+            banner_cache_path: row.try_get("banner_cache_path")?,
+            logo_cache_path: row.try_get("logo_cache_path")?,
+            icon_cache_path: row.try_get("icon_cache_path")?,
+            total_playtime_seconds: row.try_get("total_playtime_seconds")?,
+            last_played_at,
+        })
+    }
+
+    /// Returns real aggregated home/dashboard shelves and storage/provider statistics from SQLite.
+    pub async fn get_dashboard_summary(&self) -> Result<DashboardSummary, DatabaseError> {
+        let all_visible = self
+            .list_games(&LibraryFilter {
+                include_hidden: false,
+                sort: LibrarySort::RecentPlayed,
+                ..Default::default()
+            })
+            .await?;
+
+        let total_games = all_visible.len() as i64;
+        let installed_games = all_visible.iter().filter(|g| g.is_installed).count() as i64;
+        let total_playtime_seconds: i64 =
+            all_visible.iter().map(|g| g.total_playtime_seconds).sum();
+
+        let continue_playing: Vec<GameCardSummary> = all_visible
+            .iter()
+            .filter(|g| g.last_played_at.is_some())
+            .take(10)
+            .cloned()
+            .collect();
+
+        let mut favorites: Vec<GameCardSummary> = all_visible
+            .iter()
+            .filter(|g| g.is_favorite)
+            .cloned()
+            .collect();
+        favorites.sort_by(|a, b| a.sort_title.cmp(&b.sort_title));
+        favorites.truncate(12);
+
+        // Hero game priority: most recently played installed game -> most recently played -> favorite with banner/cover -> installed with banner -> first game
+        let hero_game = continue_playing
+            .iter()
+            .find(|g| g.is_installed && g.banner_cache_path.is_some())
+            .or_else(|| continue_playing.iter().find(|g| g.is_installed))
+            .or_else(|| continue_playing.first())
+            .or_else(|| favorites.iter().find(|g| g.banner_cache_path.is_some()))
+            .or_else(|| favorites.first())
+            .or_else(|| {
+                all_visible
+                    .iter()
+                    .find(|g| g.is_installed && g.banner_cache_path.is_some())
+            })
+            .or_else(|| all_visible.iter().find(|g| g.is_installed))
+            .or_else(|| all_visible.first())
+            .cloned();
+
+        // Recently added games (ordered by games.created_at DESC)
+        let recent_rows = sqlx::query(
+            r#"
+            SELECT
+                g.id,
+                g.canonical_title,
+                g.sort_title,
+                g.game_kind,
+                g.backlog_status,
+                g.is_favorite,
+                g.is_hidden,
+                g.preferred_provider_id,
+                g.cover_cache_path,
+                g.banner_cache_path,
+                g.logo_cache_path,
+                g.icon_cache_path,
+                g.total_playtime_seconds,
+                g.last_played_at,
+                GROUP_CONCAT(DISTINCT pg.provider_id) AS provider_ids_csv,
+                MAX(CASE WHEN i.install_state = 'installed' THEN 1 ELSE 0 END) AS is_installed,
+                MAX(i.size_bytes) AS size_bytes,
+                MAX(i.volume_root) AS volume_root,
+                MAX(CASE i.install_state
+                    WHEN 'installed' THEN 3
+                    WHEN 'incomplete' THEN 2
+                    WHEN 'missing_volume' THEN 1
+                    ELSE 0
+                END) AS install_rank
+            FROM games g
+            LEFT JOIN provider_games pg ON pg.game_id = g.id
+            LEFT JOIN installations i ON i.provider_game_id = pg.id
+            WHERE g.is_hidden = 0
+            GROUP BY g.id
+            ORDER BY g.created_at DESC
+            LIMIT 12
+            "#,
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        let mut recently_added = Vec::with_capacity(recent_rows.len());
+        for row in recent_rows {
+            recently_added.push(Self::map_card_row(&row)?);
+        }
+
+        let provider_rows = sqlx::query(
+            r#"
+            SELECT
+                pg.provider_id,
+                COUNT(DISTINCT pg.game_id) AS total,
+                COUNT(DISTINCT CASE WHEN i.install_state = 'installed' THEN pg.game_id END) AS installed
+            FROM provider_games pg
+            JOIN games g ON g.id = pg.game_id AND g.is_hidden = 0
+            LEFT JOIN installations i ON i.provider_game_id = pg.id
+            GROUP BY pg.provider_id
+            ORDER BY installed DESC, total DESC
+            "#,
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        let mut provider_counts = Vec::with_capacity(provider_rows.len());
+        for r in provider_rows {
+            provider_counts.push(ProviderCountSummary {
+                provider_id: r.try_get("provider_id")?,
+                total: r.try_get("total")?,
+                installed: r.try_get("installed")?,
+            });
+        }
+
+        let volume_rows = sqlx::query(
+            r#"
+            SELECT
+                UPPER(volume_root) AS volume_root,
+                COUNT(*) AS installed_count,
+                COALESCE(SUM(COALESCE(size_bytes, 0)), 0) AS size_bytes
+            FROM installations
+            WHERE install_state = 'installed' AND volume_root IS NOT NULL AND volume_root != ''
+            GROUP BY UPPER(volume_root)
+            ORDER BY size_bytes DESC
+            "#,
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        let mut volume_stats = Vec::with_capacity(volume_rows.len());
+        let mut total_installed_bytes = 0i64;
+        for r in volume_rows {
+            let size_bytes: i64 = r.try_get("size_bytes")?;
+            total_installed_bytes += size_bytes;
+            volume_stats.push(VolumeStorageSummary {
+                volume_root: r.try_get("volume_root")?,
+                installed_count: r.try_get("installed_count")?,
+                size_bytes,
+            });
+        }
+
+        let pending_conflicts_count: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM import_conflicts WHERE status = 'pending'")
+                .fetch_one(&self.pool)
+                .await?;
+
+        Ok(DashboardSummary {
+            hero_game,
+            continue_playing,
+            favorites,
+            recently_added,
+            total_games,
+            installed_games,
+            total_installed_bytes,
+            total_playtime_seconds,
+            provider_counts,
+            volume_stats,
+            pending_conflicts_count,
+        })
     }
 
     pub async fn get_game_detail(&self, game_id: Uuid) -> Result<GameDetail, DatabaseError> {
@@ -644,11 +1739,19 @@ impl NexusDatabase {
                 id: id_str.clone(),
             })?;
 
-        let pg_rows =
-            sqlx::query("SELECT * FROM provider_games WHERE game_id = ?1 ORDER BY provider_id ASC")
-                .bind(&id_str)
-                .fetch_all(&self.pool)
-                .await?;
+        let pg_rows = sqlx::query(
+            r#"
+            SELECT
+                pg.*,
+                (SELECT MAX(ps.playtime_seconds) FROM playtime_snapshots ps WHERE ps.provider_game_id = pg.id) AS official_playtime_seconds
+            FROM provider_games pg
+            WHERE pg.game_id = ?1
+            ORDER BY pg.provider_id ASC
+            "#,
+        )
+        .bind(&id_str)
+        .fetch_all(&self.pool)
+        .await?;
 
         let mut provider_games = Vec::with_capacity(pg_rows.len());
         let mut pg_provider_map = HashMap::new();
@@ -671,10 +1774,16 @@ impl NexusDatabase {
                 entitlement_type: EntitlementType::from_db(
                     &pg.try_get::<String, _>("entitlement_type")?,
                 ),
+                grouping_origin: pg.try_get("grouping_origin")?,
                 grouping_confidence: pg.try_get("grouping_confidence")?,
+                playtime_seconds: pg.try_get("official_playtime_seconds")?,
                 last_seen_at,
             });
         }
+
+        let is_manual_only = !provider_games.is_empty()
+            && provider_games.iter().all(|pg| pg.provider_id == "manual");
+        let can_ungroup = provider_games.len() > 1;
 
         let inst_rows = sqlx::query(
             r#"
@@ -743,6 +1852,10 @@ impl NexusDatabase {
             .as_deref()
             .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
             .map(|dt| dt.with_timezone(&Utc));
+        let pref_inst_raw: Option<String> = row.try_get("preferred_installation_id")?;
+        let preferred_installation_id = pref_inst_raw
+            .as_deref()
+            .and_then(|s| Uuid::parse_str(s).ok());
 
         Ok(GameDetail {
             id: game_id,
@@ -753,6 +1866,9 @@ impl NexusDatabase {
             is_favorite: row.try_get::<i64, _>("is_favorite")? != 0,
             is_hidden: row.try_get::<i64, _>("is_hidden")? != 0,
             preferred_provider_id: row.try_get("preferred_provider_id")?,
+            preferred_installation_id,
+            is_manual_only,
+            can_ungroup,
             description: row.try_get("description")?,
             developer: row.try_get("developer")?,
             publisher: row.try_get("publisher")?,
@@ -909,6 +2025,30 @@ impl NexusDatabase {
         self.get_game_detail(game_id).await
     }
 
+    /// Lists visible games missing at least a cover (or banner/logo when requested).
+    pub async fn list_games_missing_artwork(&self) -> Result<Vec<(Uuid, String)>, DatabaseError> {
+        let rows = sqlx::query(
+            r#"
+            SELECT id, canonical_title
+            FROM games
+            WHERE is_hidden = 0
+              AND (cover_cache_path IS NULL OR banner_cache_path IS NULL)
+            ORDER BY sort_title ASC
+            "#,
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        let mut list = Vec::with_capacity(rows.len());
+        for r in rows {
+            list.push((
+                Uuid::parse_str(&r.try_get::<String, _>("id")?)?,
+                r.try_get("canonical_title")?,
+            ));
+        }
+        Ok(list)
+    }
+
     pub async fn list_provider_statuses(&self) -> Result<Vec<ProviderStatusView>, DatabaseError> {
         let rows = sqlx::query(
             r#"
@@ -1047,6 +2187,18 @@ impl NexusDatabase {
         Ok(rows)
     }
 
+    pub async fn list_external_ids_for_provider(
+        &self,
+        provider_id: &str,
+    ) -> Result<std::collections::HashSet<String>, DatabaseError> {
+        let rows: Vec<String> =
+            sqlx::query_scalar("SELECT external_id FROM provider_games WHERE provider_id = ?1")
+                .bind(provider_id)
+                .fetch_all(&self.pool)
+                .await?;
+        Ok(rows.into_iter().collect())
+    }
+
     pub async fn get_preference(&self, key: &str) -> Result<Option<String>, DatabaseError> {
         let value = sqlx::query_scalar("SELECT value_json FROM user_preferences WHERE key = ?1")
             .bind(key)
@@ -1073,6 +2225,18 @@ impl NexusDatabase {
     }
 }
 
+enum DedupOutcome {
+    AutoMerge {
+        game_id: Uuid,
+        confidence: f64,
+    },
+    Ambiguous {
+        candidate_game_id: Uuid,
+        confidence: f64,
+        reason: String,
+    },
+}
+
 fn build_fts_prefix_query(input: &str) -> String {
     input
         .split_whitespace()
@@ -1094,37 +2258,49 @@ mod tests {
 
     use super::*;
 
-    fn sample_steam_descriptor() -> ProviderDescriptor {
+    fn sample_descriptor(id: &str, name: &str) -> ProviderDescriptor {
         ProviderDescriptor {
-            id: "steam".into(),
-            display_name: "Steam".into(),
+            id: id.into(),
+            display_name: name.into(),
             category: ProviderCategory::Storefront,
-            adapter_version: "0.1.0".into(),
+            adapter_version: "0.2.0".into(),
             implementation_status: ImplementationStatus::Implemented,
             validation_status: ValidationStatus::PartiallyValidated,
             capabilities: vec![ProviderCapability {
                 key: CapabilityKey::DiscoverInstalled,
                 status: CapabilityStatus::Supported,
-                notes: Some("Leitura local VDF/ACF".into()),
+                notes: None,
             }],
         }
     }
 
-    fn sample_installation(external_id: &str, title: &str) -> DiscoveredInstallation {
+    fn sample_installation(
+        provider_id: &str,
+        external_id: &str,
+        title: &str,
+    ) -> DiscoveredInstallation {
         DiscoveredInstallation {
-            provider_id: "steam".into(),
+            provider_id: provider_id.into(),
             external_id: external_id.into(),
             title: title.into(),
             game_kind: GameKind::LauncherDependent,
-            commercial_origin: Some("steam".into()),
-            entitlement_type: EntitlementType::Unknown,
-            install_path: format!("H:\\Games\\Steam\\steamapps\\common\\{title}"),
+            commercial_origin: Some(provider_id.into()),
+            entitlement_type: EntitlementType::OwnedPermanent,
+            install_path: format!("H:\\Games\\{provider_id}\\{title}"),
             volume_root: Some("H:\\".into()),
             size_bytes: Some(8_000_000_000),
             install_state: InstallState::Installed,
-            discovery_source: format!("steam_acf:appmanifest_{external_id}.acf"),
+            discovery_source: format!("{provider_id}_test"),
             cover_local_path: None,
             banner_local_path: None,
+            icon_local_path: None,
+            description: None,
+            developer: None,
+            publisher: None,
+            release_date: None,
+            genres: vec![],
+            playtime_seconds: None,
+            cross_platform_aliases: vec![],
             last_played_at: None,
             launch_target: DiscoveredLaunchTarget {
                 target_kind: LaunchTargetKind::ProtocolUri,
@@ -1141,10 +2317,10 @@ mod tests {
     async fn upsert_is_idempotent_and_preserves_user_edits()
     -> Result<(), Box<dyn std::error::Error>> {
         let db = NexusDatabase::connect_in_memory().await?;
-        db.upsert_provider_descriptor(&sample_steam_descriptor())
+        db.upsert_provider_descriptor(&sample_descriptor("steam", "Steam"))
             .await?;
 
-        let inst = sample_installation("1030300", "Hollow Knight: Silksong");
+        let inst = sample_installation("steam", "1030300", "Hollow Knight: Silksong");
         let id1 = db.upsert_discovered_installation(&inst).await?;
 
         db.update_game_user_data(
@@ -1158,7 +2334,6 @@ mod tests {
         )
         .await?;
 
-        // Re-import the exact same discovered installation
         let id2 = db.upsert_discovered_installation(&inst).await?;
         assert_eq!(id1, id2);
 
@@ -1171,15 +2346,98 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn fts5_search_and_filters_work() -> Result<(), Box<dyn std::error::Error>> {
+    async fn multiplatform_dedup_groups_by_alias_and_allows_reversible_ungroup()
+    -> Result<(), Box<dyn std::error::Error>> {
         let db = NexusDatabase::connect_in_memory().await?;
-        db.upsert_provider_descriptor(&sample_steam_descriptor())
+        db.upsert_provider_descriptor(&sample_descriptor("steam", "Steam"))
+            .await?;
+        db.upsert_provider_descriptor(&sample_descriptor("gog", "GOG GALAXY"))
             .await?;
 
-        db.upsert_discovered_installation(&sample_installation("105600", "Terraria"))
+        let steam_game = sample_installation("steam", "870780", "Control Ultimate Edition");
+        let steam_id = db.upsert_discovered_installation(&steam_game).await?;
+
+        let mut gog_game = sample_installation("gog", "2049187585", "Control Ultimate Edition");
+        gog_game.install_state = InstallState::Uninstalled;
+        gog_game.install_path = String::new();
+        gog_game.description = Some("Ação sobrenatural da Remedy".into());
+        gog_game.developer = Some("Remedy Entertainment".into());
+        gog_game.cross_platform_aliases = vec![("steam".into(), "870780".into())];
+        gog_game.playtime_seconds = Some(3600);
+
+        let gog_merged_id = db.upsert_discovered_installation(&gog_game).await?;
+        assert_eq!(steam_id, gog_merged_id);
+
+        let detail = db.get_game_detail(steam_id).await?;
+        assert_eq!(detail.provider_games.len(), 2);
+        assert!(detail.can_ungroup);
+        assert_eq!(detail.developer.as_deref(), Some("Remedy Entertainment"));
+        assert_eq!(detail.total_playtime_seconds, 3600);
+        // Only the installed Steam version created an installation row
+        assert_eq!(detail.installations.len(), 1);
+
+        // Preferred platform switching
+        let switched = db.set_preferred_platform(steam_id, "gog", None).await?;
+        assert_eq!(switched.preferred_provider_id.as_deref(), Some("gog"));
+
+        // Reversible ungroup
+        let gog_pg_id = detail
+            .provider_games
+            .iter()
+            .find(|pg| pg.provider_id == "gog")
+            .ok_or("missing gog provider game")?
+            .id;
+        let split_detail = db.ungroup_provider_game(gog_pg_id).await?;
+        assert_ne!(split_detail.id, steam_id);
+        assert_eq!(split_detail.provider_games.len(), 1);
+
+        let remaining = db.get_game_detail(steam_id).await?;
+        assert_eq!(remaining.provider_games.len(), 1);
+        assert!(!remaining.can_ungroup);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn manual_game_can_be_updated_and_deleted_while_store_games_are_protected()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let db = NexusDatabase::connect_in_memory().await?;
+        db.upsert_provider_descriptor(&sample_descriptor("manual", "Manual"))
             .await?;
-        db.upsert_discovered_installation(&sample_installation("1623730", "Palworld"))
+        db.upsert_provider_descriptor(&sample_descriptor("steam", "Steam"))
             .await?;
+
+        let manual = sample_installation("manual", "manual-1", "Celeste Classic");
+        let manual_id = db.upsert_discovered_installation(&manual).await?;
+        let steam_id = db
+            .upsert_discovered_installation(&sample_installation("steam", "504230", "Celeste"))
+            .await?;
+
+        let mut edited = manual.clone();
+        edited.title = "Celeste Modded".into();
+        let updated = db.update_manual_game(manual_id, &edited).await?;
+        assert_eq!(updated.canonical_title, "Celeste Modded");
+
+        // Deleting a Steam game via delete_manual_game must fail
+        assert!(db.delete_manual_game(steam_id).await.is_err());
+
+        // Deleting the manual game succeeds
+        db.delete_manual_game(manual_id).await?;
+        assert!(db.get_game_detail(manual_id).await.is_err());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn fts5_search_and_filters_work() -> Result<(), Box<dyn std::error::Error>> {
+        let db = NexusDatabase::connect_in_memory().await?;
+        db.upsert_provider_descriptor(&sample_descriptor("steam", "Steam"))
+            .await?;
+
+        db.upsert_discovered_installation(&sample_installation("steam", "105600", "Terraria"))
+            .await?;
+        let mut palworld = sample_installation("steam", "1623730", "Palworld");
+        palworld.install_state = InstallState::Uninstalled;
+        palworld.install_path = String::new();
+        db.upsert_discovered_installation(&palworld).await?;
 
         let games = db
             .list_games(&LibraryFilter {
@@ -1189,20 +2447,28 @@ mod tests {
             .await?;
         assert_eq!(games.len(), 1);
         assert_eq!(games[0].canonical_title, "Terraria");
+
+        let uninstalled = db
+            .list_games(&LibraryFilter {
+                not_installed_only: true,
+                ..Default::default()
+            })
+            .await?;
+        assert_eq!(uninstalled.len(), 1);
+        assert_eq!(uninstalled[0].canonical_title, "Palworld");
         Ok(())
     }
 
     #[tokio::test]
     async fn locked_custom_artwork_survives_rescan() -> Result<(), Box<dyn std::error::Error>> {
         let db = NexusDatabase::connect_in_memory().await?;
-        db.upsert_provider_descriptor(&sample_steam_descriptor())
+        db.upsert_provider_descriptor(&sample_descriptor("steam", "Steam"))
             .await?;
 
-        let mut inst = sample_installation("105600", "Terraria");
+        let mut inst = sample_installation("steam", "105600", "Terraria");
         inst.cover_local_path = Some("H:\\Steam\\old_cover.jpg".into());
         let game_id = db.upsert_discovered_installation(&inst).await?;
 
-        // User applies custom cover from SteamGridDB or local file (locks field)
         let updated = db
             .set_game_artwork(
                 game_id,
@@ -1222,7 +2488,6 @@ mod tests {
                 .any(|f| f == "cover_cache_path")
         );
 
-        // Rescan discovers original Steam cover — must NOT overwrite locked custom cover
         inst.cover_local_path = Some("H:\\Steam\\new_steam_cover.jpg".into());
         db.upsert_discovered_installation(&inst).await?;
 

@@ -122,9 +122,30 @@ impl LaunchEngine {
                 })?
         } else {
             detail
-                .installations
-                .iter()
-                .find(|i| i.install_state == InstallState::Installed)
+                .preferred_installation_id
+                .and_then(|pref_id| {
+                    detail
+                        .installations
+                        .iter()
+                        .find(|i| i.id == pref_id && i.install_state == InstallState::Installed)
+                })
+                .or_else(|| {
+                    detail
+                        .preferred_provider_id
+                        .as_deref()
+                        .and_then(|pref_prov| {
+                            detail.installations.iter().find(|i| {
+                                i.provider_id == pref_prov
+                                    && i.install_state == InstallState::Installed
+                            })
+                        })
+                })
+                .or_else(|| {
+                    detail
+                        .installations
+                        .iter()
+                        .find(|i| i.install_state == InstallState::Installed)
+                })
                 .or_else(|| detail.installations.first())
                 .ok_or_else(|| {
                     CoreError::Launch("nenhuma instalação disponível para este jogo".into())
@@ -260,6 +281,76 @@ impl LaunchEngine {
         self.spawner.open_folder(path)?;
         Ok(installation.install_path.clone())
     }
+
+    /// Triggers the official launcher install flow for an owned, non-installed game.
+    pub async fn request_install_game(
+        &self,
+        game_id: Uuid,
+        provider_id: &str,
+    ) -> Result<String, CoreError> {
+        let detail = self.db.get_game_detail(game_id).await?;
+        let pg = detail
+            .provider_games
+            .iter()
+            .find(|pg| pg.provider_id == provider_id)
+            .ok_or_else(|| {
+                CoreError::Launch(format!(
+                    "este jogo não está associado ao provedor '{provider_id}'"
+                ))
+            })?;
+
+        let raw_uri = match provider_id {
+            "steam" => format!("steam://install/{}", pg.external_id),
+            "gog" => format!("goggalaxy://openGameView/{}", pg.external_id),
+            "epic" => format!(
+                "com.epicgames.launcher://apps/{}?action=install",
+                pg.external_id
+            ),
+            _ => {
+                return Err(CoreError::Launch(format!(
+                    "instalação remota não suportada pelo provedor '{provider_id}'"
+                )));
+            }
+        };
+
+        let uri = validate_launcher_uri(&raw_uri)?;
+        self.spawner.open_protocol_uri(&uri)?;
+        info!(game_id = %game_id, provider_id, "Solicitação oficial de instalação enviada ao launcher");
+        Ok(uri)
+    }
+
+    /// Triggers the official launcher uninstall dialog (requires explicit confirmation in UI first).
+    pub async fn request_uninstall_game(
+        &self,
+        game_id: Uuid,
+        provider_id: &str,
+    ) -> Result<String, CoreError> {
+        let detail = self.db.get_game_detail(game_id).await?;
+        let pg = detail
+            .provider_games
+            .iter()
+            .find(|pg| pg.provider_id == provider_id)
+            .ok_or_else(|| {
+                CoreError::Launch(format!(
+                    "este jogo não está associado ao provedor '{provider_id}'"
+                ))
+            })?;
+
+        let raw_uri = match provider_id {
+            "steam" => format!("steam://uninstall/{}", pg.external_id),
+            "gog" => format!("goggalaxy://openGameView/{}", pg.external_id),
+            _ => {
+                return Err(CoreError::Launch(format!(
+                    "desinstalação via protocolo não suportada pelo provedor '{provider_id}'"
+                )));
+            }
+        };
+
+        let uri = validate_launcher_uri(&raw_uri)?;
+        self.spawner.open_protocol_uri(&uri)?;
+        info!(game_id = %game_id, provider_id, "Solicitação oficial de desinstalação enviada ao launcher");
+        Ok(uri)
+    }
 }
 
 #[cfg(test)]
@@ -331,6 +422,14 @@ mod tests {
                 discovery_source: "test".into(),
                 cover_local_path: None,
                 banner_local_path: None,
+                icon_local_path: None,
+                description: None,
+                developer: None,
+                publisher: None,
+                release_date: None,
+                genres: vec![],
+                playtime_seconds: None,
+                cross_platform_aliases: vec![],
                 last_played_at: None,
                 launch_target: DiscoveredLaunchTarget {
                     target_kind: LaunchTargetKind::ProtocolUri,

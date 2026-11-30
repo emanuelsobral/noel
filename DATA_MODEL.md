@@ -251,8 +251,12 @@ CREATE VIRTUAL TABLE games_fts USING fts5(
 );
 ```
 
-### Evolução Planejada das Migrations (Fases 2–6)
-- **Fase 2A–2F:** `import_conflicts`, `discovery_sources` detalhada, `metadata_sources`.
+### Evolução das Migrations
+- **Fase 2A (`0002_phase2a_dedup_and_playtime.sql` — Aplicada):**
+  - `import_conflicts` — registra correspondências ambíguas de deduplicação (`0.72–0.91`) sem forçar mesclagem automática.
+  - `playtime_snapshots` — snapshots oficiais por `provider_game_id` + `source` (Steam Web API, GOG `GameTimes`), mantendo horas oficiais separadas de futuras sessões locais.
+  - `game_external_aliases` — mapeamento determinístico cross-platform (ex.: `allGameReleases` do GOG mapeando `steam:<appid>` e `epic:<id>`) para deduplicação de alta confiança (`0.98`).
+- **Fase 2B–2F:** `discovery_sources` detalhada, `metadata_sources`.
 - **Fase 3:** `accounts` (sem tokens — apenas `account_ref` apontando para o Windows Credential Manager), `entitlements` detalhado, `subscriptions`, `sync_jobs`, `sync_history`.
 - **Fase 4:** `achievements`, `achievement_progress`, `play_sessions`, `playtime_snapshots`, `notifications`.
 - **Fase 5:** `collections`, `collection_games`, `collection_rules`, `tags`, `game_tags`, `dlcs`, `wishlists`, `image_cache`, `save_locations`, `audit_events`.

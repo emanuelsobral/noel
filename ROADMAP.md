@@ -9,9 +9,9 @@
 | Fase | Nome | Status | Foco Principal |
 |---|---|---|---|
 | **Fase 0** | Investigação e Arquitetura | **Concluída** | Inspeção real dos 13 launchers, ferramentas, matriz de capacidades, arquitetura, modelo de dados, ADRs e plano da Fase 1 |
-| **Fase 1** | Fundação Funcional (MVP) | **Concluída (Aguardando Revisão)** | Workspace Rust + Tauri 2 + React/TS, Design System, SQLite/SQLx/FTS5, IPC tipado, Provider Registry, Discovery Engine, Steam real (36 jogos) + Manual Provider, Biblioteca virtualizada, Detalhes do Jogo, Launch Engine inicial |
-| **Fase 2A** | Epic Games e GOG Galaxy | **Planejada (Próxima)** | Epic (64-bit + regressão falso negativo + `.item`), GOG (`galaxy-2.0.db` anti-duplicação), deduplicação multiplataforma |
-| **Fase 2B** | Descoberta Local Especializada | Pendente | Hydra (organização local), GameWave (catálogo ≠ instalado + isolamento web), Horizon (instâncias Minecraft), Hytale (manifest + saves/mods read-only) |
+| **Fase 1** | Fundação Funcional (MVP) | **Concluída** | Workspace Rust + Tauri 2 + React/TS, Design System, SQLite/SQLx/FTS5, IPC tipado, Provider Registry, Discovery Engine, Steam real + Manual Provider, Biblioteca virtualizada, Detalhes do Jogo, Launch Engine v1, SteamGridDB + artes animadas |
+| **Fase 2A** | Epic Games, GOG Galaxy e Deduplicação | **Concluída (Aguardando Revisão)** | Epic (64-bit + regressão falso negativo + `.item`), GOG (`galaxy-2.0.db` anti-duplicação + `WebCache` + metadados + aliases), deduplicação multiplataforma + desagrupamento, Steam Web API + install/uninstall, edição/remoção manual, lote SteamGridDB, hover `.webm`, tela Início |
+| **Fase 2B** | Descoberta Local Especializada | **Planejada (Próxima)** | Hydra (organização local), GameWave (catálogo ≠ instalado + isolamento web), Horizon (instâncias Minecraft), Hytale (manifest + saves/mods read-only) |
 | **Fase 2C** | Amazon Games | Pendente | Descoberta, SQLite local, protocolo `amazon-games://`, distinção de resgates externos |
 | **Fase 2D** | Ecossistemas de Distribuidoras | Pendente | EA App, Ubisoft Connect, Rockstar Games Launcher (identificação multifatorial + dependências cruzadas Steam/Epic) |
 | **Fase 2E** | Battle.net | Pendente | `product.db` + `Battle.net.config` + `.build.info`/`.flavor.info` (WoW `wowf` real), edições/flavors, lançamento `battlenet://` |

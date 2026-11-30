@@ -19,7 +19,11 @@ use crate::{DiscoveryContext, GameProvider, OperationOutcome, ProviderError};
 
 /// Known Steam runtime/redistributable AppIDs that should not clutter the user's game library.
 const IGNORED_STEAM_TOOL_APPIDS: &[&str] = &[
-    "228980", // Steamworks Common Redistributables
+    "228980",  // Steamworks Common Redistributables
+    "1070560", // Steam Linux Runtime - Soldier
+    "1391110", // Steam Linux Runtime - Sniper
+    "1628350", // Steam Linux Runtime 3.0 - Sniper
+    "1493710", // Proton Experimental
 ];
 
 #[derive(Debug, Default)]
@@ -40,6 +44,38 @@ impl SteamProvider {
         Self {
             override_steam_root: Some(steam_root),
         }
+    }
+
+    /// Reads the most-recently-logged-in numeric SteamID64 from `config/loginusers.vdf` (read-only).
+    /// Never reads or logs tokens, account names, or emails.
+    pub fn detect_local_steam_id64(&self) -> Option<String> {
+        let (steam_root, _, _) = self.resolve_steam_root()?;
+        let path = steam_root.join("config").join("loginusers.vdf");
+        let contents = std::fs::read_to_string(&path).ok()?;
+        let parsed = parse_vdf(&contents, &path.to_string_lossy()).ok()?;
+        let users = parsed.get_ci("users")?.as_object()?;
+
+        let mut fallback_id: Option<String> = None;
+        for (steam_id, entry) in users {
+            let trimmed = steam_id.trim();
+            if trimmed.len() >= 15 && trimmed.chars().all(|c| c.is_ascii_digit()) {
+                if entry.get_str_ci("MostRecent").is_some_and(|v| v == "1") {
+                    return Some(trimmed.to_string());
+                }
+                if fallback_id.is_none() {
+                    fallback_id = Some(trimmed.to_string());
+                }
+            }
+        }
+        fallback_id
+    }
+
+    /// Resolves local cached Steam artwork (cover, banner) for an AppID if Steam is detected.
+    pub fn resolve_cached_art_for_appid(&self, appid: &str) -> (Option<String>, Option<String>) {
+        let Some((steam_root, _, _)) = self.resolve_steam_root() else {
+            return (None, None);
+        };
+        Self::resolve_local_steam_art(&steam_root, appid)
     }
 
     fn resolve_steam_root(&self) -> Option<(PathBuf, Option<PathBuf>, String)> {
@@ -366,6 +402,14 @@ impl SteamProvider {
             discovery_source: format!("steam_acf:{}", acf_path.display()),
             cover_local_path,
             banner_local_path,
+            icon_local_path: None,
+            description: None,
+            developer: None,
+            publisher: None,
+            release_date: None,
+            genres: vec![],
+            playtime_seconds: None,
+            cross_platform_aliases: vec![],
             last_played_at,
             launch_target: DiscoveredLaunchTarget {
                 target_kind: LaunchTargetKind::ProtocolUri,
@@ -407,8 +451,15 @@ impl GameProvider for SteamProvider {
                 },
                 ProviderCapability {
                     key: CapabilityKey::FetchOwnedLibrary,
-                    status: CapabilityStatus::RequiresAuth,
-                    notes: Some("Planejado para Fase 3 via Steam Web API (perfil público)".into()),
+                    status: CapabilityStatus::RequiresConfig,
+                    notes: Some(
+                        "Suportado via Steam Web API (chave gratuita em Configurações + perfil público)".into(),
+                    ),
+                },
+                ProviderCapability {
+                    key: CapabilityKey::Playtime,
+                    status: CapabilityStatus::RequiresConfig,
+                    notes: Some("Snapshots oficiais via Steam Web API (IPlayerService/GetOwnedGames)".into()),
                 },
                 ProviderCapability {
                     key: CapabilityKey::Achievements,

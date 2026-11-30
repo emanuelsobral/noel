@@ -4,6 +4,20 @@ Todas as alterações relevantes do **NEXUS Gaming Hub** serão registradas nest
 
 ---
 
+## [0.2.0-phase2a] — 2026-11-30
+
+### Adicionado (Fase 2A — Epic Games, GOG GALAXY, Deduplicação Multiplataforma e Melhorias UX)
+- **Epic Games Provider (`crates/nexus-providers/src/epic/mod.rs`):** detecção em ambas as visões do registro Windows (`KEY_WOW64_64KEY` + `KEY_WOW64_32KEY`), protocolo `com.epicgames.launcher://`, binários `Win64`/`Win32`, exclusão explícita de `Epic Online Services` (EOS), parser `.item` (filtrando DLCs e engines) + fallback `LauncherInstalled.dat`, fixture anonimizada `Bloons TD 6` e teste de regressão permanente contra o falso negativo 64-bit.
+- **GOG GALAXY Provider (`crates/nexus-providers/src/gog/mod.rs`):** detecção de cliente + leitura segura em cópia temporária somente leitura de `galaxy-2.0.db` (evitando lock e erro de `-shm` em `ProgramData`), filtro estrito anti-duplicação `gog_*` (jamais importa `steam_*`, `epic_*`, `xboxone_*`, `origin_*`, `uplay_*`), extração de metadados ricos (`GamePieces`), `GameTimes`, `LastPlayedDates`, capas/banners/ícones `.webp` locais do `WebCache` e aliases multiplataforma (`allGameReleases`).
+- **Banco e Motor de Deduplicação Multiplataforma (`0002_phase2a_dedup_and_playtime.sql`):** tabelas `import_conflicts`, `playtime_snapshots` e `game_external_aliases`; agrupamento automático por caminho canônico (`1.0`), aliases externos (`0.98`) e título normalizado (`0.92`); revisão manual de conflitos ambíguos; seleção de plataforma padrão e **Desagrupar** 100% reversível.
+- **Steam Web API e Instalar/Desinstalar (`crates/nexus-core/src/steam_api.rs`):** sincronização opt-in via `IPlayerService/GetOwnedGames/v1` (chave no Windows Credential Manager + SteamID64 autodetectado de `config/loginusers.vdf`) trazendo jogos não instalados e snapshots oficiais de tempo jogado, além de `steam://install/<id>` e `steam://uninstall/<id>` (com modal de confirmação).
+- **Edição e Exclusão de Jogos Manuais + Menu Rápido (`...`):** modal `ManualGameModal` agora edita jogos manuais existentes; remoção com confirmação explícita (sem apagar arquivos no disco); menu rápido nos cards da grade (*Personalizar artes*, *Abrir pasta*, *Ocultar*).
+- **Busca em Lote SteamGridDB + Modo Hover para `.webm`:** preenchimento opt-in, cancelável e com rate limit para jogos sem capa/banner (sem sobrescrever artes existentes ou travadas) e opção nas Configurações para reproduzir vídeos `.webm` sempre ou apenas no hover.
+- **Nova Tela Início (`HomePage.tsx`):** Hero 16:9 cinematográfico com logo SteamGridDB e CTA Jogar, prateleiras *Continuar jogando*, *Favoritos*, *Recém-adicionados* e resumo real de plataformas e armazenamento por disco.
+- **Validação Real (2026-11-30):** `25/25` testes Rust + `2/2` Vitest + validação real combinada com **216 jogos descobertos → 214 jogos canônicos** (`33` Steam + `183` GOG, `2` agrupados multiplataforma, `214/214` capas locais offline em `1.345 ms`, Epic 64-bit detectado).
+
+---
+
 ## [0.1.1-artwork] — 2026-11-30
 
 ### Adicionado (Seletor de Artes SteamGridDB + Upload Local)
