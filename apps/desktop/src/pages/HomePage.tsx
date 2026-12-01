@@ -184,6 +184,16 @@ function HorizontalCarouselRow({
                         : providerDisplayName(game.primary_provider_id)}
                     </span>
 
+                    {game.is_installed && game.volume_root && (
+                      <span
+                        title={`Instalado na unidade ${game.volume_root.replace(/\\+$/, '')}`}
+                        className="pointer-events-none absolute bottom-2.5 left-2.5 inline-flex items-center gap-1 rounded-md border border-[#2FD187]/40 bg-[#090B10]/85 px-1.5 py-0.5 text-[10px] font-semibold text-[#2FD187] backdrop-blur-sm"
+                      >
+                        <HardDrive className="h-2.5 w-2.5" />
+                        {game.volume_root.replace(/\\+$/, '')}
+                      </span>
+                    )}
+
                     {game.is_installed && (
                       <button
                         type="button"
@@ -278,6 +288,16 @@ function HorizontalCarouselRow({
                     <span className="pointer-events-none absolute left-2 top-2 inline-flex items-center gap-1 rounded-md border border-[#4C82FF]/45 bg-[#090B10]/85 px-1.5 py-0.5 text-[10px] font-semibold text-[#CFE0FF] backdrop-blur-sm">
                       <Disc3 className="h-2.5 w-2.5 text-[#4C82FF]" />
                       {game.disc_count}
+                    </span>
+                  )}
+
+                  {game.is_installed && game.volume_root && (
+                    <span
+                      title={`Instalado na unidade ${game.volume_root.replace(/\\+$/, '')}`}
+                      className="pointer-events-none absolute bottom-2.5 left-2.5 inline-flex items-center gap-1 rounded-md border border-[#2FD187]/40 bg-[#090B10]/85 px-1.5 py-0.5 text-[10px] font-semibold text-[#2FD187] backdrop-blur-sm"
+                    >
+                      <HardDrive className="h-2.5 w-2.5" />
+                      {game.volume_root.replace(/\\+$/, '')}
                     </span>
                   )}
 
@@ -458,6 +478,15 @@ export function HomePage() {
                   >
                     {hero.is_installed ? 'Instalado' : 'Na biblioteca'}
                   </span>
+                  {hero.is_installed && hero.volume_root && (
+                    <span
+                      title={`Instalado na unidade ${hero.volume_root.replace(/\\+$/, '')}`}
+                      className="inline-flex items-center gap-1 rounded border border-[#2FD187]/40 bg-[#090B10]/80 px-2 py-0.5 font-semibold text-[#2FD187]"
+                    >
+                      <HardDrive className="h-3 w-3" />
+                      Disco {hero.volume_root.replace(/\\+$/, '')}
+                    </span>
+                  )}
                 </div>
 
                 {hero.logo_cache_path ? (
