@@ -18,6 +18,7 @@ pub mod rockstar;
 pub mod steam;
 pub mod traits;
 pub mod ubisoft;
+pub mod xbox;
 
 pub use amazon::AmazonProvider;
 pub use battlenet::BattlenetProvider;
@@ -37,3 +38,4 @@ pub use rockstar::RockstarProvider;
 pub use steam::SteamProvider;
 pub use traits::{DiscoveryContext, GameProvider, OperationOutcome};
 pub use ubisoft::UbisoftProvider;
+pub use xbox::XboxProvider;

@@ -13,6 +13,7 @@ const ALLOWED_LAUNCHER_SCHEMES: &[&str] = &[
     "goggalaxy",
     "origin2",
     "rockstar",
+    "ms-windows-store",
 ];
 
 const ALLOWED_EXECUTABLE_EXTENSIONS: &[&str] = &["exe", "lnk"];
@@ -37,6 +38,34 @@ pub fn validate_launcher_uri(raw: &str) -> Result<String, DomainError> {
         return Err(DomainError::DisallowedUriScheme(scheme.to_string()));
     }
 
+    Ok(trimmed.to_string())
+}
+
+/// Validates a Windows AppUserModelId (AUMID) of the form `<PackageFamilyName>!<AppId>`.
+/// Rejects whitespace, quotes, path traversal, and any shell metacharacters.
+pub fn validate_winrt_aumid(raw: &str) -> Result<String, DomainError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 200 {
+        return Err(DomainError::Validation(
+            "AUMID WinRT inválido ou vazio".into(),
+        ));
+    }
+    let Some((pfn, app_id)) = trimmed.split_once('!') else {
+        return Err(DomainError::Validation(
+            "AUMID WinRT deve estar no formato PackageFamilyName!AppId".into(),
+        ));
+    };
+    let valid_part = |s: &str| {
+        !s.is_empty()
+            && !s.contains("..")
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+    };
+    if !valid_part(pfn) || !valid_part(app_id) || !pfn.contains('_') {
+        return Err(DomainError::Validation(format!(
+            "AUMID WinRT contém caracteres não permitidos: {trimmed}"
+        )));
+    }
     Ok(trimmed.to_string())
 }
 

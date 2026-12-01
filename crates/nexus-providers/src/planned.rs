@@ -10,6 +10,7 @@ use crate::{DiscoveryContext, GameProvider, OperationOutcome, ProviderError};
 
 /// Transparent placeholder descriptor for ecosystems scheduled in Phases 2A–2F.
 /// Never fakes detection or mocks games: explicitly marks `ImplementationStatus::Planned`.
+#[allow(dead_code)]
 pub struct PlannedProvider {
     id: &'static str,
     display_name: &'static str,
@@ -72,22 +73,6 @@ impl GameProvider for PlannedProvider {
 }
 
 pub fn planned_providers() -> Vec<Arc<dyn GameProvider>> {
-    let entries: &[(&str, &str, ProviderCategory, &str)] = &[(
-        "xbox",
-        "Xbox / Microsoft Store",
-        ProviderCategory::Storefront,
-        "Fase 2F",
-    )];
-
-    entries
-        .iter()
-        .map(|(id, name, category, phase)| {
-            Arc::new(PlannedProvider {
-                id,
-                display_name: name,
-                category: *category,
-                target_phase: phase,
-            }) as Arc<dyn GameProvider>
-        })
-        .collect()
+    // All 14 planned ecosystems from Phases 1–2F are now implemented.
+    Vec::new()
 }

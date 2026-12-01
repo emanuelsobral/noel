@@ -4,6 +4,16 @@ Todas as alterações relevantes do **NEXUS Gaming Hub** serão registradas nest
 
 ---
 
+## [0.7.0-phase2f] — 2026-12-01
+
+### Adicionado (Fase 2F — Xbox / Microsoft Store · Encerramento Completo da Fase 2)
+- **Xbox / Microsoft Store Provider (`crates/nexus-providers/src/xbox/mod.rs`):** detecção em Rust puro via `AppModel\Repository\Packages` (`Microsoft.GamingApp` v`2701.1001.24.0`, `Microsoft.GamingServices`) e `HKLM\SOFTWARE\Microsoft\GamingServices\PackageRepository\Root`, **sem jamais tocar em ACLs/posse de `WindowsApps`**; parser XML seguro de `<Drive>:\XboxGames\*\Content\MicrosoftGame.config` + `appxmanifest.xml` (extraindo `TitleId`, `StoreId`, `AUMID`, capas locais PNG e tamanho em disco); mesclagem com a biblioteca Xbox adquirida/jogada (`xboxone_*` em `galaxy-2.0.db` quando presente, com capas `WebCache` locais e horas jogadas).
+- **Lançamento WinRT AUMID e Microsoft Store (`validation.rs` + `launch.rs`):** validador estrito `validate_winrt_aumid` (`<PackageFamilyName>!<AppId>`), execução autorizada via `explorer.exe shell:AppsFolder\<AUMID>` (sem `cmd.exe`) e instalação/página oficial via `ms-windows-store://pdp/?ProductId=<StoreId>`.
+- **Todos os 14 Ecossistemas Implementados:** `ProviderRegistry::with_phase2f_defaults()` agora ativa integralmente os 14 provedores da Fase 1–2F (`planned_providers()` vazio; seção de planejados ocultada automaticamente na Central de Integrações).
+- **Validação Real (2026-12-01):** `45/45` testes Rust + `2/2` Vitest + `integration_phase2f` real confirmando `Microsoft.GamingApp` v`2701.1001.24.0` em `493 ms`, **`66` jogos únicos Xbox** (`1` instalado: `Minecraft Launcher` em `C:\XboxGames\Minecraft Launcher` com `WinrtAumid` `Microsoft.4297127D64EC6_8wekyb3d8bbwe!Minecraft`, `65` biblioteca `xboxone_*`) e idempotência total (`0` duplicatas).
+
+---
+
 ## [0.6.0-phase2e] — 2026-12-01
 
 ### Adicionado (Fase 2E — Battle.net e Edições/Flavors)

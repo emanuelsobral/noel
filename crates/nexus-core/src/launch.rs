@@ -6,7 +6,7 @@ use chrono::Utc;
 use nexus_database::NexusDatabase;
 use nexus_domain::{
     InstallState, LaunchState, LaunchStatusEvent, LaunchTargetKind, validate_executable_path,
-    validate_external_https_url, validate_launch_args, validate_launcher_uri,
+    validate_external_https_url, validate_launch_args, validate_launcher_uri, validate_winrt_aumid,
 };
 use tracing::info;
 use uuid::Uuid;
@@ -241,9 +241,18 @@ impl LaunchEngine {
                 )
             }
             LaunchTargetKind::WinrtAumid => {
-                let msg = "Inicialização WinRT/Xbox será implementada na Fase 2F";
-                self.emit(game_id, inst_id, LaunchState::Failed, msg, None);
-                return Err(CoreError::Launch(msg.into()));
+                let aumid = validate_winrt_aumid(&target.target_value)?;
+                let shell_target = format!("shell:AppsFolder\\{aumid}");
+                self.spawner.open_protocol_uri(&shell_target)?;
+                self.db.mark_game_launched(game_id).await?;
+                info!(game_id = %game_id, aumid = %aumid, "Aplicativo WinRT/Xbox iniciado via AppsFolder");
+                self.emit(
+                    game_id,
+                    inst_id,
+                    LaunchState::UnknownState,
+                    "Iniciado via Windows AppModel (Xbox / Microsoft Store)",
+                    None,
+                )
             }
         };
 
@@ -308,6 +317,22 @@ impl LaunchEngine {
             ),
             "ubisoft" => format!("uplay://install/{}", pg.external_id),
             "ea" => format!("origin2://game/launch?offerIds={}", pg.external_id),
+            "xbox" => {
+                let store_id = pg
+                    .source_metadata_json
+                    .as_deref()
+                    .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
+                    .and_then(|v| {
+                        v.get("store_id")
+                            .and_then(|s| s.as_str())
+                            .map(str::to_string)
+                    });
+                if let Some(sid) = store_id.filter(|s| !s.trim().is_empty()) {
+                    format!("ms-windows-store://pdp/?ProductId={sid}")
+                } else {
+                    "ms-windows-store://home".to_string()
+                }
+            }
             _ => {
                 return Err(CoreError::Launch(format!(
                     "instalação remota não suportada pelo provedor '{provider_id}'"

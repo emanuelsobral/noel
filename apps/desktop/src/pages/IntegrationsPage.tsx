@@ -134,34 +134,36 @@ export function IntegrationsPage() {
         </div>
       </section>
 
-      <section className="mt-8">
-        <h2 className="text-sm font-semibold text-[#EEF2FA]">
-          Ecossistema planejado para a Fase 2F ({planned.length})
-        </h2>
-        <p className="mt-1 text-xs text-[#94A0B8]">
-          Estes adaptadores já tiveram seus caminhos investigados na Fase 0 e entrarão
-          progressivamente sem simulações ou mocks.
-        </p>
-        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {planned.map((p) => (
-            <article
-              key={p.id}
-              className="rounded-xl border border-[#232B3D]/70 bg-[#11151E]/60 p-4"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-sm font-medium text-[#EEF2FA]">{p.display_name}</h3>
-                <span className="inline-flex items-center gap-1 rounded border border-[#232B3D] bg-[#0D1017] px-2 py-0.5 text-[11px] text-[#94A0B8]">
-                  <Clock className="h-3 w-3" />
-                  {IMPLEMENTATION_LABELS[p.implementation_status]}
-                </span>
-              </div>
-              {p.capabilities[0]?.notes && (
-                <p className="mt-2 text-xs text-[#6E7C99]">{p.capabilities[0].notes}</p>
-              )}
-            </article>
-          ))}
-        </div>
-      </section>
+      {planned.length > 0 && (
+        <section className="mt-8">
+          <h2 className="text-sm font-semibold text-[#EEF2FA]">
+            Ecossistemas planejados ({planned.length})
+          </h2>
+          <p className="mt-1 text-xs text-[#94A0B8]">
+            Estes adaptadores já tiveram seus caminhos investigados na Fase 0 e entrarão
+            progressivamente sem simulações ou mocks.
+          </p>
+          <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {planned.map((p) => (
+              <article
+                key={p.id}
+                className="rounded-xl border border-[#232B3D]/70 bg-[#11151E]/60 p-4"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-medium text-[#EEF2FA]">{p.display_name}</h3>
+                  <span className="inline-flex items-center gap-1 rounded border border-[#232B3D] bg-[#0D1017] px-2 py-0.5 text-[11px] text-[#94A0B8]">
+                    <Clock className="h-3 w-3" />
+                    {IMPLEMENTATION_LABELS[p.implementation_status]}
+                  </span>
+                </div>
+                {p.capabilities[0]?.notes && (
+                  <p className="mt-2 text-xs text-[#6E7C99]">{p.capabilities[0].notes}</p>
+                )}
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
     </div>
   );
 }

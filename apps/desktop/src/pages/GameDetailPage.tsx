@@ -673,7 +673,7 @@ export function GameDetailPage() {
   const primaryUninstalledProvider = !canLaunch
     ? (game.provider_games.find((pg) => pg.provider_id === game.preferred_provider_id) ??
       game.provider_games.find((pg) =>
-        ['steam', 'gog', 'epic', 'ubisoft', 'ea'].includes(pg.provider_id),
+        ['steam', 'gog', 'epic', 'ubisoft', 'ea', 'xbox'].includes(pg.provider_id),
       ))
     : null;
 
@@ -1022,9 +1022,14 @@ export function GameDetailPage() {
                 const inst = game.installations.find((i) => i.provider_game_id === pg.id);
                 const isInstalled = inst?.install_state === 'installed';
                 const isPreferred = game.preferred_provider_id === pg.provider_id;
-                const supportsRemoteInstall = ['steam', 'gog', 'epic', 'ubisoft', 'ea'].includes(
-                  pg.provider_id,
-                );
+                const supportsRemoteInstall = [
+                  'steam',
+                  'gog',
+                  'epic',
+                  'ubisoft',
+                  'ea',
+                  'xbox',
+                ].includes(pg.provider_id);
                 const supportsRemoteUninstall = ['steam', 'gog'].includes(pg.provider_id);
 
                 return (

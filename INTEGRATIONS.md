@@ -123,24 +123,13 @@
 
 ---
 
-## 8. Xbox / Microsoft Store (`provider_id = "xbox"`)
+## 8. Xbox / Microsoft Store (`provider_id = "xbox"`) — **Implementada e Validada (Fase 2F)**
 
-### Evidências Locais Verificadas (2026-11-30)
-- **Pacotes AppX/MSIX (via interface autorizada `Get-AppxPackage`):**
-  - `Microsoft.GamingApp` (`Microsoft.GamingApp_8wekyb3d8bbwe`, v`2701.1001.24.0`)
-  - `Microsoft.GamingServices` (`Microsoft.GamingServices_8wekyb3d8bbwe`, v`39.118.30001.0`)
-  - `Microsoft.XboxGamingOverlay`, `Microsoft.XboxIdentityProvider`, `Microsoft.Xbox.TCUI`
-  - `Microsoft.4297127D64EC6` (**Minecraft Launcher**, `Microsoft.4297127D64EC6_8wekyb3d8bbwe`)
-- **Registro GamingServices (somente leitura):**
-  - `HKLM\SOFTWARE\Microsoft\GamingServices\PackageRepository\Root` (1 raiz ativa apontando para `Microsoft.4297127D64EC6`)
-  - `HKLM\SOFTWARE\Microsoft\GamingServices\GameConfig` (3 chaves registradas: `BethesdaSoftworks.ProjectRelic`, `Microsoft.4297127D64EC6`, `Microsoft.OE-Augusta`)
-- **Diretórios observados:** `C:\Program Files\XboxService`, `H:\WindowsApps`, `C:\Program Files\ModifiableWindowsApps`, `C:\XboxGames` (`Minecraft Launcher`, `GameSave`).
-
-### Estratégia Técnica e Restrições de Segurança
-- **Proibição absoluta:** nunca alterar permissões/ACLs, nunca tomar posse de `WindowsApps`, nunca modificar `GamingServices`.
-- Descoberta via WinRT `Windows.Management.Deployment.PackageManager` (`windows-rs`) cruzado com `GamingServices\PackageRepository\Root` e `MicrosoftGame.config` (quando legível em `XboxGames` / `ModifiableWindowsApps`).
-- Lançamento suportado pelo SO: `AppListEntry::LaunchAsync` ou `ShellExecuteW` com `shell:AppsFolder\<PackageFamilyName>!<AppId>`.
-- Biblioteca adquirida / Game Pass / Conquistas / Gamerscore dependem de APIs Xbox Live restritas (Fase 3/4 sob revisão de aprovação de aplicativo Microsoft/MSA).
+### Evidências Locais Verificadas (2026-12-01)
+- **Detecção AppModel / GamingServices (somente leitura via `winreg`, zero alteração em `WindowsApps`):**
+  - `Microsoft.GamingApp` (`v2701.1001.24.0`) + `Microsoft.GamingServices` (`v39.118.30001.0`) + `HKLM\SOFTWARE\Microsoft\GamingServices\PackageRepository\Root`.
+- **Instalação real validada:** `C:\XboxGames\Minecraft Launcher\Content\MicrosoftGame.Config` + `appxmanifest.xml` (`Identity = Microsoft.4297127D64EC6`, `TitleId = 6AF6E7CC` / `1794566092`, `StoreId = 9PGW18NPBZV5`, `WinrtAumid = Microsoft.4297127D64EC6_8wekyb3d8bbwe!Minecraft`, tamanho real `6,5 MB`, capas locais PNG).
+- **Implementação validada (`crates/nexus-providers/src/xbox/mod.rs` + `launch.rs`):** **`66` jogos únicos descobertos em `493 ms`** (`1` instalado + `65` biblioteca adquirida/jogada via `galaxy-2.0.db` `xboxone_*` com capas `WebCache` offline e horas jogadas), lançamento oficial via `explorer.exe shell:AppsFolder\<AUMID>` (`validate_winrt_aumid`) e abertura da Microsoft Store via `ms-windows-store://pdp/?ProductId=<StoreId>`. Zero alterações em ACLs/posse de `WindowsApps`.
 
 ---
 

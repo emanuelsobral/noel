@@ -40,7 +40,7 @@ impl NexusCore {
         events: Arc<dyn EventSink>,
     ) -> Result<Self, CoreError> {
         let db = NexusDatabase::connect_file(paths.db_path()).await?;
-        let registry = Arc::new(ProviderRegistry::with_phase2e_defaults());
+        let registry = Arc::new(ProviderRegistry::with_phase2f_defaults());
         let discovery = DiscoveryEngine::new(db.clone(), registry, Arc::clone(&events));
         discovery.sync_provider_descriptors().await?;
 

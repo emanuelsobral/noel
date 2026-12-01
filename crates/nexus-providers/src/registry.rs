@@ -18,6 +18,7 @@ use crate::rockstar::RockstarProvider;
 use crate::steam::SteamProvider;
 use crate::traits::GameProvider;
 use crate::ubisoft::UbisoftProvider;
+use crate::xbox::XboxProvider;
 
 /// Central registry managing all configured game ecosystem providers.
 #[derive(Default)]
@@ -31,10 +32,10 @@ impl ProviderRegistry {
         Self::default()
     }
 
-    /// Builds the Phase 2E default registry: Steam, Epic, GOG, Amazon, EA App, Ubisoft Connect,
-    /// Rockstar Games Launcher, Battle.net, Hydra, Hytale, GameWave, Horizon, and Manual
-    /// (13 implemented), plus transparent planned descriptor for Xbox / MS Store (Fase 2F).
-    pub fn with_phase2e_defaults() -> Self {
+    /// Builds the Phase 2F complete default registry: all 14 real ecosystems implemented
+    /// (Steam, Epic, GOG, Amazon, EA App, Ubisoft Connect, Rockstar, Battle.net, Xbox / MS Store,
+    /// Hydra, Hytale, GameWave, Horizon, and Manual).
+    pub fn with_phase2f_defaults() -> Self {
         let mut registry = Self::new();
         registry.register(Arc::new(SteamProvider::new()));
         registry.register(Arc::new(EpicProvider::new()));
@@ -44,6 +45,7 @@ impl ProviderRegistry {
         registry.register(Arc::new(UbisoftProvider::new()));
         registry.register(Arc::new(RockstarProvider::new()));
         registry.register(Arc::new(BattlenetProvider::new()));
+        registry.register(Arc::new(XboxProvider::new()));
         registry.register(Arc::new(HydraProvider::new()));
         registry.register(Arc::new(HytaleProvider::new()));
         registry.register(Arc::new(GameWaveProvider::new()));
@@ -56,24 +58,28 @@ impl ProviderRegistry {
     }
 
     /// Backwards-compatible aliases kept for existing callers/tests.
+    pub fn with_phase2e_defaults() -> Self {
+        Self::with_phase2f_defaults()
+    }
+
     pub fn with_phase2d_defaults() -> Self {
-        Self::with_phase2e_defaults()
+        Self::with_phase2f_defaults()
     }
 
     pub fn with_phase2c_defaults() -> Self {
-        Self::with_phase2e_defaults()
+        Self::with_phase2f_defaults()
     }
 
     pub fn with_phase2b_defaults() -> Self {
-        Self::with_phase2e_defaults()
+        Self::with_phase2f_defaults()
     }
 
     pub fn with_phase2a_defaults() -> Self {
-        Self::with_phase2e_defaults()
+        Self::with_phase2f_defaults()
     }
 
     pub fn with_phase1_defaults() -> Self {
-        Self::with_phase2e_defaults()
+        Self::with_phase2f_defaults()
     }
 
     pub fn register(&mut self, provider: Arc<dyn GameProvider>) {
