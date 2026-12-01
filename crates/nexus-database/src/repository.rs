@@ -1516,6 +1516,94 @@ impl NexusDatabase {
         Ok(removed)
     }
 
+    /// Reconciles on-disk `installations` for `provider_id` after a full discovery scan.
+    ///
+    /// For every persisted installation under `provider_id` whose `(external_id, normalized_path)`
+    /// was NOT reported as active/installed in the latest scan:
+    /// - If its `volume_root` (e.g. `E:\`) is currently disconnected/absent on disk, marks
+    ///   `install_state = 'missing_volume'` instead of deleting it.
+    /// - Otherwise (the volume is mounted, meaning the game was uninstalled or moved), clears
+    ///   any `games.preferred_installation_id` reference and removes the stale `installations` row
+    ///   (cascading `launch_targets` and `launcher_dependencies`), while preserving the canonical
+    ///   `games` and `provider_games` record (playtime, favorites, notes, custom covers, owned status)
+    ///   so the title cleanly transitions to `Não instalado`.
+    pub async fn reconcile_provider_installations(
+        &self,
+        provider_id: &str,
+        active_installations: &[(String, String)],
+    ) -> Result<(usize, usize), DatabaseError> {
+        let _write_guard = self.write_lock.lock().await;
+        let now = Utc::now().to_rfc3339();
+        let mut tx = self.pool.begin().await?;
+
+        let rows = sqlx::query(
+            r#"
+            SELECT i.id, pg.external_id, i.normalized_path, i.volume_root, i.install_state
+            FROM installations i
+            JOIN provider_games pg ON pg.id = i.provider_game_id
+            WHERE pg.provider_id = ?1
+            "#,
+        )
+        .bind(provider_id)
+        .fetch_all(&mut *tx)
+        .await?;
+
+        let active_set: std::collections::HashSet<(&str, &str)> = active_installations
+            .iter()
+            .map(|(ext, path)| (ext.as_str(), path.as_str()))
+            .collect();
+
+        let mut removed = 0usize;
+        let mut marked_missing_volume = 0usize;
+
+        for row in rows {
+            let inst_id: String = row.try_get("id")?;
+            let ext_id: String = row.try_get("external_id")?;
+            let norm_path: String = row.try_get("normalized_path")?;
+            let volume_root: Option<String> = row.try_get("volume_root")?;
+            let current_state: String = row.try_get("install_state")?;
+
+            if active_set.contains(&(ext_id.as_str(), norm_path.as_str())) {
+                continue;
+            }
+
+            let volume_is_offline = volume_root
+                .as_deref()
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .is_some_and(|v| !Path::new(v).exists());
+
+            if volume_is_offline {
+                if current_state != InstallState::MissingVolume.as_str() {
+                    sqlx::query(
+                        "UPDATE installations SET install_state = 'missing_volume', updated_at = ?1 WHERE id = ?2",
+                    )
+                    .bind(&now)
+                    .bind(&inst_id)
+                    .execute(&mut *tx)
+                    .await?;
+                    marked_missing_volume += 1;
+                }
+            } else {
+                sqlx::query(
+                    "UPDATE games SET preferred_installation_id = NULL, updated_at = ?1 WHERE preferred_installation_id = ?2",
+                )
+                .bind(&now)
+                .bind(&inst_id)
+                .execute(&mut *tx)
+                .await?;
+                sqlx::query("DELETE FROM installations WHERE id = ?1")
+                    .bind(&inst_id)
+                    .execute(&mut *tx)
+                    .await?;
+                removed += 1;
+            }
+        }
+
+        tx.commit().await?;
+        Ok((removed, marked_missing_volume))
+    }
+
     /// Lists all active installed entries (`installation_id`, `game_id`, `provider_id`, `install_path`)
     /// so the discovery engine can inspect and persist cross-launcher dependencies (Phase 2D).
     pub async fn list_installed_for_dependency_scan(
@@ -2999,6 +3087,91 @@ mod tests {
             "The Last of Us Part I"
         );
         assert_eq!(overview.volumes[1].volume_root, "H:\\");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn reconcile_removes_uninstalled_game_and_marks_offline_volume_without_losing_user_data()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let db = NexusDatabase::connect_in_memory().await?;
+        db.upsert_provider_descriptor(&sample_descriptor("steam", "Steam"))
+            .await?;
+
+        let existing_root = if cfg!(windows) { "C:\\" } else { "/" };
+
+        let mut installed_a = sample_installation("steam", "105600", "Terraria");
+        installed_a.install_path = format!("{existing_root}Steam\\Terraria");
+        installed_a.volume_root = Some(existing_root.into());
+        installed_a.size_bytes = Some(500_000_000);
+        let id_a = db.upsert_discovered_installation(&installed_a).await?;
+
+        let mut uninstalled_b = sample_installation("steam", "3321460", "Crimson Desert");
+        uninstalled_b.install_path = format!("{existing_root}Steam\\Crimson Desert");
+        uninstalled_b.volume_root = Some(existing_root.into());
+        uninstalled_b.size_bytes = Some(80_000_000_000);
+        let id_b = db.upsert_discovered_installation(&uninstalled_b).await?;
+
+        // User favorited & added notes to Crimson Desert before uninstalling it
+        db.update_game_user_data(
+            id_b,
+            &UpdateGameUserData {
+                is_favorite: Some(true),
+                personal_notes: Some("Zerar depois".into()),
+                ..Default::default()
+            },
+        )
+        .await?;
+
+        let mut offline_c = sample_installation("steam", "999999", "Offline Drive Game");
+        offline_c.install_path = "Q:\\NonExistentOfflineDrive\\Game".into();
+        offline_c.volume_root = Some("Q:\\NonExistentOfflineDrive\\".into());
+        let id_c = db.upsert_discovered_installation(&offline_c).await?;
+
+        // Next scan only reports Terraria as still installed on disk
+        let active = vec![(
+            "105600".to_string(),
+            normalize_windows_path(&installed_a.install_path),
+        )];
+        let (removed, missing_vol) = db
+            .reconcile_provider_installations("steam", &active)
+            .await?;
+        assert_eq!(removed, 1);
+        assert_eq!(missing_vol, 1);
+
+        // Terraria stays installed
+        let detail_a = db.get_game_detail(id_a).await?;
+        assert_eq!(detail_a.installations.len(), 1);
+        assert_eq!(
+            detail_a.installations[0].install_state,
+            InstallState::Installed
+        );
+
+        // Crimson Desert is no longer installed or counted in storage, but stays in owned library with user data!
+        let detail_b = db.get_game_detail(id_b).await?;
+        assert!(detail_b.installations.is_empty());
+        assert!(detail_b.is_favorite);
+        assert_eq!(detail_b.personal_notes.as_deref(), Some("Zerar depois"));
+
+        let installed_list = db
+            .list_games(&LibraryFilter {
+                installed_only: true,
+                ..Default::default()
+            })
+            .await?;
+        assert_eq!(installed_list.len(), 1);
+        assert_eq!(installed_list[0].canonical_title, "Terraria");
+
+        let storage = db.get_storage_overview().await?;
+        assert_eq!(storage.total_installed_games, 1);
+        assert_eq!(storage.total_size_bytes, 500_000_000);
+
+        // Offline volume game is preserved as MissingVolume instead of deleted
+        let detail_c = db.get_game_detail(id_c).await?;
+        assert_eq!(detail_c.installations.len(), 1);
+        assert_eq!(
+            detail_c.installations[0].install_state,
+            InstallState::MissingVolume
+        );
         Ok(())
     }
 }

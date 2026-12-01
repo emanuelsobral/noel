@@ -57,6 +57,7 @@ function TauriEventBridge() {
         setDiscovering(false);
         void qc.invalidateQueries({ queryKey: ['dashboard'] });
         void qc.invalidateQueries({ queryKey: ['games'] });
+        void qc.invalidateQueries({ queryKey: ['game-detail'] });
         void qc.invalidateQueries({ queryKey: ['providers'] });
         void qc.invalidateQueries({ queryKey: ['volumes'] });
         void qc.invalidateQueries({ queryKey: ['storage'] });

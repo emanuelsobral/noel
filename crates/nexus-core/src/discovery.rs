@@ -3,8 +3,8 @@ use std::time::{Duration, Instant};
 
 use nexus_database::NexusDatabase;
 use nexus_domain::{
-    ClientDetection, DiscoverySummary, ImplementationStatus, ProviderDiscoveryOutcome,
-    redact_sensitive_text,
+    ClientDetection, DiscoverySummary, ImplementationStatus, InstallState,
+    ProviderDiscoveryOutcome, normalize_windows_path, redact_sensitive_text,
 };
 use nexus_providers::{
     DiscoveryContext, GameProvider, OperationOutcome, ProviderRegistry,
@@ -255,11 +255,16 @@ async fn discover_single_provider(
             let mut persisted = 0usize;
             let mut last_persist_err: Option<String> = None;
             let mut active_external_ids: Vec<String> = Vec::with_capacity(items.len());
+            let mut active_installations: Vec<(String, String)> = Vec::new();
             for item in items {
                 if cancel.is_cancelled() {
                     break;
                 }
                 active_external_ids.push(item.external_id.clone());
+                let norm_path = normalize_windows_path(&item.install_path);
+                if item.install_state != InstallState::Uninstalled || !norm_path.is_empty() {
+                    active_installations.push((item.external_id.clone(), norm_path));
+                }
                 match db.upsert_discovered_installation(&item).await {
                     Ok(_) => persisted += 1,
                     Err(err) => {
@@ -282,6 +287,31 @@ async fn discover_single_provider(
                 let _ = db
                     .prune_stale_provider_games(&provider_id, &active_external_ids)
                     .await;
+            }
+            // Reconcile uninstalled or moved games for every non-manual provider so removed titles
+            // immediately transition out of `Instalados` / `Armazenamento` without losing user data
+            if provider_id != "manual" && !cancel.is_cancelled() && last_persist_err.is_none() {
+                match db
+                    .reconcile_provider_installations(&provider_id, &active_installations)
+                    .await
+                {
+                    Ok((removed, missing_vol)) if removed > 0 || missing_vol > 0 => {
+                        info!(
+                            provider = %provider_id,
+                            removed,
+                            missing_vol,
+                            "Instalações reconciliadas após descoberta"
+                        );
+                    }
+                    Err(err) => {
+                        warn!(
+                            provider = %provider_id,
+                            error = %err,
+                            "Falha ao reconciliar instalações removidas"
+                        );
+                    }
+                    _ => {}
+                }
             }
             let _ = db
                 .mark_provider_synced(&provider_id, last_persist_err.as_deref())
