@@ -239,6 +239,7 @@ export interface GameCardSummary {
   icon_cache_path: string | null;
   total_playtime_seconds: number;
   last_played_at: string | null;
+  is_former_subscription?: boolean;
 }
 
 export interface ProviderGameView {
@@ -334,6 +335,8 @@ export interface LibraryFilter {
   not_installed_only?: boolean;
   favorites_only: boolean;
   include_hidden: boolean;
+  former_subscription_only?: boolean;
+  include_former_subscriptions?: boolean;
   backlog_status: BacklogStatus | null;
   volume_root: string | null;
   sort: LibrarySort;

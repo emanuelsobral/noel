@@ -311,6 +311,39 @@ pub fn validate_ubisoft_artwork_url(raw: &str) -> Result<String, DomainError> {
     Ok(parsed.to_string())
 }
 
+/// Validates an official Microsoft Store / Xbox CDN artwork URL (`store-images.s-microsoft.com`, `*.xboxlive.com`).
+pub fn validate_xbox_artwork_url(raw: &str) -> Result<String, DomainError> {
+    let trimmed = raw.trim();
+    if trimmed.chars().any(|c| c.is_control()) {
+        return Err(DomainError::Validation(
+            "URL de arte Xbox contém caracteres de controle inválidos".into(),
+        ));
+    }
+    let parsed = Url::parse(trimmed)
+        .map_err(|e| DomainError::Validation(format!("URL de arte Xbox malformada: {e}")))?;
+    if parsed.scheme() != "https" {
+        return Err(DomainError::DisallowedUriScheme(
+            parsed.scheme().to_string(),
+        ));
+    }
+    let host = parsed
+        .host_str()
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    let allowed = matches!(
+        host.as_str(),
+        "store-images.s-microsoft.com"
+            | "images-eds-ssl.xboxlive.com"
+            | "dlassets-ssl.xboxlive.com"
+    );
+    if !allowed {
+        return Err(DomainError::Validation(format!(
+            "host remoto não autorizado para arte Xbox: {host}"
+        )));
+    }
+    Ok(parsed.to_string())
+}
+
 /// Maximum allowed size in bytes for downloaded or user-uploaded artwork (including animated WebM/APNG).
 pub const MAX_ARTWORK_BYTES: usize = 100 * 1024 * 1024;
 
@@ -460,5 +493,16 @@ mod tests {
             Some("webm")
         );
         assert!(detect_valid_image_extension(b"<svg>not allowed</svg>").is_err());
+        assert!(
+            validate_xbox_artwork_url(
+                "https://store-images.s-microsoft.com/image/apps.16870.poster"
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_xbox_artwork_url("http://store-images.s-microsoft.com/image/apps.16870")
+                .is_err()
+        );
+        assert!(validate_xbox_artwork_url("https://evil.example.com/xbox.png").is_err());
     }
 }

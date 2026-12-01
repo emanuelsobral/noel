@@ -95,6 +95,7 @@ impl BacklogStatus {
 pub enum EntitlementType {
     OwnedPermanent,
     Subscription,
+    FormerSubscription,
     FreeClaimed,
     FreeToPlay,
     FamilyShared,
@@ -108,6 +109,7 @@ impl EntitlementType {
         match self {
             Self::OwnedPermanent => "owned_permanent",
             Self::Subscription => "subscription",
+            Self::FormerSubscription => "former_subscription",
             Self::FreeClaimed => "free_claimed",
             Self::FreeToPlay => "free_to_play",
             Self::FamilyShared => "family_shared",
@@ -121,6 +123,7 @@ impl EntitlementType {
         match value {
             "owned_permanent" => Self::OwnedPermanent,
             "subscription" => Self::Subscription,
+            "former_subscription" => Self::FormerSubscription,
             "free_claimed" => Self::FreeClaimed,
             "free_to_play" => Self::FreeToPlay,
             "family_shared" => Self::FamilyShared,
@@ -210,6 +213,8 @@ pub struct GameCardSummary {
     pub icon_cache_path: Option<String>,
     pub total_playtime_seconds: i64,
     pub last_played_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub is_former_subscription: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -330,6 +335,10 @@ pub struct LibraryFilter {
     pub favorites_only: bool,
     #[serde(default)]
     pub include_hidden: bool,
+    #[serde(default)]
+    pub former_subscription_only: bool,
+    #[serde(default)]
+    pub include_former_subscriptions: bool,
     pub backlog_status: Option<BacklogStatus>,
     pub volume_root: Option<String>,
     #[serde(default)]

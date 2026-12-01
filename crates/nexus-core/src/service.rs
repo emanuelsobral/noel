@@ -129,6 +129,12 @@ impl NexusCore {
                     let _ = art.auto_fill_ubisoft_official_covers().await;
                 });
             }
+            if provider_filter.is_none() || provider_filter == Some("xbox") {
+                let art = self.artwork.clone();
+                tokio::spawn(async move {
+                    let _ = art.auto_fill_xbox_official_covers().await;
+                });
+            }
         }
 
         let mut slot = self.active_discovery_cancel.lock().await;

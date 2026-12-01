@@ -6,8 +6,12 @@ use nexus_domain::{
     CapabilityKey, CapabilityStatus, ClientDetection, DiscoveredInstallation,
     DiscoveredLaunchTarget, EntitlementType, GameKind, ImplementationStatus, InstallState,
     LaunchTargetKind, ProviderCapability, ProviderCategory, ProviderDescriptor, ValidationStatus,
-    extract_volume_root, normalize_dedup_title, validate_winrt_aumid,
+    extract_volume_root, normalize_dedup_title, validate_winrt_aumid, validate_xbox_artwork_url,
 };
+use sqlx::Row;
+use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+use tempfile::TempDir;
+use tokio_util::sync::CancellationToken;
 
 use crate::galaxy_cache::{default_galaxy_db_paths, read_galaxy_platform_entries};
 use crate::{DiscoveryContext, GameProvider, OperationOutcome, ProviderError};
@@ -19,8 +23,26 @@ pub struct XboxEnvironmentOverride {
     pub version: Option<String>,
     pub xbox_games_dirs: Vec<PathBuf>,
     pub package_family_by_identity: HashMap<String, String>,
+    pub async_cache_db_path: Option<PathBuf>,
     pub galaxy_db_path: Option<PathBuf>,
     pub galaxy_webcache_root: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone)]
+struct XboxAsyncCacheProduct {
+    store_id: String,
+    title: String,
+    entitlement_type: EntitlementType,
+    title_id_dec: Option<String>,
+    package_family_name: Option<String>,
+    child_title_ids: Vec<String>,
+    description: Option<String>,
+    developer: Option<String>,
+    publisher: Option<String>,
+    release_date: Option<String>,
+    genres: Vec<String>,
+    cover_url: Option<String>,
+    banner_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -317,7 +339,7 @@ impl GameProvider for XboxProvider {
                 ProviderCapability {
                     key: CapabilityKey::FetchOwnedLibrary,
                     status: CapabilityStatus::Partial,
-                    notes: Some("Biblioteca adquirida/jogada Xbox lida offline via cache local sincronizado (galaxy-2.0.db xboxone_*, quando presente), com capas WebCache e horas jogadas".into()),
+                    notes: Some("Biblioteca adquirida Xbox lida offline via cache local do Xbox App (AsyncCache.db: entitlement_data + product_summary) com capas oficiais da Microsoft Store, separando automaticamente o histórico de jogos jogados no Game Pass (galaxy-2.0.db)".into()),
                 },
                 ProviderCapability {
                     key: CapabilityKey::Launch,
@@ -573,7 +595,140 @@ impl GameProvider for XboxProvider {
             });
         }
 
-        // 3. Full owned / played Xbox library cached locally (`xboxone_*` in galaxy-2.0.db when present)
+        // 3. Permanently owned & active Game Pass products from Xbox App's local `AsyncCache.db`
+        let async_cache_path = if let Some(ref ov) = self.override_env {
+            ov.async_cache_db_path.clone()
+        } else {
+            default_xbox_async_cache_path()
+        };
+
+        let mut async_cache_loaded = false;
+        if let Some(cache_path) = async_cache_path
+            && let Ok(Some(owned_products)) = read_xbox_async_cache(&cache_path, &ctx.cancel).await
+        {
+            async_cache_loaded = true;
+            for prod in owned_products {
+                if ctx.cancel.is_cancelled() {
+                    return Err(ProviderError::Cancelled {
+                        provider: "xbox".into(),
+                    });
+                }
+                let ext_id = prod
+                    .title_id_dec
+                    .clone()
+                    .unwrap_or_else(|| prod.store_id.clone());
+                let norm_title = normalize_dedup_title(&prod.title);
+                let ownership_tag = match prod.entitlement_type {
+                    EntitlementType::Subscription => "active_gamepass",
+                    _ => "owned",
+                };
+
+                // Enrich already-installed Xbox game if it matches by TitleId, PFN, or title
+                if let Some(existing) = results.iter_mut().find(|r| {
+                    r.external_id.eq_ignore_ascii_case(&ext_id)
+                        || normalize_dedup_title(&r.title) == norm_title
+                        || prod.package_family_name.as_deref().is_some_and(|pfn| {
+                            r.source_metadata_json
+                                .to_ascii_lowercase()
+                                .contains(&pfn.to_ascii_lowercase())
+                        })
+                }) {
+                    existing.entitlement_type = prod.entitlement_type;
+                    if existing.description.is_none() {
+                        existing.description = prod.description;
+                    }
+                    if existing.developer.is_none() {
+                        existing.developer = prod.developer;
+                    }
+                    if existing.publisher.is_none() {
+                        existing.publisher = prod.publisher;
+                    }
+                    if existing.release_date.is_none() {
+                        existing.release_date = prod.release_date;
+                    }
+                    if existing.genres.is_empty() {
+                        existing.genres = prod.genres;
+                    }
+                    if let Ok(mut meta) =
+                        serde_json::from_str::<serde_json::Value>(&existing.source_metadata_json)
+                        && let Some(obj) = meta.as_object_mut()
+                    {
+                        obj.entry("store_id")
+                            .or_insert_with(|| serde_json::Value::String(prod.store_id.clone()));
+                        if let Some(ref cover) = prod.cover_url {
+                            obj.insert(
+                                "xbox_cover_url".into(),
+                                serde_json::Value::String(cover.clone()),
+                            );
+                        }
+                        if let Some(ref banner) = prod.banner_url {
+                            obj.insert(
+                                "xbox_banner_url".into(),
+                                serde_json::Value::String(banner.clone()),
+                            );
+                        }
+                        obj.insert(
+                            "xbox_ownership".into(),
+                            serde_json::Value::String(ownership_tag.into()),
+                        );
+                        existing.source_metadata_json = meta.to_string();
+                    }
+                    continue;
+                }
+
+                if !seen_ids.insert(ext_id.to_ascii_lowercase())
+                    || !seen_norm_titles.insert(norm_title)
+                {
+                    continue;
+                }
+
+                let store_uri = format!("ms-windows-store://pdp/?ProductId={}", prod.store_id);
+                results.push(DiscoveredInstallation {
+                    provider_id: "xbox".into(),
+                    external_id: ext_id,
+                    title: prod.title,
+                    game_kind: GameKind::LauncherDependent,
+                    commercial_origin: Some("xbox".into()),
+                    entitlement_type: prod.entitlement_type,
+                    install_path: String::new(),
+                    volume_root: None,
+                    size_bytes: None,
+                    install_state: InstallState::Uninstalled,
+                    discovery_source: format!("xbox_async_cache:{}", prod.store_id),
+                    cover_local_path: None,
+                    banner_local_path: None,
+                    icon_local_path: None,
+                    description: prod.description,
+                    developer: prod.developer,
+                    publisher: prod.publisher,
+                    release_date: prod.release_date,
+                    genres: prod.genres,
+                    playtime_seconds: None,
+                    cross_platform_aliases: vec![],
+                    last_played_at: None,
+                    launch_target: DiscoveredLaunchTarget {
+                        target_kind: LaunchTargetKind::ProtocolUri,
+                        target_value: store_uri,
+                        working_dir: None,
+                        allowed_args: vec![],
+                        monitor_process_name: None,
+                    },
+                    source_metadata_json: serde_json::json!({
+                        "title_id": prod.title_id_dec,
+                        "store_id": prod.store_id,
+                        "package_family_name": prod.package_family_name,
+                        "xbox_cover_url": prod.cover_url,
+                        "xbox_banner_url": prod.banner_url,
+                        "xbox_ownership": ownership_tag,
+                        "library_source": "xbox_app_async_cache",
+                    })
+                    .to_string(),
+                });
+            }
+        }
+
+        // 4. Played Xbox history cached locally (`xboxone_*` in galaxy-2.0.db when present).
+        // Enriches owned/installed titles with playtime & WebCache art; separates unowned past Game Pass titles.
         let galaxy_paths = if let Some(ref ov) = self.override_env {
             ov.galaxy_db_path
                 .as_ref()
@@ -595,7 +750,7 @@ impl GameProvider for XboxProvider {
                 }
                 let norm_title = normalize_dedup_title(&cg.title);
 
-                // Merge into already-installed Xbox title (matching by TitleId or normalized title)
+                // Merge into already-installed or permanently owned Xbox title (matching by TitleId or normalized title)
                 if let Some(existing) = results.iter_mut().find(|r| {
                     r.external_id.eq_ignore_ascii_case(&cg.external_id)
                         || normalize_dedup_title(&r.title) == norm_title
@@ -642,13 +797,21 @@ impl GameProvider for XboxProvider {
                     continue;
                 }
 
+                // When AsyncCache.db was loaded, any played title NOT present in active `entitlement_data`
+                // is a former Game Pass / unowned played title and must be separated from owned library.
+                let (entitlement_type, ownership_tag) = if async_cache_loaded {
+                    (EntitlementType::FormerSubscription, "former_gamepass")
+                } else {
+                    (EntitlementType::Unknown, "played_history_unverified")
+                };
+
                 results.push(DiscoveredInstallation {
                     provider_id: "xbox".into(),
                     external_id: cg.external_id.clone(),
                     title: cg.title,
                     game_kind: GameKind::LauncherDependent,
                     commercial_origin: Some("xbox".into()),
-                    entitlement_type: EntitlementType::OwnedPermanent,
+                    entitlement_type,
                     install_path: String::new(),
                     volume_root: None,
                     size_bytes: None,
@@ -675,6 +838,7 @@ impl GameProvider for XboxProvider {
                     source_metadata_json: serde_json::json!({
                         "title_id": cg.external_id,
                         "library_source": "galaxy_local_cache_xboxone",
+                        "xbox_ownership": ownership_tag,
                     })
                     .to_string(),
                 });
@@ -682,6 +846,424 @@ impl GameProvider for XboxProvider {
         }
 
         Ok(OperationOutcome::Supported(results))
+    }
+}
+
+/// Resolves the default Xbox App local cache SQLite path via `%LOCALAPPDATA%` (never hardcoded).
+fn default_xbox_async_cache_path() -> Option<PathBuf> {
+    let local_app_data = std::env::var_os("LOCALAPPDATA")?;
+    let candidate = PathBuf::from(local_app_data)
+        .join("Packages")
+        .join("Microsoft.GamingApp_8wekyb3d8bbwe")
+        .join("LocalState")
+        .join("AsyncCache.db");
+    candidate.is_file().then_some(candidate)
+}
+
+/// Safely copies `AsyncCache.db` to a temporary directory and reads ONLY non-sensitive
+/// `entitlement_data` and `product_summary` scopes in read-only mode.
+/// Returns `Ok(Some(products))` when `entitlement_data` was successfully parsed, or `Ok(None)`
+/// if the database does not exist or lacks `entitlement_data`.
+async fn read_xbox_async_cache(
+    db_path: &Path,
+    cancel: &CancellationToken,
+) -> Result<Option<Vec<XboxAsyncCacheProduct>>, ProviderError> {
+    if !db_path.is_file() {
+        return Ok(None);
+    }
+    if cancel.is_cancelled() {
+        return Err(ProviderError::Cancelled {
+            provider: "xbox".into(),
+        });
+    }
+
+    let tmp_dir = TempDir::new().map_err(|source| ProviderError::Io {
+        provider: "xbox".into(),
+        source,
+    })?;
+    let tmp_db = tmp_dir.path().join("AsyncCache.db");
+    std::fs::copy(db_path, &tmp_db).map_err(|source| ProviderError::Io {
+        provider: "xbox".into(),
+        source,
+    })?;
+    for suffix in ["-wal", "-shm"] {
+        let sidecar = PathBuf::from(format!("{}{suffix}", db_path.display()));
+        if sidecar.is_file() {
+            let _ = std::fs::copy(
+                &sidecar,
+                tmp_dir.path().join(format!("AsyncCache.db{suffix}")),
+            );
+        }
+    }
+
+    let opts = SqliteConnectOptions::new()
+        .filename(&tmp_db)
+        .read_only(true);
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(opts)
+        .await
+        .map_err(|e| ProviderError::Parse {
+            path: db_path.display().to_string(),
+            reason: format!("falha ao abrir cópia somente leitura de AsyncCache.db: {e}"),
+        })?;
+
+    let ent_row = sqlx::query(
+        "SELECT value FROM AsyncCache WHERE scope = 'entitlement_data' AND key = 'default' LIMIT 1",
+    )
+    .fetch_optional(&pool)
+    .await
+    .map_err(|e| ProviderError::Parse {
+        path: db_path.display().to_string(),
+        reason: format!("falha ao ler entitlement_data em AsyncCache.db: {e}"),
+    })?;
+
+    let Some(ent_row) = ent_row else {
+        pool.close().await;
+        return Ok(None);
+    };
+
+    let ent_raw: String = ent_row.try_get("value").unwrap_or_default();
+    let ent_map: serde_json::Map<String, serde_json::Value> = match serde_json::from_str(&ent_raw) {
+        Ok(serde_json::Value::Object(map)) => map,
+        _ => {
+            pool.close().await;
+            return Ok(None);
+        }
+    };
+
+    let mut active_entitlements: Vec<(String, EntitlementType)> = Vec::new();
+    for (store_id, entry) in ent_map {
+        let Some(data) = entry.get("data").and_then(|d| d.as_object()) else {
+            continue;
+        };
+        let status = data
+            .get("status")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default();
+        let is_trial = data
+            .get("isTrial")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        if !status.eq_ignore_ascii_case("Active") || is_trial {
+            continue;
+        }
+        let is_pass = data
+            .get("isSatisfiedByPass")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        let entitlement = if is_pass {
+            EntitlementType::Subscription
+        } else {
+            EntitlementType::OwnedPermanent
+        };
+        active_entitlements.push((store_id, entitlement));
+    }
+
+    let mut raw_products: Vec<XboxAsyncCacheProduct> = Vec::new();
+    for (store_id, entitlement_type) in active_entitlements {
+        if cancel.is_cancelled() {
+            pool.close().await;
+            return Err(ProviderError::Cancelled {
+                provider: "xbox".into(),
+            });
+        }
+
+        let summary_row = sqlx::query(
+            "SELECT value FROM AsyncCache WHERE scope = 'product_summary' AND key = ?1 LIMIT 1",
+        )
+        .bind(&store_id)
+        .fetch_optional(&pool)
+        .await
+        .ok()
+        .flatten();
+
+        let Some(summary_row) = summary_row else {
+            continue;
+        };
+        let summary_raw: String = summary_row.try_get("value").unwrap_or_default();
+        let Ok(summary_val) = serde_json::from_str::<serde_json::Value>(&summary_raw) else {
+            continue;
+        };
+        let Some(data) = summary_val.get("data").and_then(|v| v.as_object()) else {
+            continue;
+        };
+
+        // Keep only actual games (`GAME`), excluding DLCs / add-ons (`DURABLE`, etc.)
+        let product_kind = data
+            .get("productKind")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default();
+        if !product_kind.eq_ignore_ascii_case("GAME") {
+            continue;
+        }
+
+        let Some(title) = data
+            .get("title")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(str::to_string)
+        else {
+            continue;
+        };
+
+        let mut title_id_dec: Option<String> = None;
+        let mut package_family_name: Option<String> = None;
+        let mut child_title_ids: Vec<String> = Vec::new();
+        if let Some(alt_ids) = data.get("alternateIds").and_then(|v| v.as_array()) {
+            for item in alt_ids {
+                let id_type = item
+                    .get("idType")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default();
+                let id_val = item.get("id");
+                if id_type.eq_ignore_ascii_case("XBOXTITLEID")
+                    && let Some(s) = id_val.and_then(|v| v.as_str()).map(str::trim)
+                    && !s.is_empty()
+                {
+                    title_id_dec = Some(s.to_string());
+                } else if id_type.eq_ignore_ascii_case("PACKAGEFAMILYNAME")
+                    && let Some(s) = id_val.and_then(|v| v.as_str()).map(str::trim)
+                    && !s.is_empty()
+                {
+                    package_family_name = Some(s.to_string());
+                } else if id_type.eq_ignore_ascii_case("CHILDXBOXTITLEIDS") {
+                    if let Some(arr) = id_val.and_then(|v| v.as_array()) {
+                        for cid in arr {
+                            if let Some(s) = cid.as_str().map(str::trim)
+                                && !s.is_empty()
+                            {
+                                child_title_ids.push(s.to_string());
+                            }
+                        }
+                    } else if let Some(s) = id_val.and_then(|v| v.as_str()).map(str::trim)
+                        && !s.is_empty()
+                    {
+                        child_title_ids.push(s.to_string());
+                    }
+                }
+            }
+        }
+
+        let (cover_url, banner_url) = extract_xbox_artwork_urls(data.get("artwork"));
+        let description = data
+            .get("shortDescription")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let developer = data
+            .get("developer")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let publisher = data
+            .get("publisher")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let release_date = data
+            .get("releaseDate")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| s.len() >= 10)
+            .map(|s| s[..10].to_string());
+        let genres = data
+            .get("categories")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(str::trim))
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        raw_products.push(XboxAsyncCacheProduct {
+            store_id,
+            title,
+            entitlement_type,
+            title_id_dec,
+            package_family_name,
+            child_title_ids,
+            description,
+            developer,
+            publisher,
+            release_date,
+            genres,
+            cover_url,
+            banner_url,
+        });
+    }
+
+    pool.close().await;
+    Ok(Some(deduplicate_async_cache_products(raw_products)))
+}
+
+fn extract_xbox_artwork_urls(
+    artwork_val: Option<&serde_json::Value>,
+) -> (Option<String>, Option<String>) {
+    let Some(arr) = artwork_val.and_then(|v| v.as_array()) else {
+        return (None, None);
+    };
+
+    let mut best_cover: Option<(u8, String)> = None;
+    let mut best_banner: Option<(u8, String)> = None;
+
+    for item in arr {
+        let purpose = item
+            .get("purpose")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_ascii_uppercase();
+        let Some(raw_uri) = item.get("uri").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let Ok(valid_uri) = validate_xbox_artwork_url(raw_uri) else {
+            continue;
+        };
+
+        let cover_rank = match purpose.as_str() {
+            "POSTER" => Some(3),
+            "BRANDEDKEYART" => Some(2),
+            "BOXART" => Some(1),
+            _ => None,
+        };
+        if let Some(rank) = cover_rank
+            && best_cover.as_ref().is_none_or(|(r, _)| rank > *r)
+        {
+            best_cover = Some((rank, valid_uri.clone()));
+        }
+
+        let banner_rank = match purpose.as_str() {
+            "SUPERHEROART" => Some(3),
+            "TITLEDHEROART" => Some(2),
+            "FEATUREDPROMOTIONAL" => Some(1),
+            _ => None,
+        };
+        if let Some(rank) = banner_rank
+            && best_banner.as_ref().is_none_or(|(r, _)| rank > *r)
+        {
+            best_banner = Some((rank, valid_uri));
+        }
+    }
+
+    (best_cover.map(|(_, u)| u), best_banner.map(|(_, u)| u))
+}
+
+fn deduplicate_async_cache_products(
+    products: Vec<XboxAsyncCacheProduct>,
+) -> Vec<XboxAsyncCacheProduct> {
+    let known_title_ids: HashSet<String> = products
+        .iter()
+        .filter_map(|p| p.title_id_dec.as_ref().map(|t| t.to_ascii_lowercase()))
+        .collect();
+
+    // 1. Skip wrapper bundles that have no own XBOXTITLEID when any child title is already owned individually
+    let filtered: Vec<XboxAsyncCacheProduct> = products
+        .into_iter()
+        .filter(|p| {
+            !(p.title_id_dec.is_none()
+                && !p.child_title_ids.is_empty()
+                && p.child_title_ids
+                    .iter()
+                    .any(|cid| known_title_ids.contains(&cid.to_ascii_lowercase())))
+        })
+        .collect();
+
+    // 2. Deduplicate products sharing the same XBOXTITLEID (e.g. Standard Edition vs BATTLEMODE or multi-child bundle)
+    let mut by_key: HashMap<String, XboxAsyncCacheProduct> = HashMap::new();
+    let mut order: Vec<String> = Vec::new();
+
+    for prod in filtered {
+        let key = prod
+            .title_id_dec
+            .as_deref()
+            .unwrap_or(&prod.store_id)
+            .to_ascii_lowercase();
+        if let Some(existing) = by_key.get_mut(&key) {
+            let prod_rank = xbox_product_preference_score(&prod);
+            let existing_rank = xbox_product_preference_score(existing);
+            if prod_rank > existing_rank {
+                let old = std::mem::replace(existing, prod);
+                merge_secondary_xbox_product(existing, old);
+            } else {
+                merge_secondary_xbox_product(existing, prod);
+            }
+        } else {
+            order.push(key.clone());
+            by_key.insert(key, prod);
+        }
+    }
+
+    let mut out = Vec::with_capacity(order.len());
+    for key in order {
+        if let Some(prod) = by_key.remove(&key) {
+            out.push(prod);
+        }
+    }
+    out.sort_by_key(|a| a.title.to_lowercase());
+    out
+}
+
+fn xbox_product_preference_score(p: &XboxAsyncCacheProduct) -> i32 {
+    let mut score = 0;
+    if p.entitlement_type == EntitlementType::OwnedPermanent {
+        score += 100;
+    }
+    // Prefer single-game entries over multi-game bundle wrappers
+    if p.child_title_ids.len() <= 1 {
+        score += 20;
+    }
+    let lower = p.title.to_ascii_lowercase();
+    if !lower.contains("battlemode") && !lower.contains("+ launcher") {
+        score += 15;
+    }
+    if p.package_family_name.is_some() {
+        score += 5;
+    }
+    if p.cover_url.is_some() {
+        score += 2;
+    }
+    score
+}
+
+fn merge_secondary_xbox_product(
+    primary: &mut XboxAsyncCacheProduct,
+    secondary: XboxAsyncCacheProduct,
+) {
+    if primary.entitlement_type != EntitlementType::OwnedPermanent
+        && secondary.entitlement_type == EntitlementType::OwnedPermanent
+    {
+        primary.entitlement_type = EntitlementType::OwnedPermanent;
+    }
+    if primary.package_family_name.is_none() {
+        primary.package_family_name = secondary.package_family_name;
+    }
+    if primary.cover_url.is_none() {
+        primary.cover_url = secondary.cover_url;
+    }
+    if primary.banner_url.is_none() {
+        primary.banner_url = secondary.banner_url;
+    }
+    if primary.description.is_none() {
+        primary.description = secondary.description;
+    }
+    if primary.developer.is_none() {
+        primary.developer = secondary.developer;
+    }
+    if primary.publisher.is_none() {
+        primary.publisher = secondary.publisher;
+    }
+    if primary.release_date.is_none() {
+        primary.release_date = secondary.release_date;
+    }
+    if primary.genres.is_empty() {
+        primary.genres = secondary.genres;
     }
 }
 
@@ -897,6 +1479,7 @@ mod tests {
             version: Some("2701.1001.24.0".into()),
             xbox_games_dirs: vec![xg_root],
             package_family_by_identity: pfn_map,
+            async_cache_db_path: None,
             galaxy_db_path: None,
             galaxy_webcache_root: None,
         });
@@ -935,5 +1518,205 @@ mod tests {
                 .as_deref(),
             Some("Microsoft.4297127D64EC6_8wekyb3d8bbwe")
         );
+    }
+
+    #[tokio::test]
+    async fn separates_owned_xbox_games_from_former_gamepass_history()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let tmp = TempDir::new()?;
+
+        // 1. Build synthetic AsyncCache.db with 1 permanently owned game, 1 active pass game, 1 DLC (ignored), and 1 expired/null entry
+        let async_db_path = tmp.path().join("AsyncCache.db");
+        let async_opts = SqliteConnectOptions::new()
+            .filename(&async_db_path)
+            .create_if_missing(true);
+        let async_pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(async_opts)
+            .await?;
+        sqlx::query(
+            "CREATE TABLE AsyncCache (scope TEXT, scopeVersion INTEGER, key TEXT, value TEXT)",
+        )
+        .execute(&async_pool)
+        .await?;
+
+        let entitlement_json = serde_json::json!({
+            "9N26X2PMTWBT": {
+                "type": 2,
+                "data": { "productId": "9N26X2PMTWBT", "status": "Active", "isTrial": false, "isSatisfiedByPass": false }
+            },
+            "9P8M6BX9WKVS": {
+                "type": 2,
+                "data": { "productId": "9P8M6BX9WKVS", "status": "Active", "isTrial": false, "isSatisfiedByPass": false }
+            },
+            "9P5JQ1XPRGN6": {
+                "type": 2,
+                "data": { "productId": "9P5JQ1XPRGN6", "status": "Active", "isTrial": false, "isSatisfiedByPass": false }
+            },
+            "9ACTIVEPASS01": {
+                "type": 2,
+                "data": { "productId": "9ACTIVEPASS01", "status": "Active", "isTrial": false, "isSatisfiedByPass": true }
+            },
+            "9EXPIREDGP01": {
+                "type": 2,
+                "data": null
+            }
+        })
+        .to_string();
+
+        sqlx::query("INSERT INTO AsyncCache VALUES ('entitlement_data', 1, 'default', ?1)")
+            .bind(&entitlement_json)
+            .execute(&async_pool)
+            .await?;
+
+        let wolf_summary = serde_json::json!({
+            "type": 2,
+            "data": {
+                "productKind": "GAME",
+                "title": "Wolfenstein II: The New Colossus",
+                "developer": "MachineGames",
+                "publisher": "Bethesda Softworks",
+                "releaseDate": "2019-06-07T00:00:00Z",
+                "categories": ["Jogos de tiros"],
+                "alternateIds": [{"idType": "XBOXTITLEID", "id": "2008811924"}],
+                "artwork": [
+                    {"purpose": "POSTER", "uri": "https://store-images.s-microsoft.com/image/apps.16870.poster"},
+                    {"purpose": "SUPERHEROART", "uri": "https://store-images.s-microsoft.com/image/apps.3811.hero"}
+                ]
+            }
+        })
+        .to_string();
+        let wolf_bundle = serde_json::json!({
+            "type": 2,
+            "data": {
+                "productKind": "GAME",
+                "title": "Wolfenstein II: Deluxe Edition",
+                "alternateIds": [{"idType": "CHILDXBOXTITLEIDS", "id": "2008811924"}]
+            }
+        })
+        .to_string();
+        let dlc_summary = serde_json::json!({
+            "type": 2,
+            "data": {
+                "productKind": "DURABLE",
+                "title": "Some DLC Pack",
+                "alternateIds": [{"idType": "XBOXTITLEID", "id": "1720633196"}]
+            }
+        })
+        .to_string();
+        let active_pass_summary = serde_json::json!({
+            "type": 2,
+            "data": {
+                "productKind": "GAME",
+                "title": "Forza Horizon Active Pass",
+                "alternateIds": [{"idType": "XBOXTITLEID", "id": "555000111"}]
+            }
+        })
+        .to_string();
+
+        for (k, v) in [
+            ("9N26X2PMTWBT", wolf_summary),
+            ("9P8M6BX9WKVS", wolf_bundle),
+            ("9P5JQ1XPRGN6", dlc_summary),
+            ("9ACTIVEPASS01", active_pass_summary),
+        ] {
+            sqlx::query("INSERT INTO AsyncCache VALUES ('product_summary', 1, ?1, ?2)")
+                .bind(k)
+                .bind(v)
+                .execute(&async_pool)
+                .await?;
+        }
+        async_pool.close().await;
+
+        // 2. Build synthetic galaxy-2.0.db with Wolfenstein II (owned, with playtime) + Lies of P (played on Game Pass, NOT owned!)
+        let galaxy_db_path = tmp.path().join("galaxy-2.0.db");
+        let g_opts = SqliteConnectOptions::new()
+            .filename(&galaxy_db_path)
+            .create_if_missing(true);
+        let g_pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(g_opts)
+            .await?;
+        for ddl in [
+            "CREATE TABLE LibraryReleases (releaseKey TEXT)",
+            "CREATE TABLE ReleaseProperties (releaseKey TEXT, isDlc INTEGER, isVisibleInLibrary INTEGER)",
+            "CREATE TABLE GamePieceTypes (id INTEGER PRIMARY KEY, type TEXT)",
+            "CREATE TABLE GamePieces (releaseKey TEXT, gamePieceTypeId INTEGER, value TEXT)",
+            "CREATE TABLE GameTimes (releaseKey TEXT, minutesInGame INTEGER)",
+            "CREATE TABLE LastPlayedDates (releaseKey TEXT, lastPlayedDate TEXT)",
+        ] {
+            sqlx::query(ddl).execute(&g_pool).await?;
+        }
+        sqlx::query("INSERT INTO GamePieceTypes VALUES (1, 'title')")
+            .execute(&g_pool)
+            .await?;
+        sqlx::query(
+            "INSERT INTO LibraryReleases VALUES ('xboxone_2008811924'), ('xboxone_999888777')",
+        )
+        .execute(&g_pool)
+        .await?;
+        sqlx::query(
+            r#"INSERT INTO GamePieces VALUES
+            ('xboxone_2008811924', 1, '{"title":"Wolfenstein II: The New Colossus"}'),
+            ('xboxone_999888777', 1, '{"title":"Lies of P"}')"#,
+        )
+        .execute(&g_pool)
+        .await?;
+        sqlx::query(
+            "INSERT INTO GameTimes VALUES ('xboxone_2008811924', 120), ('xboxone_999888777', 900)",
+        )
+        .execute(&g_pool)
+        .await?;
+        g_pool.close().await;
+
+        let provider = XboxProvider::with_override_for_tests(XboxEnvironmentOverride {
+            detected: true,
+            version: Some("2701.1001.24.0".into()),
+            xbox_games_dirs: vec![],
+            package_family_by_identity: HashMap::new(),
+            async_cache_db_path: Some(async_db_path),
+            galaxy_db_path: Some(galaxy_db_path),
+            galaxy_webcache_root: None,
+        });
+
+        let ctx = DiscoveryContext::new(CancellationToken::new());
+        let OperationOutcome::Supported(items) = provider.discover_installations(&ctx).await?
+        else {
+            return Err("expected supported Xbox outcome".into());
+        };
+
+        // Bundle & DLC filtered out; 3 unique games remain: Wolfenstein II (Owned), Forza Active Pass (Subscription), Lies of P (FormerSubscription)
+        assert_eq!(items.len(), 3);
+
+        let wolf = items
+            .iter()
+            .find(|g| g.external_id == "2008811924")
+            .ok_or("Wolfenstein II missing")?;
+        assert_eq!(wolf.entitlement_type, EntitlementType::OwnedPermanent);
+        assert_eq!(wolf.playtime_seconds, Some(120 * 60));
+        assert!(
+            wolf.source_metadata_json
+                .contains("store-images.s-microsoft.com")
+        );
+        assert!(wolf.source_metadata_json.contains("9N26X2PMTWBT"));
+
+        let active_pass = items
+            .iter()
+            .find(|g| g.external_id == "555000111")
+            .ok_or("Active pass game missing")?;
+        assert_eq!(active_pass.entitlement_type, EntitlementType::Subscription);
+
+        let lies_of_p = items
+            .iter()
+            .find(|g| g.external_id == "999888777")
+            .ok_or("Lies of P missing")?;
+        assert_eq!(
+            lies_of_p.entitlement_type,
+            EntitlementType::FormerSubscription
+        );
+        assert_eq!(lies_of_p.playtime_seconds, Some(900 * 60));
+        assert!(lies_of_p.source_metadata_json.contains("former_gamepass"));
+
+        Ok(())
     }
 }

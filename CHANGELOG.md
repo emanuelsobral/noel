@@ -4,6 +4,16 @@ Todas as alterações relevantes do **NEXUS Gaming Hub** serão registradas nest
 
 ---
 
+## [0.7.1-phase2f] — 2026-12-01
+
+### Melhorado (Xbox / Microsoft Store — Separação Adquiridos vs Histórico Game Pass)
+- **Leitura Somente Leitura do `AsyncCache.db` do Xbox App (`crates/nexus-providers/src/xbox/mod.rs`):** cópia temporária segura de `%LOCALAPPDATA%\Packages\Microsoft.GamingApp_8wekyb3d8bbwe\LocalState\AsyncCache.db` lendo exclusivamente os escopos não sensíveis `entitlement_data` e `product_summary`, filtrando DLCs (`productKind != "GAME"`) e deduplicando bundles redundantes por `XBOXTITLEID`.
+- **Separação Estrita `OwnedPermanent` vs `FormerSubscription` (`nexus-domain` + `nexus-database` + `LibraryPage.tsx`):** novo tipo `EntitlementType::FormerSubscription`, filtro `former_subscription_only` em `LibraryFilter` e exclusão automática de ex-Game Pass da biblioteca principal, da Home e dos contadores de provedores. Adicionado botão/filtro **"Histórico Game Pass"** na Biblioteca e selos âmbar `Ex-Game Pass` / `Jogado no Game Pass (não adquirido)` nos cards e na página de detalhes.
+- **Capas e Banners Oficiais Microsoft Store (`validation.rs` + `artwork.rs`):** validador `validate_xbox_artwork_url` (`store-images.s-microsoft.com`) e `auto_fill_xbox_official_covers()` em segundo plano para jogos Xbox adquiridos.
+- **Validação Real (2026-12-01):** `46/46` testes Rust + `2/2` Vitest + `integration_phase2f` real confirmando **`15` jogos adquiridos Xbox** (`1` instalado + `14` adquiridos com `StoreId` e artes oficiais) estritamente separados de **`61` jogos do Histórico Game Pass** (`325 ms`, idempotência validada).
+
+---
+
 ## [0.7.0-phase2f] — 2026-12-01
 
 ### Adicionado (Fase 2F — Xbox / Microsoft Store · Encerramento Completo da Fase 2)

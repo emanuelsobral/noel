@@ -670,11 +670,18 @@ export function GameDetailPage() {
     null;
 
   const canLaunch = primaryInstall?.install_state === 'installed';
+  const hasFormerGamePass = game.provider_games.some(
+    (pg) => pg.entitlement_type === 'former_subscription',
+  );
+  const ownedUninstalledProviders = game.provider_games.filter(
+    (pg) =>
+      pg.entitlement_type !== 'former_subscription' &&
+      ['steam', 'gog', 'epic', 'ubisoft', 'ea', 'xbox'].includes(pg.provider_id),
+  );
   const primaryUninstalledProvider = !canLaunch
-    ? (game.provider_games.find((pg) => pg.provider_id === game.preferred_provider_id) ??
-      game.provider_games.find((pg) =>
-        ['steam', 'gog', 'epic', 'ubisoft', 'ea', 'xbox'].includes(pg.provider_id),
-      ))
+    ? (ownedUninstalledProviders.find((pg) => pg.provider_id === game.preferred_provider_id) ??
+      ownedUninstalledProviders[0] ??
+      null)
     : null;
 
   const handleSaveNotes = () => {
@@ -764,6 +771,11 @@ export function GameDetailPage() {
                     ? INSTALL_STATE_LABELS[primaryInstall.install_state]
                     : 'Não instalado'}
                 </span>
+                {hasFormerGamePass && (
+                  <span className="rounded border border-[#F5B749]/40 bg-[#F5B749]/15 px-2 py-0.5 text-[11px] font-medium text-[#F5B749]">
+                    Jogado no Game Pass (não adquirido)
+                  </span>
+                )}
                 {primaryInstall?.volume_root && (
                   <span className="inline-flex items-center gap-1 rounded border border-[#2FD187]/40 bg-[#2FD187]/10 px-2 py-0.5 font-semibold text-[#2FD187]">
                     <HardDrive className="h-3 w-3" />

@@ -1654,7 +1654,13 @@ impl NexusDatabase {
                     WHEN 'incomplete' THEN 2
                     WHEN 'missing_volume' THEN 1
                     ELSE 0
-                END) AS install_rank
+                END) AS install_rank,
+                CASE
+                    WHEN COUNT(pg.id) > 0
+                        AND SUM(CASE WHEN pg.entitlement_type != 'former_subscription' THEN 1 ELSE 0 END) = 0
+                    THEN 1
+                    ELSE 0
+                END AS is_former_subscription
             FROM games g
             LEFT JOIN provider_games pg ON pg.game_id = g.id
             LEFT JOIN installations i ON i.provider_game_id = pg.id
@@ -1672,14 +1678,37 @@ impl NexusDatabase {
             qb.push(" AND g.backlog_status = ")
                 .push_bind(status.as_str());
         }
-        if let Some(ref provider_id) = filter.provider_id
-            && !provider_id.trim().is_empty()
-        {
-            qb.push(
-                " AND EXISTS (SELECT 1 FROM provider_games pgf WHERE pgf.game_id = g.id AND pgf.provider_id = ",
-            )
-            .push_bind(provider_id.trim())
-            .push(")");
+        if filter.former_subscription_only {
+            if let Some(ref provider_id) = filter.provider_id
+                && !provider_id.trim().is_empty()
+            {
+                qb.push(
+                    " AND EXISTS (SELECT 1 FROM provider_games pgfs WHERE pgfs.game_id = g.id AND pgfs.provider_id = ",
+                )
+                .push_bind(provider_id.trim())
+                .push(" AND pgfs.entitlement_type = 'former_subscription')");
+            } else {
+                qb.push(
+                    " AND EXISTS (SELECT 1 FROM provider_games pgfs WHERE pgfs.game_id = g.id AND pgfs.entitlement_type = 'former_subscription')",
+                );
+            }
+        } else {
+            if let Some(ref provider_id) = filter.provider_id
+                && !provider_id.trim().is_empty()
+            {
+                qb.push(
+                    " AND EXISTS (SELECT 1 FROM provider_games pgf WHERE pgf.game_id = g.id AND pgf.provider_id = ",
+                )
+                .push_bind(provider_id.trim());
+                if !filter.include_former_subscriptions {
+                    qb.push(" AND pgf.entitlement_type != 'former_subscription'");
+                }
+                qb.push(")");
+            } else if !filter.include_former_subscriptions {
+                qb.push(
+                    " AND EXISTS (SELECT 1 FROM provider_games pgown WHERE pgown.game_id = g.id AND pgown.entitlement_type != 'former_subscription')",
+                );
+            }
         }
         if !filter.exclude_providers.is_empty() {
             let valid_exclusions: Vec<&str> = filter
@@ -1696,7 +1725,13 @@ impl NexusDatabase {
                 for ex in valid_exclusions {
                     separated.push_bind(ex);
                 }
-                qb.push("))");
+                qb.push(")");
+                if filter.former_subscription_only {
+                    qb.push(" AND pge.entitlement_type = 'former_subscription'");
+                } else if !filter.include_former_subscriptions {
+                    qb.push(" AND pge.entitlement_type != 'former_subscription'");
+                }
+                qb.push(")");
             }
         }
         if filter.installed_only {
@@ -1810,6 +1845,7 @@ impl NexusDatabase {
             icon_cache_path: row.try_get("icon_cache_path")?,
             total_playtime_seconds: row.try_get("total_playtime_seconds")?,
             last_played_at,
+            is_former_subscription: row.try_get::<i64, _>("is_former_subscription")? != 0,
         })
     }
 
@@ -1893,11 +1929,22 @@ impl NexusDatabase {
                     WHEN 'incomplete' THEN 2
                     WHEN 'missing_volume' THEN 1
                     ELSE 0
-                END) AS install_rank
+                END) AS install_rank,
+                CASE
+                    WHEN COUNT(pg.id) > 0
+                        AND SUM(CASE WHEN pg.entitlement_type != 'former_subscription' THEN 1 ELSE 0 END) = 0
+                    THEN 1
+                    ELSE 0
+                END AS is_former_subscription
             FROM games g
             LEFT JOIN provider_games pg ON pg.game_id = g.id
             LEFT JOIN installations i ON i.provider_game_id = pg.id
             WHERE g.is_hidden = 0
+              AND EXISTS (
+                SELECT 1 FROM provider_games pgown
+                WHERE pgown.game_id = g.id
+                  AND pgown.entitlement_type != 'former_subscription'
+              )
             GROUP BY g.id
             ORDER BY g.created_at DESC
             LIMIT 12
@@ -1920,6 +1967,7 @@ impl NexusDatabase {
             FROM provider_games pg
             JOIN games g ON g.id = pg.game_id AND g.is_hidden = 0
             LEFT JOIN installations i ON i.provider_game_id = pg.id
+            WHERE pg.entitlement_type != 'former_subscription'
             GROUP BY pg.provider_id
             ORDER BY installed DESC, total DESC
             "#,
@@ -2328,15 +2376,20 @@ impl NexusDatabase {
         self.get_game_detail(game_id).await
     }
 
-    /// Lists visible games missing at least a cover (or banner/logo when requested).
+    /// Lists visible owned/active games missing at least a cover (or banner/logo when requested).
     pub async fn list_games_missing_artwork(&self) -> Result<Vec<(Uuid, String)>, DatabaseError> {
         let rows = sqlx::query(
             r#"
-            SELECT id, canonical_title
-            FROM games
-            WHERE is_hidden = 0
-              AND (cover_cache_path IS NULL OR banner_cache_path IS NULL)
-            ORDER BY sort_title ASC
+            SELECT g.id, g.canonical_title
+            FROM games g
+            WHERE g.is_hidden = 0
+              AND (g.cover_cache_path IS NULL OR g.banner_cache_path IS NULL)
+              AND EXISTS (
+                SELECT 1 FROM provider_games pg
+                WHERE pg.game_id = g.id
+                  AND pg.entitlement_type != 'former_subscription'
+              )
+            ORDER BY g.sort_title ASC
             "#,
         )
         .fetch_all(&self.pool)
@@ -2357,7 +2410,7 @@ impl NexusDatabase {
             r#"
             SELECT
                 p.*,
-                (SELECT COUNT(DISTINCT pg.id) FROM provider_games pg WHERE pg.provider_id = p.id) AS total_games,
+                (SELECT COUNT(DISTINCT pg.id) FROM provider_games pg WHERE pg.provider_id = p.id AND pg.entitlement_type != 'former_subscription') AS total_games,
                 (SELECT COUNT(DISTINCT pg.id)
                  FROM provider_games pg
                  JOIN installations i ON i.provider_game_id = pg.id

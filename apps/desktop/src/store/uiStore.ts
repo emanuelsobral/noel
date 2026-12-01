@@ -33,6 +33,7 @@ interface UiState {
   installFilter: InstallFilterMode;
   favoritesOnly: boolean;
   includeHidden: boolean;
+  formerGamePassOnly: boolean;
   sort: LibrarySort;
   manualModalOpen: boolean;
   editingManualGame: GameDetail | null;
@@ -52,6 +53,7 @@ interface UiState {
   setInstallFilter: (mode: InstallFilterMode) => void;
   setFavoritesOnly: (value: boolean) => void;
   setIncludeHidden: (value: boolean) => void;
+  setFormerGamePassOnly: (value: boolean) => void;
   setSort: (sort: LibrarySort) => void;
   resetFilters: () => void;
   setManualModalOpen: (open: boolean) => void;
@@ -74,6 +76,7 @@ export const useUiStore = create<UiState>((set) => ({
   installFilter: 'all',
   favoritesOnly: false,
   includeHidden: false,
+  formerGamePassOnly: false,
   sort: 'title_asc',
   manualModalOpen: false,
   editingManualGame: null,
@@ -93,6 +96,7 @@ export const useUiStore = create<UiState>((set) => ({
   setInstallFilter: (installFilter) => set({ installFilter }),
   setFavoritesOnly: (favoritesOnly) => set({ favoritesOnly }),
   setIncludeHidden: (includeHidden) => set({ includeHidden }),
+  setFormerGamePassOnly: (formerGamePassOnly) => set({ formerGamePassOnly }),
   setSort: (sort) => set({ sort }),
   resetFilters: () =>
     set({
@@ -103,6 +107,7 @@ export const useUiStore = create<UiState>((set) => ({
       installFilter: 'all',
       favoritesOnly: false,
       includeHidden: false,
+      formerGamePassOnly: false,
     }),
   setManualModalOpen: (manualModalOpen) =>
     set((s) => ({

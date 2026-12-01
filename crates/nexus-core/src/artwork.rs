@@ -7,7 +7,7 @@ use nexus_domain::{
     ArtworkKind, BatchArtworkProgressEvent, BatchArtworkSummary, GameDetail, MAX_ARTWORK_BYTES,
     SteamGridDbAsset, SteamGridDbGame, SteamGridDbStatus, detect_valid_image_extension,
     validate_amazon_artwork_url, validate_epic_artwork_url, validate_steamgriddb_asset_url,
-    validate_ubisoft_artwork_url,
+    validate_ubisoft_artwork_url, validate_xbox_artwork_url,
 };
 use reqwest::Client;
 use serde::Deserialize;
@@ -1185,6 +1185,128 @@ impl ArtworkService {
             info!(
                 updated,
                 "Capas e banners oficiais do Ubisoft Connect cacheados localmente em segundo plano"
+            );
+        }
+        updated
+    }
+
+    /// Background helper that caches official Xbox / Microsoft Store covers (`POSTER`/`BOXART`)
+    /// and banners (`SUPERHEROART`/`TITLEDHEROART`) from `store-images.s-microsoft.com` without
+    /// requiring any API key and without overwriting existing or user-locked artwork.
+    pub async fn auto_fill_xbox_official_covers(&self) -> usize {
+        let Ok(cards) = self
+            .db
+            .list_games(&nexus_domain::LibraryFilter {
+                provider_id: Some("xbox".into()),
+                include_hidden: true,
+                ..Default::default()
+            })
+            .await
+        else {
+            return 0;
+        };
+
+        let missing_ids: Vec<Uuid> = cards
+            .into_iter()
+            .filter(|c| c.cover_cache_path.is_none() || c.banner_cache_path.is_none())
+            .map(|c| c.id)
+            .collect();
+
+        if missing_ids.is_empty() {
+            return 0;
+        }
+
+        let semaphore = Arc::new(tokio::sync::Semaphore::new(6));
+        let mut handles = Vec::with_capacity(missing_ids.len());
+
+        for game_id in missing_ids {
+            let sem = Arc::clone(&semaphore);
+            let svc = self.clone();
+            handles.push(tokio::spawn(async move {
+                let Ok(_permit) = sem.acquire().await else {
+                    return false;
+                };
+                let Ok(detail) = svc.db.get_game_detail(game_id).await else {
+                    return false;
+                };
+                let meta: Option<serde_json::Value> = svc
+                    .db
+                    .get_provider_metadata_json(game_id, "xbox")
+                    .await
+                    .ok()
+                    .flatten()
+                    .and_then(|raw| serde_json::from_str(&raw).ok());
+                let Some(meta) = meta else {
+                    return false;
+                };
+
+                let mut any_saved = false;
+                for (kind, field, meta_key) in [
+                    (ArtworkKind::Cover, "cover_cache_path", "xbox_cover_url"),
+                    (ArtworkKind::Banner, "banner_cache_path", "xbox_banner_url"),
+                ] {
+                    let already_set = match kind {
+                        ArtworkKind::Cover => detail.cover_cache_path.is_some(),
+                        ArtworkKind::Banner => detail.banner_cache_path.is_some(),
+                        _ => true,
+                    };
+                    if already_set || detail.locked_fields.iter().any(|f| f == field) {
+                        continue;
+                    }
+                    let Some(url) = meta.get(meta_key).and_then(|u| u.as_str()) else {
+                        continue;
+                    };
+                    let Ok(validated_url) = validate_xbox_artwork_url(url) else {
+                        continue;
+                    };
+                    let Ok(Ok(resp)) = tokio::time::timeout(
+                        Duration::from_secs(12),
+                        svc.http.get(&validated_url).send(),
+                    )
+                    .await
+                    else {
+                        continue;
+                    };
+                    if !resp.status().is_success() {
+                        continue;
+                    }
+                    if let Some(len) = resp.content_length()
+                        && len > MAX_ARTWORK_BYTES_U64
+                    {
+                        continue;
+                    }
+                    let Ok(Ok(bytes)) =
+                        tokio::time::timeout(Duration::from_secs(15), resp.bytes()).await
+                    else {
+                        continue;
+                    };
+                    let Ok(dest) = svc.save_validated_bytes(game_id, kind, &bytes) else {
+                        continue;
+                    };
+                    let dest_str = dest.to_string_lossy().to_string();
+                    if svc
+                        .db
+                        .set_game_artwork(game_id, kind, Some(&dest_str), false)
+                        .await
+                        .is_ok()
+                    {
+                        any_saved = true;
+                    }
+                }
+                any_saved
+            }));
+        }
+
+        let mut updated = 0usize;
+        for h in handles {
+            if h.await.unwrap_or(false) {
+                updated += 1;
+            }
+        }
+        if updated > 0 {
+            info!(
+                updated,
+                "Capas e banners oficiais do Xbox / Microsoft Store cacheados localmente em segundo plano"
             );
         }
         updated

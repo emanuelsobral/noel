@@ -49,9 +49,52 @@ async fn validates_real_phase2f_xbox_installed_and_full_library()
         "expected at least 1 installed Xbox game (Minecraft Launcher)"
     );
     assert!(
-        xbox.total_games_count >= 60,
-        "expected full Xbox library from local cache (>= 60), got {}",
+        xbox.total_games_count >= 10 && xbox.total_games_count < 40,
+        "expected owned Xbox library (separated from former Game Pass), got {}",
         xbox.total_games_count
+    );
+
+    let owned_xbox = core
+        .list_games(&LibraryFilter {
+            provider_id: Some("xbox".into()),
+            ..Default::default()
+        })
+        .await?;
+    println!("XBOX_OWNED count={}:", owned_xbox.len());
+    for g in &owned_xbox {
+        println!(
+            "  [OWNED] {} (installed={}, former_sub={})",
+            g.canonical_title, g.is_installed, g.is_former_subscription
+        );
+        assert!(
+            !g.is_former_subscription,
+            "owned Xbox filter must not include former Game Pass games"
+        );
+    }
+    assert_eq!(owned_xbox.len() as i64, xbox.total_games_count);
+
+    let former_gamepass = core
+        .list_games(&LibraryFilter {
+            provider_id: Some("xbox".into()),
+            former_subscription_only: true,
+            ..Default::default()
+        })
+        .await?;
+    println!("XBOX_FORMER_GAMEPASS count={}", former_gamepass.len());
+    for g in former_gamepass.iter().take(8) {
+        println!(
+            "  [EX-GAMEPASS] {} (playtime={}s, former_sub={})",
+            g.canonical_title, g.total_playtime_seconds, g.is_former_subscription
+        );
+    }
+    assert!(
+        former_gamepass.len() >= 40,
+        "expected separated former Game Pass history (>= 40), got {}",
+        former_gamepass.len()
+    );
+    assert!(
+        former_gamepass.iter().all(|g| g.is_former_subscription),
+        "all former Game Pass entries should be flagged as is_former_subscription"
     );
 
     let installed = core

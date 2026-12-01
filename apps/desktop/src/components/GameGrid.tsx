@@ -138,6 +138,11 @@ export function GameGrid({
                   <span className="truncate text-sm font-medium text-[#EEF2FA]">
                     {game.canonical_title}
                   </span>
+                  {game.is_former_subscription && (
+                    <span className="shrink-0 rounded border border-[#F5B749]/40 bg-[#F5B749]/15 px-1.5 py-0.5 text-[10px] font-medium text-[#F5B749]">
+                      Ex-Game Pass
+                    </span>
+                  )}
                 </button>
 
                 <div className="flex shrink-0 items-center gap-5 text-xs text-[#94A0B8]">
@@ -338,6 +343,15 @@ export function GameGrid({
                         >
                           <HardDrive className="h-2.5 w-2.5" />
                           {game.volume_root.replace(/\\+$/, '')}
+                        </span>
+                      )}
+
+                      {!game.is_installed && game.is_former_subscription && (
+                        <span
+                          title="Jogado anteriormente no Xbox Game Pass (não adquirido)"
+                          className="pointer-events-none absolute bottom-2.5 left-2.5 inline-flex items-center rounded-md border border-[#F5B749]/45 bg-[#090B10]/85 px-1.5 py-0.5 text-[10px] font-semibold text-[#F5B749] backdrop-blur-sm"
+                        >
+                          Ex-Game Pass
                         </span>
                       )}
 

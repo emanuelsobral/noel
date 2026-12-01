@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   EyeOff,
   HardDrive,
+  History,
   LayoutGrid,
   List,
   Plus,
@@ -67,6 +68,8 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
   const setFavoritesOnly = useUiStore((s) => s.setFavoritesOnly);
   const includeHidden = useUiStore((s) => s.includeHidden);
   const setIncludeHidden = useUiStore((s) => s.setIncludeHidden);
+  const formerGamePassOnly = useUiStore((s) => s.formerGamePassOnly);
+  const setFormerGamePassOnly = useUiStore((s) => s.setFormerGamePassOnly);
   const sort = useUiStore((s) => s.sort);
   const setSort = useUiStore((s) => s.setSort);
   const resetFilters = useUiStore((s) => s.resetFilters);
@@ -82,10 +85,12 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
       provider_id: providerFilter,
       // Hydra and GameWave live in their own dedicated tabs so they don't clutter main Library
       exclude_providers: providerFilter ? [] : ['hydra', 'gamewave'],
-      installed_only: installedOnly || installFilter === 'installed',
-      not_installed_only: !installedOnly && installFilter === 'not_installed',
+      installed_only: !formerGamePassOnly && (installedOnly || installFilter === 'installed'),
+      not_installed_only:
+        !formerGamePassOnly && !installedOnly && installFilter === 'not_installed',
       favorites_only: favoritesOnly,
       include_hidden: includeHidden,
+      former_subscription_only: !installedOnly && formerGamePassOnly,
       backlog_status: backlogFilter,
       volume_root: volumeFilter,
       sort,
@@ -97,6 +102,7 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
       installFilter,
       favoritesOnly,
       includeHidden,
+      formerGamePassOnly,
       backlogFilter,
       volumeFilter,
       sort,
@@ -253,7 +259,8 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
       backlogFilter ||
       (!installedOnly && installFilter !== 'all') ||
       favoritesOnly ||
-      includeHidden,
+      includeHidden ||
+      (!installedOnly && formerGamePassOnly),
   );
 
   const games = gamesQuery.data ?? [];
@@ -270,7 +277,11 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
             className="text-xl font-semibold tracking-tight text-[#EEF2FA]"
             style={{ fontFamily: 'var(--font-display)' }}
           >
-            {installedOnly ? 'Jogos instalados' : 'Biblioteca'}
+            {installedOnly
+              ? 'Jogos instalados'
+              : formerGamePassOnly
+                ? 'Histórico Game Pass'
+                : 'Biblioteca'}
           </h1>
           <span className="tabular-nums text-xs text-[#94A0B8]">
             {gamesQuery.isLoading ? 'Carregando...' : `${games.length} jogos`}
@@ -361,6 +372,23 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
             Ocultos
           </button>
 
+          {!installedOnly && (
+            <button
+              type="button"
+              aria-pressed={formerGamePassOnly}
+              onClick={() => setFormerGamePassOnly(!formerGamePassOnly)}
+              title="Jogos jogados anteriormente no Xbox Game Pass que não pertencem à sua biblioteca adquirida"
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                formerGamePassOnly
+                  ? 'border-[#F5B749]/60 bg-[#F5B749]/15 text-[#F5B749]'
+                  : 'border-[#232B3D] bg-[#11151E] text-[#94A0B8] hover:text-[#EEF2FA]'
+              }`}
+            >
+              <History className="h-3.5 w-3.5" />
+              Histórico Game Pass
+            </button>
+          )}
+
           {sgdbStatusQuery.data?.configured && missingCoverCount > 0 && (
             <button
               type="button"
@@ -431,6 +459,22 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
           )}
         </div>
       </div>
+
+      {!installedOnly && formerGamePassOnly && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#F5B749]/25 bg-[#F5B749]/8 px-6 py-2 text-xs text-[#F5D08A]">
+          <span>
+            Exibindo jogos jogados anteriormente via <strong>Xbox Game Pass</strong> que não
+            pertencem mais à sua biblioteca adquirida. Eles ficam separados da biblioteca principal.
+          </span>
+          <button
+            type="button"
+            onClick={() => setFormerGamePassOnly(false)}
+            className="font-semibold text-[#F5B749] hover:underline"
+          >
+            Voltar à biblioteca adquirida
+          </button>
+        </div>
+      )}
 
       {storageQuery.data && storageQuery.data.volumes.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#232B3D]/70 bg-[#0B0E15] px-6 py-2">
