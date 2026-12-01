@@ -246,10 +246,12 @@ async fn discover_single_provider(
         Ok(Ok(OperationOutcome::Supported(items))) => {
             let mut persisted = 0usize;
             let mut last_persist_err: Option<String> = None;
+            let mut active_external_ids: Vec<String> = Vec::with_capacity(items.len());
             for item in items {
                 if cancel.is_cancelled() {
                     break;
                 }
+                active_external_ids.push(item.external_id.clone());
                 match db.upsert_discovered_installation(&item).await {
                     Ok(_) => persisted += 1,
                     Err(err) => {
@@ -263,6 +265,12 @@ async fn discover_single_provider(
                         last_persist_err = Some(safe_err);
                     }
                 }
+            }
+            // Keep Hydra tab strictly synchronized with active Hydra library entries
+            if provider_id == "hydra" && !cancel.is_cancelled() && last_persist_err.is_none() {
+                let _ = db
+                    .prune_stale_provider_games("hydra", &active_external_ids)
+                    .await;
             }
             let _ = db
                 .mark_provider_synced(&provider_id, last_persist_err.as_deref())

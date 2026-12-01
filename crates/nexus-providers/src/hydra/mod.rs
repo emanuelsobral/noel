@@ -1,3 +1,5 @@
+pub mod leveldb;
+
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -9,12 +11,29 @@ use nexus_domain::{
     LaunchTargetKind, ProviderCapability, ProviderCategory, ProviderDescriptor, ValidationStatus,
     extract_volume_root, normalize_windows_path, validate_executable_path, validate_launch_args,
 };
+use serde::Deserialize;
 use sqlx::Row;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use tempfile::TempDir;
 use tracing::{debug, warn};
 
 use crate::{DiscoveryContext, GameProvider, OperationOutcome, ProviderError};
+
+/// Minimal read-only projection of a Hydra 4.x LevelDB `!games!*` entry.
+/// Explicitly omits download sources, repacks, magnets, torrents, and auth credentials.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Hydra4GameRecord {
+    title: Option<String>,
+    object_id: Option<String>,
+    shop: Option<String>,
+    executable_path: Option<String>,
+    is_deleted: Option<bool>,
+    play_time_in_milliseconds: Option<f64>,
+    last_time_played: Option<String>,
+    file_size: Option<i64>,
+    launch_options: Option<String>,
+}
 
 /// Ignored non-game helper executables when scanning a local Hydra games folder.
 const IGNORED_EXE_SUBSTRINGS: &[&str] = &[
@@ -34,13 +53,16 @@ const IGNORED_EXE_SUBSTRINGS: &[&str] = &[
 #[derive(Debug, Clone, Default)]
 pub struct HydraEnvironmentOverride {
     pub client_exe_path: Option<PathBuf>,
+    pub leveldb_dir: Option<PathBuf>,
     pub hydra_db_path: Option<PathBuf>,
     pub extra_games_dir: Option<PathBuf>,
 }
 
 /// Read-only local organization adapter for Hydra Launcher.
-/// Strictly ethical scope: indexes ONLY locally registered games and validated local executables
-/// (`EntitlementType::LocalUnmanaged`). Never reads download sources, magnets, repacks, or auth tokens.
+/// Supports Hydra 4.x LevelDB (`%APPDATA%\hydralauncher\hydra-db`, authoritative when present)
+/// with automatic fallback to legacy Hydra SQLite (`%APPDATA%\hydra\hydra.db`).
+/// Strictly ethical scope: indexes ONLY active locally registered games (`EntitlementType::LocalUnmanaged`).
+/// Never reads download sources, magnets, repacks, or auth tokens.
 #[derive(Debug, Default)]
 pub struct HydraProvider {
     override_env: Option<HydraEnvironmentOverride>,
@@ -57,9 +79,17 @@ impl HydraProvider {
         }
     }
 
-    fn resolve_paths(&self) -> (ClientDetection, Option<PathBuf>, Option<PathBuf>) {
+    fn resolve_paths(
+        &self,
+    ) -> (
+        ClientDetection,
+        Option<PathBuf>,
+        Option<PathBuf>,
+        Option<PathBuf>,
+    ) {
         if let Some(ref ov) = self.override_env {
             let detected = ov.client_exe_path.is_some()
+                || ov.leveldb_dir.is_some()
                 || ov.hydra_db_path.is_some()
                 || ov.extra_games_dir.is_some();
             return (
@@ -73,6 +103,7 @@ impl HydraProvider {
                     detection_source: detected.then(|| "test_override".to_string()),
                     notes: None,
                 },
+                ov.leveldb_dir.clone(),
                 ov.hydra_db_path.clone(),
                 ov.extra_games_dir.clone(),
             );
@@ -145,10 +176,24 @@ impl HydraProvider {
             }
         }
 
-        let db_path = std::env::var("APPDATA")
+        // Prefer active Hydra 4.x LevelDB (`%APPDATA%\hydralauncher\hydra-db`) over legacy 2025 SQLite
+        let leveldb_dir = std::env::var("APPDATA")
             .ok()
-            .map(|ad| PathBuf::from(ad).join("hydra").join("hydra.db"))
-            .filter(|p| p.is_file());
+            .map(|ad| PathBuf::from(ad).join("hydralauncher").join("hydra-db"))
+            .filter(|p| p.is_dir());
+
+        if leveldb_dir.is_some() {
+            sources.push("leveldb:%APPDATA%\\hydralauncher\\hydra-db".into());
+        }
+
+        let db_path = if leveldb_dir.is_none() {
+            std::env::var("APPDATA")
+                .ok()
+                .map(|ad| PathBuf::from(ad).join("hydra").join("hydra.db"))
+                .filter(|p| p.is_file())
+        } else {
+            None
+        };
 
         if db_path.is_some() {
             sources.push("db:%APPDATA%\\hydra\\hydra.db".into());
@@ -168,7 +213,7 @@ impl HydraProvider {
             }),
         };
 
-        (detection, db_path, None)
+        (detection, leveldb_dir, db_path, None)
     }
 
     fn parse_hydra_timestamp(raw: &str) -> Option<DateTime<Utc>> {
@@ -557,6 +602,157 @@ impl HydraProvider {
 
         Ok(results)
     }
+    fn read_hydra4_leveldb(
+        leveldb_dir: &Path,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<Vec<DiscoveredInstallation>, ProviderError> {
+        let entries =
+            leveldb::read_latest_prefix_values(leveldb_dir, b"!games!").map_err(|source| {
+                ProviderError::Io {
+                    provider: "hydra".into(),
+                    source,
+                }
+            })?;
+
+        let mut results = Vec::new();
+        for (key, raw_bytes) in entries {
+            if cancel.is_cancelled() {
+                return Err(ProviderError::Cancelled {
+                    provider: "hydra".into(),
+                });
+            }
+
+            let Ok(rec) = serde_json::from_slice::<Hydra4GameRecord>(&raw_bytes) else {
+                continue;
+            };
+            if rec.is_deleted.unwrap_or(false) {
+                continue;
+            }
+            let Some(title) = rec
+                .title
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+            else {
+                continue;
+            };
+
+            let key_suffix = key.strip_prefix("!games!").unwrap_or(&key);
+            let ext_id = format!("hydra4-{key_suffix}");
+
+            let valid_exe = rec
+                .executable_path
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .and_then(|p| validate_executable_path(p).ok())
+                .filter(|p| p.is_file());
+
+            let playtime_seconds = rec
+                .play_time_in_milliseconds
+                .filter(|&ms| ms >= 1000.0)
+                .map(|ms| (ms / 1000.0).round() as i64);
+            let last_played_at = rec
+                .last_time_played
+                .as_deref()
+                .and_then(Self::parse_hydra_timestamp);
+            let allowed_args = rec
+                .launch_options
+                .as_deref()
+                .map(|s| s.split_whitespace().map(str::to_string).collect::<Vec<_>>())
+                .and_then(|v| validate_launch_args(&v).ok())
+                .unwrap_or_default();
+
+            let (install_path, volume_root, install_state, launch_target) =
+                if let Some(exe_pb) = valid_exe {
+                    let dir = exe_pb
+                        .parent()
+                        .map(|p| p.to_string_lossy().to_string())
+                        .unwrap_or_default();
+                    let exe_str = exe_pb.to_string_lossy().to_string();
+                    let proc_name = exe_pb
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .map(str::to_string);
+                    (
+                        dir.clone(),
+                        extract_volume_root(&dir),
+                        InstallState::Installed,
+                        DiscoveredLaunchTarget {
+                            target_kind: LaunchTargetKind::ValidatedExecutable,
+                            target_value: exe_str,
+                            working_dir: Some(dir),
+                            allowed_args,
+                            monitor_process_name: proc_name,
+                        },
+                    )
+                } else {
+                    (
+                        String::new(),
+                        None,
+                        InstallState::Uninstalled,
+                        DiscoveredLaunchTarget {
+                            target_kind: LaunchTargetKind::ValidatedExecutable,
+                            target_value: String::new(),
+                            working_dir: None,
+                            allowed_args: vec![],
+                            monitor_process_name: None,
+                        },
+                    )
+                };
+
+            results.push(DiscoveredInstallation {
+                provider_id: "hydra".into(),
+                external_id: ext_id,
+                title,
+                game_kind: GameKind::Portable,
+                commercial_origin: Some("local_unmanaged".into()),
+                entitlement_type: EntitlementType::LocalUnmanaged,
+                install_path,
+                volume_root,
+                size_bytes: rec
+                    .file_size
+                    .filter(|&sz| install_state == InstallState::Installed && sz > 0),
+                install_state,
+                discovery_source: "hydra4_leveldb:!games!".into(),
+                cover_local_path: None,
+                banner_local_path: None,
+                icon_local_path: None,
+                description: None,
+                developer: None,
+                publisher: None,
+                release_date: None,
+                genres: vec![],
+                playtime_seconds,
+                cross_platform_aliases: vec![],
+                last_played_at,
+                launch_target,
+                source_metadata_json: serde_json::json!({
+                    "hydra_key": key_suffix,
+                    "hydra_object_id": rec.object_id,
+                    "hydra_shop": rec.shop,
+                    "entitlement_note": "Organização local autorizada (Hydra 4.x LevelDB — não comprova licença comercial)",
+                })
+                .to_string(),
+            });
+        }
+
+        Ok(results)
+    }
+
+    async fn detect_client_inner(
+        &self,
+        ctx: &DiscoveryContext,
+    ) -> Result<ClientDetection, ProviderError> {
+        if ctx.cancel.is_cancelled() {
+            return Err(ProviderError::Cancelled {
+                provider: "hydra".into(),
+            });
+        }
+        let (det, _, _, _) = self.resolve_paths();
+        Ok(det)
+    }
 }
 
 #[async_trait]
@@ -566,19 +762,19 @@ impl GameProvider for HydraProvider {
             id: "hydra".into(),
             display_name: "Hydra Launcher".into(),
             category: ProviderCategory::Specialized,
-            adapter_version: "0.2.0".into(),
+            adapter_version: "0.3.0".into(),
             implementation_status: ImplementationStatus::Implemented,
             validation_status: ValidationStatus::ValidatedWithRealData,
             capabilities: vec![
                 ProviderCapability {
                     key: CapabilityKey::DetectClient,
                     status: CapabilityStatus::Supported,
-                    notes: Some("Registro Uninstall, executável Hydra.exe e %APPDATA%\\hydra\\hydra.db".into()),
+                    notes: Some("Registro Uninstall, Hydra.exe e %APPDATA%\\hydralauncher\\hydra-db".into()),
                 },
                 ProviderCapability {
                     key: CapabilityKey::DiscoverInstalled,
                     status: CapabilityStatus::Supported,
-                    notes: Some("Organização local somente leitura de hydra.db e pasta local (LocalUnmanaged)".into()),
+                    notes: Some("Organização local somente leitura do LevelDB Hydra 4.x (fallback SQLite legado; LocalUnmanaged)".into()),
                 },
                 ProviderCapability {
                     key: CapabilityKey::Launch,
@@ -598,13 +794,7 @@ impl GameProvider for HydraProvider {
         &self,
         ctx: &DiscoveryContext,
     ) -> Result<ClientDetection, ProviderError> {
-        if ctx.cancel.is_cancelled() {
-            return Err(ProviderError::Cancelled {
-                provider: "hydra".into(),
-            });
-        }
-        let (det, _, _) = self.resolve_paths();
-        Ok(det)
+        self.detect_client_inner(ctx).await
     }
 
     async fn discover_installations(
@@ -616,7 +806,21 @@ impl GameProvider for HydraProvider {
                 provider: "hydra".into(),
             });
         }
-        let (_, db_path, extra_dir) = self.resolve_paths();
+        let (_, leveldb_dir, db_path, extra_dir) = self.resolve_paths();
+
+        // Hydra 4.x LevelDB is authoritative when present (never mixes with legacy 2025 SQLite!)
+        if let Some(ref ldb) = leveldb_dir
+            && ldb.is_dir()
+        {
+            return match Self::read_hydra4_leveldb(ldb, &ctx.cancel) {
+                Ok(items) => Ok(OperationOutcome::Supported(items)),
+                Err(err) => {
+                    warn!(error = %err, "Falha ao ler LevelDB do Hydra 4.x");
+                    Err(err)
+                }
+            };
+        }
+
         if db_path.is_none() && extra_dir.is_none() {
             return Ok(OperationOutcome::Supported(Vec::new()));
         }
@@ -692,6 +896,7 @@ mod tests {
 
         let provider = HydraProvider::with_override_for_tests(HydraEnvironmentOverride {
             client_exe_path: Some(dir.path().join("Hydra.exe")),
+            leveldb_dir: None,
             hydra_db_path: Some(db_path),
             extra_games_dir: None,
         });

@@ -185,14 +185,13 @@
 
 ## 10. Hydra Launcher (`provider_id = "hydra"`) — **Implementada e Validada (Fase 2B · Aba Dedicada `/hydra`)**
 
-### Evidências Locais Verificadas (2026-11-30)
+### Evidências Locais Verificadas (2026-12-01)
 - **Executável:** `C:\Program Files\Hydra\Hydra.exe` (v`4.2.0.0`), localizado via registro `Uninstall` (`DisplayName = Hydra`, `DisplayIcon = C:\Program Files\Hydra\Hydra.exe,0`).
-- **Schema real verificado em `%APPDATA%\hydra\hydra.db` (`1.470.464` bytes — SQLite 3):**
-  - Tabela `game` (`22` linhas totais: `3` ativas com `isDeleted = 0`, `19` marcadas como deletadas): campos lidos estritamente limitados a `id`, `objectID`, `title`, `executablePath`, `playTimeInMilliseconds` (armazenado como float/REAL em SQLite), `lastTimePlayed`, `fileSize`, `isDeleted`, `launchOptions`.
-  - Tabela `user_preferences`: lido exclusivamente `downloadsPath` (nulo na máquina real; diretórios locais como `D:\Hydra` são inferidos dinamicamente a partir do diretório-pai dos `executablePath` cadastrados, sem caminhos hardcoded).
-  - Tabela `game_achievement` (`38` linhas): reservada para a Fase 4 com rótulo explícito `ThirdPartyHydra`.
-  - **Estreito limite ético e de privacidade:** tabelas/colunas `download_source`, `user_auth`, `uri`, `magnet`, `repackId`, `realDebridApiToken` e afins são **completamente ignoradas**.
-- **Biblioteca local validada:** `4` jogos na aba dedicada `/hydra` (`3` registros ativos do `hydra.db` + `1` jogo portátil instalado em `D:\Hydra\Mega Man 8-Bit Deathmatch\Mega Man 8-Bit Deathmatch.exe`), isolados da biblioteca comercial principal e marcados com `entitlement_type = LocalUnmanaged`.
+- **Banco ativo Hydra 4.x (`%APPDATA%\hydralauncher\hydra-db` — LevelDB com compressão Snappy):**
+  - Lido em modo 100% somente leitura via leitor LevelDB/Snappy em Rust puro (`crates/nexus-providers/src/hydra/leveldb.rs`), **sem tocar no arquivo `LOCK`** (funciona mesmo com o Hydra aberto).
+  - Filtra exclusivamente o prefixo `!games!` respeitando números de sequência e tombstones, ignorando qualquer registro com `isDeleted = true` e ignorando completamente `!auth!`, `!downloadSources!`, `!repacks!`, magnets e tokens.
+  - Fallback automático para o formato SQLite legado (`%APPDATA%\hydra\hydra.db`) somente quando `%APPDATA%\hydralauncher\hydra-db` não existir.
+- **Biblioteca local validada:** exatamente **`1` jogo ativo e instalado** (`Cities: Skylines II`) na aba dedicada `/hydra`, isolado da biblioteca comercial principal, marcado como `entitlement_type = LocalUnmanaged` e sincronizado com limpeza automática (`prune_stale_provider_games`) ao remover jogos no Hydra.
 
 ---
 

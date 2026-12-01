@@ -1406,6 +1406,65 @@ impl NexusDatabase {
         Ok(())
     }
 
+    /// Removes stale `provider_games` rows for `provider_id` whose `external_id` is no longer
+    /// present in `active_external_ids`, and cleans up orphaned `games` rows (and FTS5 entries)
+    /// that have zero remaining providers. Never deletes games still linked to another provider.
+    pub async fn prune_stale_provider_games(
+        &self,
+        provider_id: &str,
+        active_external_ids: &[String],
+    ) -> Result<usize, DatabaseError> {
+        let _write_guard = self.write_lock.lock().await;
+        let mut tx = self.pool.begin().await?;
+
+        let rows = sqlx::query(
+            "SELECT id, game_id, external_id FROM provider_games WHERE provider_id = ?1",
+        )
+        .bind(provider_id)
+        .fetch_all(&mut *tx)
+        .await?;
+
+        let active_set: std::collections::HashSet<&str> =
+            active_external_ids.iter().map(String::as_str).collect();
+
+        let mut removed = 0usize;
+        let mut candidate_game_ids: Vec<String> = Vec::new();
+        for row in rows {
+            let pg_id: String = row.try_get("id")?;
+            let game_id: String = row.try_get("game_id")?;
+            let ext_id: String = row.try_get("external_id")?;
+            if !active_set.contains(ext_id.as_str()) {
+                sqlx::query("DELETE FROM provider_games WHERE id = ?1")
+                    .bind(&pg_id)
+                    .execute(&mut *tx)
+                    .await?;
+                candidate_game_ids.push(game_id);
+                removed += 1;
+            }
+        }
+
+        for gid in candidate_game_ids {
+            let remaining: i64 =
+                sqlx::query_scalar("SELECT COUNT(*) FROM provider_games WHERE game_id = ?1")
+                    .bind(&gid)
+                    .fetch_one(&mut *tx)
+                    .await?;
+            if remaining == 0 {
+                sqlx::query("DELETE FROM games_fts WHERE game_id = ?1")
+                    .bind(&gid)
+                    .execute(&mut *tx)
+                    .await?;
+                sqlx::query("DELETE FROM games WHERE id = ?1")
+                    .bind(&gid)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+        }
+
+        tx.commit().await?;
+        Ok(removed)
+    }
+
     /// Queries the library using FTS5 search, combined filters, and deterministic sorting.
     pub async fn list_games(
         &self,
