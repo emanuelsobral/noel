@@ -712,11 +712,11 @@ impl NexusDatabase {
             }
         }
 
-        // Keep manual, Hydra (LocalUnmanaged), GameWave (community ports), and Classics (emulated)
-        // cleanly isolated from commercial storefronts unless explicitly merged by the user.
+        // Keep manual, Hydra (LocalUnmanaged), GameWave (community ports), Classics (emulated),
+        // and Recomps cleanly isolated from commercial storefronts unless explicitly merged by the user.
         if matches!(
             item.provider_id.as_str(),
-            "manual" | "hydra" | "gamewave" | "classics"
+            "manual" | "hydra" | "gamewave" | "classics" | "recomps"
         ) {
             return Ok(None);
         }
@@ -1904,7 +1904,24 @@ impl NexusDatabase {
                 );
             }
         } else {
-            if let Some(ref provider_id) = filter.provider_id
+            let multi_providers: Vec<&str> = filter
+                .provider_ids
+                .iter()
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .collect();
+            if !multi_providers.is_empty() {
+                qb.push(" AND EXISTS (SELECT 1 FROM provider_games pgf WHERE pgf.game_id = g.id AND pgf.provider_id IN (");
+                let mut separated = qb.separated(", ");
+                for pid in multi_providers {
+                    separated.push_bind(pid);
+                }
+                qb.push(")");
+                if !filter.include_former_subscriptions {
+                    qb.push(" AND pgf.entitlement_type != 'former_subscription'");
+                }
+                qb.push(")");
+            } else if let Some(ref provider_id) = filter.provider_id
                 && !provider_id.trim().is_empty()
             {
                 qb.push(
@@ -4316,6 +4333,57 @@ impl NexusDatabase {
         Ok(())
     }
 
+    /// Ensures the internal `"recomps"` provider row exists for user-added native PC recomps & ports.
+    pub async fn ensure_recomps_provider(&self) -> Result<(), DatabaseError> {
+        let now = Utc::now().to_rfc3339();
+        let _write_guard = self.write_lock.lock().await;
+        sqlx::query(
+            r#"
+            INSERT INTO providers (
+                id, display_name, category, adapter_version,
+                implementation_status, validation_status, is_enabled, client_detected, updated_at
+            )
+            VALUES ('recomps', 'Recomps & Portes Nativos', 'specialized', '0.4.0', 'implemented', 'validated_with_real_data', 1, 1, ?1)
+            ON CONFLICT(id) DO UPDATE SET
+                display_name = excluded.display_name,
+                updated_at = excluded.updated_at
+            "#,
+        )
+        .bind(&now)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Deletes a user-added Recomp entry from SQLite (never touches files on disk; refuses
+    /// to delete commercial storefront or GameWave entries).
+    pub async fn delete_recomp_game(&self, game_id: Uuid) -> Result<(), DatabaseError> {
+        let _write_guard = self.write_lock.lock().await;
+        let id_str = game_id.to_string();
+        let providers: Vec<String> =
+            sqlx::query_scalar("SELECT provider_id FROM provider_games WHERE game_id = ?1")
+                .bind(&id_str)
+                .fetch_all(&self.pool)
+                .await?;
+        if providers.is_empty() || !providers.iter().all(|p| p == "recomps") {
+            return Err(DatabaseError::NotFound {
+                entity: "recomp_game",
+                id: id_str,
+            });
+        }
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("DELETE FROM games_fts WHERE game_id = ?1")
+            .bind(&id_str)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM games WHERE id = ?1")
+            .bind(&id_str)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub async fn upsert_emulator(
         &self,
@@ -4652,7 +4720,7 @@ impl NexusDatabase {
         let mut tx = self.pool.begin().await?;
 
         let pg_row = sqlx::query(
-            "SELECT id, provider_id FROM provider_games WHERE game_id = ?1 AND provider_id IN ('hydra', 'manual', 'classics') LIMIT 1",
+            "SELECT id, provider_id FROM provider_games WHERE game_id = ?1 AND provider_id IN ('hydra', 'manual', 'classics', 'recomps', 'gamewave') LIMIT 1",
         )
         .bind(&id_str)
         .fetch_optional(&mut *tx)

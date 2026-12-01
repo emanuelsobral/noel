@@ -13,6 +13,7 @@ import {
   Plug,
   Plus,
   RefreshCw,
+  Rocket,
   Search,
   Settings,
   Trophy,
@@ -39,6 +40,7 @@ const PRIMARY_NAV_ITEMS = [
 ];
 
 const SPECIALIZED_NAV_ITEMS = [
+  { to: '/recomps', label: 'Recomps', icon: Rocket },
   { to: '/classics', label: 'Classics', icon: Gamepad2 },
   { to: '/hydra', label: 'Hydra', icon: FolderGit2 },
   { to: '/gamewave', label: 'GameWave', icon: Compass },

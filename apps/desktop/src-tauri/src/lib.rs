@@ -7,7 +7,7 @@ use nexus_core::logging::init_logging;
 use nexus_core::{NexusCore, NexusPaths};
 use nexus_domain::{
     AccountView, AchievementSyncProgressEvent, AchievementSyncSummary, AchievementsOverview,
-    ActiveSessionEvent, AddRomFolderInput, ArtworkKind, BatchArtworkProgressEvent,
+    ActiveSessionEvent, AddRecompInput, AddRomFolderInput, ArtworkKind, BatchArtworkProgressEvent,
     BatchArtworkSummary, BatchImportLocalGameItem, BatchImportSummary, ClassicsOverview,
     ConflictResolutionAction, DashboardSummary, DiscoverySummary, EmulatorView,
     GameAchievementSummary, GameCardSummary, GameDetail, GameWaveCatalogView,
@@ -1032,6 +1032,28 @@ async fn update_local_game_launch(
 }
 
 #[tauri::command]
+async fn add_recomp_game(
+    state: State<'_, AppState>,
+    input: AddRecompInput,
+) -> Result<GameDetail, String> {
+    state
+        .core
+        .add_recomp_game(&input)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn delete_recomp_game(state: State<'_, AppState>, game_id: String) -> Result<(), String> {
+    let id = parse_uuid(&game_id)?;
+    state
+        .core
+        .delete_recomp_game(id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn get_app_diagnostics(state: State<'_, AppState>) -> Result<DiagnosticsSnapshot, String> {
     let all_games = state
         .core
@@ -1328,6 +1350,8 @@ pub fn run() {
             scan_local_games_folder,
             import_scanned_local_games,
             update_local_game_launch,
+            add_recomp_game,
+            delete_recomp_game,
             get_app_diagnostics,
         ]);
 

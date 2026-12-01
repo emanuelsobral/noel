@@ -1,7 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Archive,
-  Compass,
   Cpu,
   FolderOpen,
   FolderPlus,
@@ -10,6 +9,7 @@ import {
   KeyRound,
   Play,
   RefreshCw,
+  Rocket,
   ShieldCheck,
   Trash2,
   Trophy,
@@ -24,7 +24,7 @@ import { nexusApi } from '../lib/ipc';
 import { useUiStore } from '../store/uiStore';
 import type { GameCardSummary, GameDetail, LibraryFilter } from '../types/ipc';
 
-type ClassicsSubTab = 'library' | 'emulators' | 'recomps' | 'saves_achievements';
+type ClassicsSubTab = 'library' | 'emulators' | 'saves_achievements';
 
 const SYSTEM_PRESETS = [
   { code: 'ps1', name: 'PlayStation 1', defaultEmu: 'duckstation' },
@@ -82,12 +82,6 @@ export function ClassicsPage() {
   const classicsGamesQuery = useQuery({
     queryKey: ['games', 'classics-tab', filter],
     queryFn: () => nexusApi.listGames(filter),
-  });
-
-  const gamewaveQuery = useQuery({
-    queryKey: ['gamewave-catalog'],
-    queryFn: () => nexusApi.getGameWaveCatalog(),
-    enabled: activeTab === 'recomps',
   });
 
   const invalidateClassics = () => {
@@ -248,10 +242,6 @@ export function ClassicsPage() {
   const emulators = overview?.emulators ?? [];
   const detectedCount = emulators.filter((e) => e.is_detected).length;
   const classicsGames = classicsGamesQuery.data ?? [];
-  const installedRecomps = useMemo(
-    () => (gamewaveQuery.data?.ports ?? []).filter((p) => p.installed),
-    [gamewaveQuery.data],
-  );
 
   const handlePickEmulatorExe = async (emulatorId: string) => {
     const exe = await nexusApi.pickExecutableFile();
@@ -291,12 +281,19 @@ export function ClassicsPage() {
             </span>
           </div>
           <p className="mt-1 text-xs text-[#94A0B8]">
-            Gerencie seus emuladores locais, pastas de ROMs próprias, portes recompilados, backups
-            locais de Memory Cards/saves, RetroAchievements e troféus locais (shadPS4/RPCS3).
+            Gerencie seus emuladores locais, pastas de ROMs próprias, backups locais de Memory
+            Cards/saves, RetroAchievements e troféus locais (shadPS4/RPCS3).
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <Link
+            to="/recomps"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#232B3D] bg-[#181E2B] px-3 py-2 text-xs font-medium text-[#EEF2FA] hover:border-[#4C82FF]"
+          >
+            <Rocket className="h-3.5 w-3.5 text-[#4C82FF]" />
+            Recomps & Portes Nativos
+          </Link>
           <button
             type="button"
             disabled={scanRomsMutation.isPending}
@@ -320,7 +317,6 @@ export function ClassicsPage() {
               label: `Emuladores (${detectedCount}/${emulators.length})`,
               icon: Cpu,
             },
-            { id: 'recomps', label: 'Recomps (Portes Nativos)', icon: Compass },
             { id: 'saves_achievements', label: 'Saves, Memory Cards & Troféus', icon: Trophy },
           ] as const
         ).map(({ id, label, icon: Icon }) => (
@@ -561,61 +557,6 @@ export function ClassicsPage() {
                 </div>
               </div>
             ))}
-          </div>
-        )}
-
-        {activeTab === 'recomps' && (
-          <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#232B3D] bg-[#11151E] p-5">
-              <div>
-                <h2 className="text-sm font-semibold text-[#EEF2FA]">
-                  Portes Nativos Recompilados (Recomps)
-                </h2>
-                <p className="mt-1 text-xs text-[#94A0B8]">
-                  Clássicos recompilados nativamente para PC (integrados automaticamente com sua
-                  instalação local do GameWave).
-                </p>
-              </div>
-              <Link
-                to="/gamewave"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#232B3D] bg-[#181E2B] px-3 py-2 text-xs font-medium text-[#EEF2FA] hover:border-[#4C82FF]"
-              >
-                <Compass className="h-3.5 w-3.5" />
-                Explorar catálogo completo no GameWave
-              </Link>
-            </div>
-
-            {installedRecomps.length === 0 ? (
-              <div className="rounded-xl border border-[#232B3D] bg-[#11151E] p-8 text-center text-xs text-[#94A0B8]">
-                Nenhum port recompilado instalado detectado no momento.
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-                {installedRecomps.map((port) => (
-                  <div
-                    key={port.id}
-                    className="rounded-xl border border-[#232B3D] bg-[#11151E] p-4"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <h3 className="text-sm font-semibold text-[#EEF2FA]">{port.name}</h3>
-                        <p className="mt-0.5 text-[11px] text-[#94A0B8]">
-                          {port.source_platform ?? 'Port Nativo PC'} · Instalado
-                        </p>
-                      </div>
-                      <span className="rounded bg-[#2FD187]/15 px-2 py-0.5 text-[10px] font-medium text-[#2FD187]">
-                        Recomp
-                      </span>
-                    </div>
-                    {port.install_path && (
-                      <div className="mt-2 truncate font-mono text-[10px] text-[#6E7C99]">
-                        {port.install_path}
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
           </div>
         )}
 

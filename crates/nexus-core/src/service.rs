@@ -2,9 +2,9 @@ use std::sync::Arc;
 
 use nexus_database::NexusDatabase;
 use nexus_domain::{
-    AccountView, AchievementSyncSummary, AchievementsOverview, AddRomFolderInput, ArtworkKind,
-    BatchArtworkSummary, BatchImportLocalGameItem, BatchImportSummary, ClassicsOverview,
-    ConflictResolutionAction, DashboardSummary, DiscoverySummary, EmulatorView,
+    AccountView, AchievementSyncSummary, AchievementsOverview, AddRecompInput, AddRomFolderInput,
+    ArtworkKind, BatchArtworkSummary, BatchImportLocalGameItem, BatchImportSummary,
+    ClassicsOverview, ConflictResolutionAction, DashboardSummary, DiscoverySummary, EmulatorView,
     GameAchievementSummary, GameCardSummary, GameDetail, GameWaveCatalogView,
     GamerStatisticsOverview, ImportConflictView, LaunchStatusEvent, LibraryFilter, ManualGameInput,
     OAuthStartResult, PlaySessionView, ProviderStatusView, RetroAchievementsStatus, RomFolderView,
@@ -902,6 +902,22 @@ impl NexusCore {
         input: &UpdateLocalLaunchInput,
     ) -> Result<GameDetail, CoreError> {
         self.classics.update_local_game_launch(game_id, input).await
+    }
+
+    pub async fn add_recomp_game(&self, input: &AddRecompInput) -> Result<GameDetail, CoreError> {
+        let detail = self.classics.add_recomp_game(input).await?;
+        let art = self.artwork.clone();
+        tokio::spawn(async move {
+            let cancel = CancellationToken::new();
+            let _ = art
+                .auto_fill_provider_missing_artwork("recomps", &cancel)
+                .await;
+        });
+        Ok(detail)
+    }
+
+    pub async fn delete_recomp_game(&self, game_id: Uuid) -> Result<(), CoreError> {
+        self.classics.delete_recomp_game(game_id).await
     }
 }
 

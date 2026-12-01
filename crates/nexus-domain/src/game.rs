@@ -330,6 +330,8 @@ pub struct LibraryFilter {
     pub search: Option<String>,
     pub provider_id: Option<String>,
     #[serde(default)]
+    pub provider_ids: Vec<String>,
+    #[serde(default)]
     pub exclude_providers: Vec<String>,
     #[serde(default)]
     pub installed_only: bool,

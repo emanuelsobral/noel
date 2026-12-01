@@ -12,6 +12,7 @@ import { HomePage } from './pages/HomePage';
 import { HydraPage } from './pages/HydraPage';
 import { IntegrationsPage } from './pages/IntegrationsPage';
 import { LibraryPage } from './pages/LibraryPage';
+import { RecompsPage } from './pages/RecompsPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { StatisticsPage } from './pages/StatisticsPage';
 import { StoragePage } from './pages/StoragePage';
@@ -159,6 +160,7 @@ export function App() {
             <Route path="/achievements" element={<AchievementsPage />} />
             <Route path="/statistics" element={<StatisticsPage />} />
             <Route path="/storage" element={<StoragePage />} />
+            <Route path="/recomps" element={<RecompsPage />} />
             <Route path="/classics" element={<ClassicsPage />} />
             <Route path="/hydra" element={<HydraPage />} />
             <Route path="/gamewave" element={<GameWavePage />} />

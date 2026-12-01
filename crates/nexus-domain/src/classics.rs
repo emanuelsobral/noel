@@ -113,3 +113,14 @@ pub struct UpdateLocalLaunchInput {
     pub args: Vec<String>,
     pub monitor_process_name: Option<String>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AddRecompInput {
+    pub title: String,
+    pub executable_path: String,
+    pub source_platform: Option<String>,
+    pub working_dir: Option<String>,
+    pub args: Vec<String>,
+    pub project_url: Option<String>,
+    pub monitor_process_name: Option<String>,
+}

@@ -8,6 +8,7 @@ import type {
   AchievementSyncSummary,
   AchievementsOverview,
   ActiveSessionEvent,
+  AddRecompInput,
   AddRomFolderInput,
   ArtworkKind,
   BatchArtworkProgressEvent,
@@ -333,6 +334,12 @@ export const nexusApi = {
 
   updateLocalGameLaunch: (gameId: string, input: UpdateLocalLaunchInput): Promise<GameDetail> =>
     invoke<GameDetail>('update_local_game_launch', { gameId, input }),
+
+  addRecompGame: (input: AddRecompInput): Promise<GameDetail> =>
+    invoke<GameDetail>('add_recomp_game', { input }),
+
+  deleteRecompGame: (gameId: string): Promise<void> =>
+    invoke<void>('delete_recomp_game', { gameId }),
 
   pickDirectory: async (title = 'Selecionar pasta'): Promise<string | null> => {
     const selected = await open({

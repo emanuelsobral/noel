@@ -332,6 +332,7 @@ export interface GameDetail {
 export interface LibraryFilter {
   search: string | null;
   provider_id: string | null;
+  provider_ids?: string[];
   exclude_providers?: string[];
   installed_only: boolean;
   not_installed_only?: boolean;
@@ -759,5 +760,15 @@ export interface UpdateLocalLaunchInput {
   executable_path: string;
   working_dir: string | null;
   args: string[];
+  monitor_process_name: string | null;
+}
+
+export interface AddRecompInput {
+  title: string;
+  executable_path: string;
+  source_platform: string | null;
+  working_dir: string | null;
+  args: string[];
+  project_url: string | null;
   monitor_process_name: string | null;
 }

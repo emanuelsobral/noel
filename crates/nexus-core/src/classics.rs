@@ -7,11 +7,11 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use nexus_database::NexusDatabase;
 use nexus_domain::{
-    AchievementSource, AchievementSyncSummary, AddRomFolderInput, BatchImportLocalGameItem,
-    BatchImportSummary, ClassicsOverview, DiscoveredInstallation, DiscoveredLaunchTarget,
-    EmulatorView, EntitlementType, GameDetail, GameKind, InstallState, LaunchTargetKind,
-    RetroAchievementsStatus, RomFolderView, RomScanSummary, SaveBackupRecord, SaveBackupTarget,
-    ScannedLocalGameCandidate, UpdateLocalLaunchInput, UpsertAchievementRecord,
+    AchievementSource, AchievementSyncSummary, AddRecompInput, AddRomFolderInput,
+    BatchImportLocalGameItem, BatchImportSummary, ClassicsOverview, DiscoveredInstallation,
+    DiscoveredLaunchTarget, EmulatorView, EntitlementType, GameDetail, GameKind, InstallState,
+    LaunchTargetKind, RetroAchievementsStatus, RomFolderView, RomScanSummary, SaveBackupRecord,
+    SaveBackupTarget, ScannedLocalGameCandidate, UpdateLocalLaunchInput, UpsertAchievementRecord,
     extract_volume_root, normalize_windows_path, validate_executable_path, validate_launch_args,
 };
 use reqwest::Client;
@@ -1155,7 +1155,7 @@ impl ClassicsService {
         Ok(candidates)
     }
 
-    /// Imports user-confirmed local games from the batch folder scanner into `hydra` or `manual`.
+    /// Imports user-confirmed local games from the batch folder scanner into `hydra`, `recomps`, or `manual`.
     pub async fn import_scanned_local_games(
         &self,
         target_provider_id: &str,
@@ -1163,6 +1163,10 @@ impl ClassicsService {
     ) -> Result<BatchImportSummary, CoreError> {
         let provider_id = match target_provider_id.trim() {
             "hydra" => "hydra",
+            "recomps" => {
+                self.db.ensure_recomps_provider().await?;
+                "recomps"
+            }
             _ => "manual",
         };
 
@@ -1213,15 +1217,15 @@ impl ClassicsService {
                 provider_id: provider_id.into(),
                 external_id: ext_id,
                 title: title.to_string(),
-                game_kind: if provider_id == "hydra" {
+                game_kind: if matches!(provider_id, "hydra" | "recomps") {
                     GameKind::Portable
                 } else {
                     GameKind::Manual
                 },
-                commercial_origin: Some(if provider_id == "hydra" {
-                    "Pasta Local (Hydra)".into()
-                } else {
-                    "Pasta Local".into()
+                commercial_origin: Some(match provider_id {
+                    "hydra" => "Pasta Local (Hydra)".into(),
+                    "recomps" => "Recomp / Port Nativo PC".into(),
+                    _ => "Pasta Local".into(),
                 }),
                 entitlement_type: EntitlementType::LocalUnmanaged,
                 install_path: install_dir.clone(),
@@ -1232,11 +1236,19 @@ impl ClassicsService {
                 cover_local_path: None,
                 banner_local_path: None,
                 icon_local_path: None,
-                description: None,
+                description: if provider_id == "recomps" {
+                    Some("Recomp / Port nativo de PC adicionado localmente.".into())
+                } else {
+                    None
+                },
                 developer: None,
                 publisher: None,
                 release_date: None,
-                genres: vec![],
+                genres: if provider_id == "recomps" {
+                    vec!["Recomp".into()]
+                } else {
+                    vec![]
+                },
                 playtime_seconds: None,
                 cross_platform_aliases: vec![],
                 last_played_at: None,
@@ -1264,6 +1276,109 @@ impl ClassicsService {
         }
 
         Ok(BatchImportSummary { imported, skipped })
+    }
+
+    /// Adds a user-owned native PC Recomp / Decomp / Port directly under `provider_id = "recomps"`.
+    pub async fn add_recomp_game(&self, input: &AddRecompInput) -> Result<GameDetail, CoreError> {
+        let title = input.title.trim();
+        if title.is_empty() {
+            return Err(CoreError::Config("Informe o nome do Recomp / Port.".into()));
+        }
+        let exe = input.executable_path.trim();
+        validate_executable_path(exe)?;
+        if !Path::new(exe).is_file() {
+            return Err(CoreError::Config(format!(
+                "Executável não encontrado no disco: {exe}"
+            )));
+        }
+        validate_launch_args(&input.args)?;
+
+        self.db.ensure_recomps_provider().await?;
+
+        let install_dir = Path::new(exe)
+            .parent()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_else(|| exe.to_string());
+        let working_dir = input
+            .working_dir
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| Some(install_dir.clone()));
+        let monitor_proc = input
+            .monitor_process_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| {
+                Path::new(exe)
+                    .file_name()
+                    .and_then(|f| f.to_str())
+                    .map(str::to_string)
+            });
+        let source_platform = input
+            .source_platform
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Port Nativo PC")
+            .to_string();
+        let project_url = input
+            .project_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| s.starts_with("https://") || s.starts_with("http://"))
+            .map(str::to_string);
+
+        let ext_id = format!("recomp:{}", normalize_windows_path(exe));
+        let discovered = DiscoveredInstallation {
+            provider_id: "recomps".into(),
+            external_id: ext_id,
+            title: title.to_string(),
+            game_kind: GameKind::Portable,
+            commercial_origin: Some(source_platform.clone()),
+            entitlement_type: EntitlementType::LocalUnmanaged,
+            install_path: install_dir.clone(),
+            volume_root: extract_volume_root(&install_dir),
+            size_bytes: None,
+            install_state: InstallState::Installed,
+            discovery_source: "recomps_manual_add".into(),
+            cover_local_path: None,
+            banner_local_path: None,
+            icon_local_path: None,
+            description: Some(format!(
+                "Recomp / Port nativo de PC (origem: {source_platform})."
+            )),
+            developer: None,
+            publisher: None,
+            release_date: None,
+            genres: vec!["Recomp".into(), source_platform.clone()],
+            playtime_seconds: None,
+            cross_platform_aliases: vec![],
+            last_played_at: None,
+            launch_target: DiscoveredLaunchTarget {
+                target_kind: LaunchTargetKind::ValidatedExecutable,
+                target_value: exe.to_string(),
+                working_dir,
+                allowed_args: input.args.clone(),
+                monitor_process_name: monitor_proc,
+            },
+            source_metadata_json: serde_json::json!({
+                "source_platform": source_platform,
+                "project_url": project_url,
+            })
+            .to_string(),
+        };
+
+        let game_id = self.db.upsert_discovered_installation(&discovered).await?;
+        info!(title = %title, "Recomp / Port nativo adicionado com sucesso");
+        Ok(self.db.get_game_detail(game_id).await?)
+    }
+
+    pub async fn delete_recomp_game(&self, game_id: Uuid) -> Result<(), CoreError> {
+        Ok(self.db.delete_recomp_game(game_id).await?)
     }
 
     pub async fn update_local_game_launch(
@@ -1956,6 +2071,55 @@ mod tests {
         assert_eq!(overview.games_with_achievements, 1);
         assert_eq!(overview.perfect_games_count, 1);
         assert_eq!(overview.by_game[0].source, AchievementSource::EmulatorLocal);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn adds_lists_and_deletes_user_recomp_alongside_gamewave_ports()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let tmp = TempDir::new()?;
+        let db = NexusDatabase::connect_in_memory().await?;
+        let paths = NexusPaths::from_root(tmp.path().join("nexus_data"))?;
+        let exe_path = tmp.path().join("Zelda64Recompiled.exe");
+        std::fs::write(&exe_path, b"MZrecompbinary")?;
+
+        let svc = ClassicsService::new(db.clone(), paths)?;
+        let created = svc
+            .add_recomp_game(&AddRecompInput {
+                title: "Majora's Mask Recompiled".into(),
+                executable_path: exe_path.to_string_lossy().to_string(),
+                source_platform: Some("Nintendo 64".into()),
+                working_dir: None,
+                args: vec!["--fullscreen".into()],
+                project_url: Some("https://github.com/Zelda64Recomp/Zelda64Recomp".into()),
+                monitor_process_name: None,
+            })
+            .await?;
+
+        assert_eq!(created.canonical_title, "Majora's Mask Recompiled");
+        assert_eq!(created.installations.len(), 1);
+        assert_eq!(
+            created.installations[0].launch_targets[0].target_value,
+            exe_path.to_string_lossy()
+        );
+
+        let listed = db
+            .list_games(&nexus_domain::LibraryFilter {
+                provider_ids: vec!["recomps".into(), "gamewave".into()],
+                ..Default::default()
+            })
+            .await?;
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].canonical_title, "Majora's Mask Recompiled");
+
+        svc.delete_recomp_game(created.id).await?;
+        let after = db
+            .list_games(&nexus_domain::LibraryFilter {
+                provider_ids: vec!["recomps".into()],
+                ..Default::default()
+            })
+            .await?;
+        assert!(after.is_empty());
         Ok(())
     }
 }
