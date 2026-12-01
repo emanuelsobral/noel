@@ -8,6 +8,7 @@ pub mod error;
 pub mod events;
 pub mod launch;
 pub mod logging;
+pub mod multidisc;
 pub mod paths;
 pub mod service;
 pub mod sessions;

@@ -89,6 +89,8 @@ pub struct ScannedLocalGameCandidate {
     pub install_dir: String,
     pub size_bytes: Option<u64>,
     pub already_in_library: bool,
+    #[serde(default)]
+    pub excluded_from_auto_import: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -123,4 +125,50 @@ pub struct AddRecompInput {
     pub args: Vec<String>,
     pub project_url: Option<String>,
     pub monitor_process_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecompVerificationSummary {
+    pub checked: usize,
+    pub available: usize,
+    pub unavailable: usize,
+    pub missing_volume: usize,
+    pub changed: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RelocateRecompResult {
+    pub updated: bool,
+    pub needs_executable_selection: bool,
+    pub candidate_executables: Vec<String>,
+    pub game: Option<crate::GameDetail>,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RemoveRecompResult {
+    pub game_id: Uuid,
+    pub history_preserved: bool,
+    pub exclusion_recorded: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReimportExclusionView {
+    pub id: Uuid,
+    pub provider_id: String,
+    pub normalized_title: String,
+    pub normalized_path: String,
+    pub game_id: Option<Uuid>,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpsertGameDiscInput {
+    pub disc_number: i32,
+    pub disc_total: Option<i32>,
+    pub disc_label: String,
+    pub rom_path: String,
+    pub size_bytes: Option<i64>,
+    pub is_available: bool,
+    pub external_disc_id: Option<String>,
 }

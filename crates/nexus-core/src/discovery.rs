@@ -260,6 +260,14 @@ async fn discover_single_provider(
                 if cancel.is_cancelled() {
                     break;
                 }
+                if matches!(provider_id.as_str(), "gamewave" | "recomps")
+                    && db
+                        .is_excluded_from_reimport(&provider_id, &item.title, &item.install_path)
+                        .await
+                        .unwrap_or(false)
+                {
+                    continue;
+                }
                 active_external_ids.push(item.external_id.clone());
                 let norm_path = normalize_windows_path(&item.install_path);
                 if item.install_state != InstallState::Uninstalled || !norm_path.is_empty() {

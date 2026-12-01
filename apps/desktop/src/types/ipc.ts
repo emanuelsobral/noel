@@ -205,11 +205,30 @@ export interface GameWaveCatalogView {
   web_games: GameWaveWebGameItem[];
 }
 
+export interface BecauseYouPlayedShelf {
+  title: string;
+  subtitle: string;
+  anchor_game_id: string | null;
+  anchor_game_title: string | null;
+  session_duration_seconds: number | null;
+  is_fallback: boolean;
+  games: GameCardSummary[];
+}
+
+export interface GenreShelf {
+  genre: string;
+  total_playtime_seconds: number;
+  games_count: number;
+  games: GameCardSummary[];
+}
+
 export interface DashboardSummary {
   hero_game: GameCardSummary | null;
   continue_playing: GameCardSummary[];
   favorites: GameCardSummary[];
   recently_added: GameCardSummary[];
+  because_you_played?: BecauseYouPlayedShelf | null;
+  genre_shelves?: GenreShelf[];
   total_games: number;
   installed_games: number;
   total_installed_bytes: number;
@@ -244,6 +263,21 @@ export interface GameCardSummary {
   system_name?: string | null;
   emulator_id?: string | null;
   emulator_name?: string | null;
+  disc_count?: number;
+  achievement_unlocked?: number | null;
+  achievement_total?: number | null;
+}
+
+export interface GameDiscView {
+  id: string;
+  disc_number: number;
+  disc_total: number | null;
+  disc_label: string;
+  rom_path: string;
+  size_bytes: number | null;
+  is_available: boolean;
+  last_played_at: string | null;
+  external_disc_id: string | null;
 }
 
 export interface ProviderGameView {
@@ -330,6 +364,9 @@ export interface GameDetail {
   provider_games: ProviderGameView[];
   installations: InstallationView[];
   editions?: GameEditionView[];
+  discs?: GameDiscView[];
+  m3u_playlist_path?: string | null;
+  last_played_disc_number?: number | null;
 }
 
 export interface LibraryFilter {
@@ -572,6 +609,8 @@ export interface GameAchievementRollup {
   total_count: number;
   completion_percent: number;
   source: AchievementSource;
+  completed_at?: string | null;
+  total_playtime_seconds?: number;
 }
 
 export interface AchievementsOverview {
@@ -744,6 +783,7 @@ export interface ScannedLocalGameCandidate {
   install_dir: string;
   size_bytes: number | null;
   already_in_library: boolean;
+  excluded_from_auto_import?: boolean;
 }
 
 export interface BatchImportLocalGameItem {
@@ -774,4 +814,35 @@ export interface AddRecompInput {
   args: string[];
   project_url: string | null;
   monitor_process_name: string | null;
+}
+
+export interface RecompVerificationSummary {
+  checked: number;
+  available: number;
+  unavailable: number;
+  missing_volume: number;
+  changed: number;
+}
+
+export interface RelocateRecompResult {
+  updated: boolean;
+  needs_executable_selection: boolean;
+  candidate_executables: string[];
+  game: GameDetail | null;
+  message: string;
+}
+
+export interface RemoveRecompResult {
+  game_id: string;
+  history_preserved: boolean;
+  exclusion_recorded: boolean;
+}
+
+export interface ReimportExclusionView {
+  id: string;
+  provider_id: string;
+  normalized_title: string;
+  normalized_path: string;
+  game_id: string | null;
+  created_at: string;
 }

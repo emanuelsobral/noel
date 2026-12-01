@@ -10,9 +10,11 @@ use nexus_domain::{
     AchievementSource, AchievementSyncSummary, AddRecompInput, AddRomFolderInput,
     BatchImportLocalGameItem, BatchImportSummary, ClassicsOverview, DiscoveredInstallation,
     DiscoveredLaunchTarget, EmulatorView, EntitlementType, GameDetail, GameKind, InstallState,
-    LaunchTargetKind, RetroAchievementsStatus, RomFolderView, RomScanSummary, SaveBackupRecord,
-    SaveBackupTarget, ScannedLocalGameCandidate, UpdateLocalLaunchInput, UpsertAchievementRecord,
-    extract_volume_root, normalize_windows_path, validate_executable_path, validate_launch_args,
+    LaunchState, LaunchStatusEvent, LaunchTargetKind, RecompVerificationSummary,
+    ReimportExclusionView, RelocateRecompResult, RemoveRecompResult, RetroAchievementsStatus,
+    RomFolderView, RomScanSummary, SaveBackupRecord, SaveBackupTarget, ScannedLocalGameCandidate,
+    UpdateLocalLaunchInput, UpsertAchievementRecord, UpsertGameDiscInput, extract_volume_root,
+    normalize_dedup_title, normalize_windows_path, validate_executable_path, validate_launch_args,
     validate_recomp_launch_path, validate_script_safe_args,
 };
 use reqwest::Client;
@@ -23,6 +25,9 @@ use tracing::info;
 use uuid::Uuid;
 
 use crate::CoreError;
+use crate::multidisc::{
+    ParsedRomIdentity, compute_rom_entry_size, emulator_supports_m3u, parse_rom_identity,
+};
 use crate::paths::NexusPaths;
 
 const RA_KEYRING_SERVICE: &str = "com.nexus.gaminghub.retroachievements";
@@ -346,7 +351,8 @@ impl ClassicsService {
     }
 
     /// Scans all configured ROM folders read-only (bounded depth 3) and registers discovered
-    /// titles as `GameKind::Emulated` under `provider_id = "classics"`.
+    /// titles as `GameKind::Emulated` under `provider_id = "classics"`, automatically grouping
+    /// multi-disc ROMs by normalized title + region/language/revision/mod signature.
     pub async fn scan_rom_folders(&self) -> Result<RomScanSummary, CoreError> {
         self.db.ensure_classics_provider().await?;
         let emulators = self.db.list_emulators().await?;
@@ -358,6 +364,13 @@ impl ClassicsService {
         let mut roms_discovered = 0usize;
         let mut newly_added = 0usize;
         let mut updated = 0usize;
+
+        struct DiscCandidate {
+            rom_path: PathBuf,
+            identity: ParsedRomIdentity,
+            size_bytes: Option<i64>,
+            legacy_ext_id: String,
+        }
 
         for folder in &folders {
             let root = Path::new(&folder.folder_path);
@@ -389,6 +402,9 @@ impl ClassicsService {
                 .filter_map(|p| p.parent().map(Path::to_path_buf))
                 .collect();
 
+            let mut multidisc_groups: HashMap<String, Vec<DiscCandidate>> = HashMap::new();
+            let mut single_roms: Vec<DiscCandidate> = Vec::new();
+
             for rom_path in files {
                 let ext = rom_path
                     .extension()
@@ -403,16 +419,222 @@ impl ClassicsService {
                     .file_stem()
                     .and_then(|s| s.to_str())
                     .unwrap_or_default();
-                let title = clean_rom_title(raw_stem);
-                if title.is_empty() {
+                let identity = parse_rom_identity(raw_stem);
+                if identity.display_title.is_empty() {
                     continue;
                 }
 
                 let rom_str = rom_path.to_string_lossy().to_string();
                 let norm_rom = normalize_windows_path(&rom_str);
-                let external_id = format!("rom:{}:{}", folder.system_code, norm_rom);
-                let size_bytes = std::fs::metadata(&rom_path).ok().map(|m| m.len() as i64);
-                let install_dir = rom_path
+                let legacy_ext_id = format!("rom:{}:{}", folder.system_code, norm_rom);
+                let size_bytes = compute_rom_entry_size(&rom_path);
+
+                let candidate = DiscCandidate {
+                    rom_path,
+                    identity,
+                    size_bytes,
+                    legacy_ext_id,
+                };
+
+                if candidate.identity.disc_number.is_some() {
+                    let gkey = candidate.identity.group_key(&folder.system_code, &emu.id);
+                    multidisc_groups.entry(gkey).or_default().push(candidate);
+                } else {
+                    single_roms.push(candidate);
+                }
+            }
+
+            // 1. Persist grouped multi-disc ROMs as ONE canonical game entry with individual disc records
+            for (group_key, mut members) in multidisc_groups {
+                members.sort_by_key(|m| m.identity.disc_number.unwrap_or(1));
+                // Deduplicate identical disc numbers (e.g. if both .cue and .chd exist for Disc 1)
+                let mut seen_discs: HashSet<i32> = HashSet::new();
+                members.retain(|m| seen_discs.insert(m.identity.disc_number.unwrap_or(1)));
+                if members.is_empty() {
+                    continue;
+                }
+
+                let first = &members[0];
+                let title = first.identity.display_title.clone();
+                let max_disc_num = members
+                    .iter()
+                    .filter_map(|m| m.identity.disc_number)
+                    .max()
+                    .unwrap_or(1);
+                let declared_total = members
+                    .iter()
+                    .filter_map(|m| m.identity.disc_total)
+                    .max()
+                    .map(|t| t.max(max_disc_num));
+                let expected_total = declared_total.unwrap_or(max_disc_num);
+
+                let external_id = format!("rom_group:{}:{}", folder.system_code, group_key);
+                let total_size: i64 = members.iter().filter_map(|m| m.size_bytes).sum();
+                let size_bytes = (total_size > 0).then_some(total_size);
+                let install_dir = first
+                    .rom_path
+                    .parent()
+                    .map(|p| p.to_string_lossy().to_string())
+                    .unwrap_or_else(|| folder.folder_path.clone());
+
+                // Build NEXUS-managed `.m3u` playlist inside `%LOCALAPPDATA%\NEXUS\data\playlists\`
+                // (never modifies user's ROM directory) when emulator supports M3U disc swapping.
+                let m3u_playlist_path: Option<String> =
+                    if emulator_supports_m3u(&emu.id) && members.len() >= 2 {
+                        write_m3u_playlist(
+                            &self.paths.data_dir,
+                            &external_id,
+                            &members
+                                .iter()
+                                .map(|m| m.rom_path.to_string_lossy().to_string())
+                                .collect::<Vec<_>>(),
+                        )
+                    } else {
+                        None
+                    };
+
+                let primary_launch_rom = m3u_playlist_path
+                    .clone()
+                    .unwrap_or_else(|| first.rom_path.to_string_lossy().to_string());
+
+                let (target_value, allowed_args, working_dir, monitor_proc) =
+                    if let Some(ref exe) = emu.exe_path {
+                        let args: Vec<String> = emu
+                            .default_args
+                            .iter()
+                            .map(|a| a.replace("{rom}", &primary_launch_rom))
+                            .collect();
+                        let wd = Path::new(exe)
+                            .parent()
+                            .map(|p| p.to_string_lossy().to_string());
+                        let proc_name = Path::new(exe)
+                            .file_name()
+                            .and_then(|f| f.to_str())
+                            .map(str::to_string);
+                        (exe.clone(), args, wd, proc_name)
+                    } else {
+                        (String::new(), vec![], None, None)
+                    };
+
+                let meta = serde_json::json!({
+                    "emulator_id": emu.id,
+                    "emulator_name": emu.display_name,
+                    "system_code": folder.system_code,
+                    "system_name": folder.system_name,
+                    "rom_path": first.rom_path.to_string_lossy(),
+                    "version_signature": first.identity.version_signature,
+                    "disc_count": expected_total.max(members.len() as i32),
+                    "m3u_playlist_path": m3u_playlist_path,
+                });
+
+                let item = DiscoveredInstallation {
+                    provider_id: "classics".into(),
+                    external_id: external_id.clone(),
+                    title,
+                    game_kind: GameKind::Emulated,
+                    commercial_origin: Some(folder.system_name.clone()),
+                    entitlement_type: EntitlementType::LocalUnmanaged,
+                    install_path: install_dir.clone(),
+                    volume_root: extract_volume_root(&install_dir),
+                    size_bytes,
+                    install_state: InstallState::Installed,
+                    discovery_source: format!("classics_rom_scan:{}", emu.id),
+                    cover_local_path: None,
+                    banner_local_path: None,
+                    icon_local_path: None,
+                    description: Some(format!(
+                        "Jogo clássico multidisco ({} discos · {}) configurado via {}.",
+                        expected_total.max(members.len() as i32),
+                        folder.system_name,
+                        emu.display_name
+                    )),
+                    developer: None,
+                    publisher: None,
+                    release_date: None,
+                    genres: vec![folder.system_name.clone()],
+                    playtime_seconds: None,
+                    cross_platform_aliases: vec![],
+                    last_played_at: None,
+                    launch_target: DiscoveredLaunchTarget {
+                        target_kind: LaunchTargetKind::ValidatedExecutable,
+                        target_value,
+                        working_dir,
+                        allowed_args,
+                        monitor_process_name: monitor_proc,
+                    },
+                    source_metadata_json: meta.to_string(),
+                };
+
+                let is_new = !existing_ids.contains(&external_id);
+                if let Ok(game_id) = self.db.upsert_discovered_installation(&item).await {
+                    let legacy_ids: Vec<String> =
+                        members.iter().map(|m| m.legacy_ext_id.clone()).collect();
+                    let _ = self
+                        .db
+                        .merge_legacy_single_disc_entries(game_id, &legacy_ids)
+                        .await;
+
+                    if let Ok(Some(pg_id)) = self
+                        .db
+                        .find_provider_game_id("classics", &external_id)
+                        .await
+                    {
+                        let mut disc_inputs: Vec<UpsertGameDiscInput> = Vec::new();
+                        let by_num: HashMap<i32, &DiscCandidate> = members
+                            .iter()
+                            .filter_map(|m| m.identity.disc_number.map(|n| (n, m)))
+                            .collect();
+
+                        let upper_bound = expected_total.max(max_disc_num);
+                        for num in 1..=upper_bound {
+                            if let Some(m) = by_num.get(&num) {
+                                let label = m
+                                    .identity
+                                    .disc_label
+                                    .clone()
+                                    .unwrap_or_else(|| format!("Disco {num}"));
+                                disc_inputs.push(UpsertGameDiscInput {
+                                    disc_number: num,
+                                    disc_total: declared_total.or(Some(upper_bound)),
+                                    disc_label: label,
+                                    rom_path: m.rom_path.to_string_lossy().to_string(),
+                                    size_bytes: m.size_bytes,
+                                    is_available: true,
+                                    external_disc_id: Some(m.legacy_ext_id.clone()),
+                                });
+                            } else {
+                                disc_inputs.push(UpsertGameDiscInput {
+                                    disc_number: num,
+                                    disc_total: declared_total.or(Some(upper_bound)),
+                                    disc_label: format!("Disco {num} (Ausente)"),
+                                    rom_path: String::new(),
+                                    size_bytes: None,
+                                    is_available: false,
+                                    external_disc_id: None,
+                                });
+                            }
+                        }
+                        let _ = self
+                            .db
+                            .replace_game_discs(game_id, pg_id, &disc_inputs)
+                            .await;
+                    }
+
+                    roms_discovered += 1;
+                    if is_new {
+                        newly_added += 1;
+                    } else {
+                        updated += 1;
+                    }
+                }
+            }
+
+            // 2. Persist standard single-disc ROMs
+            for cand in single_roms {
+                let rom_str = cand.rom_path.to_string_lossy().to_string();
+                let external_id = cand.legacy_ext_id;
+                let install_dir = cand
+                    .rom_path
                     .parent()
                     .map(|p| p.to_string_lossy().to_string())
                     .unwrap_or_else(|| folder.folder_path.clone());
@@ -442,18 +664,19 @@ impl ClassicsService {
                     "system_code": folder.system_code,
                     "system_name": folder.system_name,
                     "rom_path": rom_str,
+                    "version_signature": cand.identity.version_signature,
                 });
 
                 let item = DiscoveredInstallation {
                     provider_id: "classics".into(),
                     external_id: external_id.clone(),
-                    title,
+                    title: cand.identity.display_title,
                     game_kind: GameKind::Emulated,
                     commercial_origin: Some(folder.system_name.clone()),
                     entitlement_type: EntitlementType::LocalUnmanaged,
                     install_path: install_dir.clone(),
                     volume_root: extract_volume_root(&install_dir),
-                    size_bytes,
+                    size_bytes: cand.size_bytes,
                     install_state: InstallState::Installed,
                     discovery_source: format!("classics_rom_scan:{}", emu.id),
                     cover_local_path: None,
@@ -504,6 +727,166 @@ impl ClassicsService {
             roms_discovered,
             newly_added,
             updated,
+        })
+    }
+
+    /// Launches a specific disc (or M3U playlist / last played disc / Disc 1) of a multi-disc Classic ROM.
+    pub async fn launch_classic_disc(
+        &self,
+        game_id: Uuid,
+        disc_number: Option<i32>,
+        use_m3u: bool,
+    ) -> Result<LaunchStatusEvent, CoreError> {
+        let detail = self.db.get_game_detail(game_id).await?;
+        let installation = detail
+            .installations
+            .iter()
+            .find(|i| i.provider_id == "classics")
+            .or_else(|| detail.installations.first())
+            .ok_or_else(|| CoreError::Launch("Nenhuma instalação clássica encontrada.".into()))?;
+
+        // Resolve emulator from metadata or default launch target
+        let emulator_id = detail
+            .provider_games
+            .iter()
+            .find(|pg| pg.provider_id == "classics")
+            .and_then(|pg| pg.source_metadata_json.as_deref())
+            .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+            .and_then(|v| {
+                v.get("emulator_id")
+                    .and_then(|e| e.as_str())
+                    .map(str::to_string)
+            });
+
+        let emulators = self.db.list_emulators().await?;
+        let emu = emulator_id
+            .as_deref()
+            .and_then(|eid| emulators.iter().find(|e| e.id == eid));
+
+        let exe_str = emu
+            .and_then(|e| e.exe_path.clone())
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| {
+                installation
+                    .launch_targets
+                    .first()
+                    .map(|t| t.target_value.clone())
+                    .filter(|s| !s.trim().is_empty())
+            })
+            .ok_or_else(|| {
+                CoreError::Launch(
+                    "Configure o executável (.exe) do emulador na aba Classics & Emuladores antes de iniciar."
+                        .into(),
+                )
+            })?;
+
+        let exe_path = validate_executable_path(&exe_str)?;
+        if !exe_path.is_file() {
+            return Err(CoreError::Launch(format!(
+                "Executável do emulador não encontrado no disco: {}",
+                exe_path.display()
+            )));
+        }
+
+        let (rom_target, launched_disc_num, label) = if use_m3u {
+            let m3u = detail
+                .m3u_playlist_path
+                .as_deref()
+                .filter(|p| Path::new(p).is_file())
+                .ok_or_else(|| {
+                    CoreError::Launch("Playlist M3U não disponível para este jogo/emulador.".into())
+                })?;
+            (
+                m3u.to_string(),
+                detail.last_played_disc_number.or(Some(1)),
+                "Playlist M3U (multidisco)".to_string(),
+            )
+        } else {
+            let selected_disc = if let Some(req_num) = disc_number {
+                detail
+                    .discs
+                    .iter()
+                    .find(|d| d.disc_number == req_num)
+                    .ok_or_else(|| {
+                        CoreError::Launch(format!("Disco {req_num} não encontrado neste jogo."))
+                    })?
+            } else if let Some(last_num) = detail.last_played_disc_number {
+                detail
+                    .discs
+                    .iter()
+                    .find(|d| d.disc_number == last_num && d.is_available)
+                    .or_else(|| detail.discs.iter().find(|d| d.is_available))
+                    .ok_or_else(|| {
+                        CoreError::Launch("Nenhum disco disponível no disco local.".into())
+                    })?
+            } else {
+                detail
+                    .discs
+                    .iter()
+                    .find(|d| d.is_available)
+                    .ok_or_else(|| {
+                        CoreError::Launch("Nenhum disco disponível no disco local.".into())
+                    })?
+            };
+
+            if !selected_disc.is_available || !Path::new(&selected_disc.rom_path).is_file() {
+                return Err(CoreError::Launch(format!(
+                    "{} está ausente ou inacessível no disco.",
+                    selected_disc.disc_label
+                )));
+            }
+            (
+                selected_disc.rom_path.clone(),
+                Some(selected_disc.disc_number),
+                selected_disc.disc_label.clone(),
+            )
+        };
+
+        let args: Vec<String> = if let Some(emu_view) = emu {
+            emu_view
+                .default_args
+                .iter()
+                .map(|a| a.replace("{rom}", &rom_target))
+                .collect()
+        } else {
+            vec![rom_target]
+        };
+        let clean_args = validate_launch_args(&args)?;
+
+        let mut cmd = Command::new(&exe_path);
+        if let Some(parent) = exe_path.parent() {
+            cmd.current_dir(parent);
+        }
+        cmd.args(&clean_args);
+        let child = cmd
+            .spawn()
+            .map_err(|e| CoreError::Launch(format!("Falha ao iniciar emulador: {e}")))?;
+
+        if let Some(num) = launched_disc_num {
+            let _ = self.db.mark_game_disc_played(game_id, num).await;
+        } else {
+            let _ = self.db.mark_game_launched(game_id).await;
+        }
+
+        info!(
+            game = %detail.canonical_title,
+            disc = %label,
+            pid = child.id(),
+            "Disco clássico iniciado com sucesso"
+        );
+
+        Ok(LaunchStatusEvent {
+            game_id,
+            installation_id: installation.id,
+            state: LaunchState::Running,
+            message: format!(
+                "{} — {} iniciado (PID {})",
+                detail.canonical_title,
+                label,
+                child.id()
+            ),
+            pid: Some(child.id()),
+            timestamp: Utc::now(),
         })
     }
 
@@ -1162,13 +1545,21 @@ impl ClassicsService {
             let dir_str = path.to_string_lossy().to_string();
             let norm_dir = normalize_windows_path(&dir_str);
             let already_in_library = existing_paths.contains(&norm_dir);
+            let title = clean_rom_title(&dir_name);
+            let excluded_from_auto_import = include_scripts
+                && self
+                    .db
+                    .is_excluded_from_reimport("recomps", &title, &dir_str)
+                    .await
+                    .unwrap_or(false);
 
             candidates.push(ScannedLocalGameCandidate {
-                title: clean_rom_title(&dir_name),
+                title,
                 executable_path: exe_str,
                 install_dir: dir_str,
                 size_bytes: std::fs::metadata(&best_exe).ok().map(|m| m.len()),
                 already_in_library,
+                excluded_from_auto_import,
             });
         }
 
@@ -1365,7 +1756,31 @@ impl ClassicsService {
             .filter(|s| s.starts_with("https://") || s.starts_with("http://"))
             .map(str::to_string);
 
-        let ext_id = format!("recomp:{}", normalize_windows_path(exe));
+        // First attempt to recover any previously soft-removed Recomp with the same title,
+        // preserving playtime, sessions, favorites, notes, and covers without duplicates.
+        if let Some(restored_id) = self
+            .db
+            .restore_removed_recomp_if_exists(
+                title,
+                &install_dir,
+                exe,
+                working_dir.as_deref(),
+                &input.args,
+                monitor_proc.as_deref(),
+            )
+            .await?
+        {
+            info!(title = %title, game_id = %restored_id, "Recomp removido anteriormente restaurado com histórico preservado");
+            return Ok(self.db.get_game_detail(restored_id).await?);
+        }
+
+        // Use title-derived stable external_id so relocating folders never duplicates the game
+        let title_key = normalize_dedup_title(title);
+        let ext_id = if title_key.is_empty() {
+            format!("recomp:{}", normalize_windows_path(exe))
+        } else {
+            format!("recomp:title:{title_key}")
+        };
         let discovered = DiscoveredInstallation {
             provider_id: "recomps".into(),
             external_id: ext_id,
@@ -1411,7 +1826,179 @@ impl ClassicsService {
     }
 
     pub async fn delete_recomp_game(&self, game_id: Uuid) -> Result<(), CoreError> {
-        Ok(self.db.delete_recomp_game(game_id).await?)
+        let _ = self.db.remove_recomp_from_launcher(game_id, false).await?;
+        Ok(())
+    }
+
+    /// Removes a Recomp/GameWave entry from the launcher without touching physical files.
+    pub async fn remove_recomp_from_launcher(
+        &self,
+        game_id: Uuid,
+        delete_local_history: bool,
+    ) -> Result<RemoveRecompResult, CoreError> {
+        Ok(self
+            .db
+            .remove_recomp_from_launcher(game_id, delete_local_history)
+            .await?)
+    }
+
+    /// Verifies on-disk availability of every active Recomp / GameWave installation.
+    /// Differentiates disconnected external drives (`MissingVolume`) from deleted folders (`Uninstalled`),
+    /// never deleting user history, favorites, or statistics.
+    pub async fn verify_recomps_installations(
+        &self,
+    ) -> Result<RecompVerificationSummary, CoreError> {
+        let rows = self.db.list_recomps_for_verification().await?;
+        let mut available = 0usize;
+        let mut unavailable = 0usize;
+        let mut missing_volume = 0usize;
+        let mut changed = 0usize;
+
+        for row in &rows {
+            let volume_offline = row
+                .volume_root
+                .as_deref()
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .is_some_and(|v| !Path::new(v).exists());
+
+            let new_state = if volume_offline {
+                missing_volume += 1;
+                InstallState::MissingVolume
+            } else {
+                let dir_ok =
+                    !row.install_path.trim().is_empty() && Path::new(&row.install_path).is_dir();
+                let exe_ok = row.target_value.as_deref().is_some_and(|t| {
+                    let trimmed = t.trim();
+                    !trimmed.is_empty()
+                        && validate_recomp_launch_path(trimmed).is_ok()
+                        && Path::new(trimmed).is_file()
+                });
+                if dir_ok && exe_ok {
+                    available += 1;
+                    InstallState::Installed
+                } else {
+                    unavailable += 1;
+                    InstallState::Uninstalled
+                }
+            };
+
+            if new_state != row.install_state {
+                self.db
+                    .set_installation_state(row.installation_id, new_state)
+                    .await?;
+                changed += 1;
+            }
+        }
+
+        if changed > 0 {
+            info!(
+                checked = rows.len(),
+                available,
+                unavailable,
+                missing_volume,
+                changed,
+                "Sincronização de Recomps com o sistema de arquivos atualizou estados"
+            );
+        }
+
+        Ok(RecompVerificationSummary {
+            checked: rows.len(),
+            available,
+            unavailable,
+            missing_volume,
+            changed,
+        })
+    }
+
+    /// Relocates an existing Recomp / GameWave installation to a new folder without moving
+    /// physical files or creating duplicate records, preserving all user data and history.
+    pub async fn relocate_recomp_installation(
+        &self,
+        game_id: Uuid,
+        new_folder_path: &str,
+        explicit_exe_path: Option<&str>,
+    ) -> Result<RelocateRecompResult, CoreError> {
+        let trimmed_dir = new_folder_path.trim();
+        if trimmed_dir.is_empty() || trimmed_dir.contains("..") {
+            return Err(CoreError::Config("Pasta selecionada é inválida.".into()));
+        }
+        let dir_path = Path::new(trimmed_dir);
+        if !dir_path.is_dir() {
+            return Err(CoreError::Config(format!(
+                "A pasta informada não existe: {trimmed_dir}"
+            )));
+        }
+
+        if let Some(raw_exe) = explicit_exe_path.map(str::trim).filter(|s| !s.is_empty()) {
+            let valid_exe = validate_recomp_launch_path(raw_exe)?;
+            if !valid_exe.is_file() {
+                return Err(CoreError::Config(format!(
+                    "Arquivo de inicialização não encontrado: {raw_exe}"
+                )));
+            }
+            let updated = self
+                .db
+                .relocate_recomp_installation(game_id, trimmed_dir, raw_exe)
+                .await?;
+            return Ok(RelocateRecompResult {
+                updated: true,
+                needs_executable_selection: false,
+                candidate_executables: vec![raw_exe.to_string()],
+                game: Some(updated),
+                message: "Pasta e executável atualizados com sucesso (histórico preservado)."
+                    .into(),
+            });
+        }
+
+        let mut candidates = Vec::new();
+        collect_candidate_exes(dir_path, 0, true, &mut candidates);
+        let folder_name = dir_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default();
+
+        if let Some(best) = pick_best_game_executable(dir_path, folder_name, true) {
+            let best_str = best.to_string_lossy().to_string();
+            let updated = self
+                .db
+                .relocate_recomp_installation(game_id, trimmed_dir, &best_str)
+                .await?;
+            return Ok(RelocateRecompResult {
+                updated: true,
+                needs_executable_selection: false,
+                candidate_executables: candidates
+                    .into_iter()
+                    .map(|p| p.to_string_lossy().to_string())
+                    .collect(),
+                game: Some(updated),
+                message: format!(
+                    "Pasta atualizada com sucesso usando '{}'. Todo o histórico foi preservado.",
+                    best.file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("executável")
+                ),
+            });
+        }
+
+        Ok(RelocateRecompResult {
+            updated: false,
+            needs_executable_selection: true,
+            candidate_executables: Vec::new(),
+            game: None,
+            message: "Nenhum executável ou script (.exe, .bat, .cmd, .py) foi encontrado automaticamente nessa pasta. Selecione o arquivo principal manualmente.".into(),
+        })
+    }
+
+    pub async fn list_reimport_exclusions(
+        &self,
+        provider_id: Option<&str>,
+    ) -> Result<Vec<ReimportExclusionView>, CoreError> {
+        Ok(self.db.list_reimport_exclusions(provider_id).await?)
+    }
+
+    pub async fn delete_reimport_exclusion(&self, exclusion_id: Uuid) -> Result<(), CoreError> {
+        Ok(self.db.delete_reimport_exclusion(exclusion_id).await?)
     }
 
     pub async fn update_local_game_launch(
@@ -1703,6 +2290,29 @@ fn is_batch_script_path(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("bat") || e.eq_ignore_ascii_case("cmd"))
+}
+
+fn write_m3u_playlist(data_dir: &Path, stable_key: &str, disc_paths: &[String]) -> Option<String> {
+    use std::fmt::Write as _;
+
+    use sha2::{Digest, Sha256};
+
+    if disc_paths.len() < 2 {
+        return None;
+    }
+    let playlists_dir = data_dir.join("playlists");
+    std::fs::create_dir_all(&playlists_dir).ok()?;
+    let mut hasher = Sha256::new();
+    hasher.update(stable_key.as_bytes());
+    let bytes = hasher.finalize();
+    let mut hex_slug = String::with_capacity(20);
+    for b in bytes.iter().take(10) {
+        let _ = write!(&mut hex_slug, "{b:02x}");
+    }
+    let m3u_path = playlists_dir.join(format!("{hex_slug}.m3u"));
+    let content = format!("{}\r\n", disc_paths.join("\r\n"));
+    std::fs::write(&m3u_path, content).ok()?;
+    Some(m3u_path.to_string_lossy().to_string())
 }
 
 fn pick_best_game_executable(
@@ -2312,6 +2922,192 @@ mod tests {
             .await?;
         assert_eq!(imported.imported, 1);
         assert_eq!(imported.skipped, 0);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn groups_multidisc_roms_preserving_versions_and_generates_m3u()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let tmp = TempDir::new()?;
+        let db = NexusDatabase::connect_in_memory().await?;
+        let paths = NexusPaths::from_root(tmp.path().join("nexus_data"))?;
+        let svc = ClassicsService::new(db.clone(), paths)?;
+        svc.refresh_emulators().await?;
+
+        let ps1_dir = tmp.path().join("PS1");
+        std::fs::create_dir_all(&ps1_dir)?;
+        std::fs::write(
+            ps1_dir.join("Metal Gear Solid (Disco 1) (BR).chd"),
+            b"disc1payload",
+        )?;
+        std::fs::write(
+            ps1_dir.join("Metal Gear Solid (Disco 2) (BR).chd"),
+            b"disc2payload",
+        )?;
+        std::fs::write(
+            ps1_dir.join("Metal Gear Solid (Disc 1) (USA).chd"),
+            b"usadisc1",
+        )?;
+        std::fs::write(ps1_dir.join("Spider-Man (USA).chd"), b"spidey1")?;
+        std::fs::write(ps1_dir.join("Spider-Man 2 (USA).chd"), b"spidey2")?;
+
+        svc.add_rom_folder(&AddRomFolderInput {
+            emulator_id: "duckstation".into(),
+            system_code: "ps1".into(),
+            system_name: "PlayStation 1".into(),
+            folder_path: ps1_dir.to_string_lossy().to_string(),
+            extensions: vec!["chd".into()],
+        })
+        .await?;
+
+        let summary = svc.scan_rom_folders().await?;
+        // 4 distinct games: MGS (BR 2-disc), MGS (USA 1-disc), Spider-Man, Spider-Man 2
+        assert_eq!(summary.roms_discovered, 4);
+
+        let games = db
+            .list_games(&nexus_domain::LibraryFilter {
+                provider_id: Some("classics".into()),
+                ..Default::default()
+            })
+            .await?;
+        assert_eq!(games.len(), 4);
+
+        let mgs_br = games
+            .iter()
+            .find(|g| g.canonical_title == "Metal Gear Solid" && g.disc_count == 2)
+            .ok_or("MGS BR 2-disc game missing")?;
+        let detail = db.get_game_detail(mgs_br.id).await?;
+        assert_eq!(detail.discs.len(), 2);
+        assert_eq!(detail.discs[0].disc_number, 1);
+        assert_eq!(detail.discs[1].disc_number, 2);
+        assert!(detail.discs[0].is_available);
+        assert!(detail.discs[1].is_available);
+        assert!(detail.m3u_playlist_path.is_some());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn verifies_relocates_soft_removes_and_recovers_recomp_with_history()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let tmp = TempDir::new()?;
+        let db = NexusDatabase::connect_in_memory().await?;
+        let paths = NexusPaths::from_root(tmp.path().join("nexus_data"))?;
+        let svc = ClassicsService::new(db.clone(), paths)?;
+
+        let dir_v1 = tmp.path().join("RecompV1");
+        let dir_v2 = tmp.path().join("RecompV2");
+        std::fs::create_dir_all(&dir_v1)?;
+        std::fs::create_dir_all(&dir_v2)?;
+        let exe_v1 = dir_v1.join("PortGame.exe");
+        let exe_v2 = dir_v2.join("PortGame.exe");
+        std::fs::write(&exe_v1, b"MZrecompv1")?;
+        std::fs::write(&exe_v2, b"MZrecompv2")?;
+
+        let created = svc
+            .add_recomp_game(&AddRecompInput {
+                title: "Shadow Port".into(),
+                executable_path: exe_v1.to_string_lossy().to_string(),
+                source_platform: Some("PlayStation 4".into()),
+                working_dir: None,
+                args: vec!["--60fps".into()],
+                project_url: None,
+                monitor_process_name: None,
+            })
+            .await?;
+
+        // Mark favorite and record play session
+        db.update_game_user_data(
+            created.id,
+            &nexus_domain::UpdateGameUserData {
+                is_favorite: Some(true),
+                personal_notes: Some("Roda perfeito!".into()),
+                ..Default::default()
+            },
+        )
+        .await?;
+        let sess_id = db
+            .start_play_session(
+                created.id,
+                None,
+                "recomps",
+                Some("PortGame.exe"),
+                Some(1234),
+            )
+            .await?;
+        db.finish_play_session(sess_id, 5400).await?;
+
+        // 1. Delete folder physically -> verification marks unavailable without deleting history
+        std::fs::remove_dir_all(&dir_v1)?;
+        let verif = svc.verify_recomps_installations().await?;
+        assert_eq!(verif.unavailable, 1);
+        assert_eq!(verif.changed, 1);
+
+        let after_del = db.get_game_detail(created.id).await?;
+        assert_eq!(
+            after_del.installations[0].install_state,
+            InstallState::Uninstalled
+        );
+        assert!(after_del.is_favorite);
+        assert_eq!(after_del.total_playtime_seconds, 5400);
+
+        // 2. Relocate to dir_v2 -> becomes available again, preserves game ID, favorite, notes, args & playtime
+        let relocated = svc
+            .relocate_recomp_installation(created.id, &dir_v2.to_string_lossy(), None)
+            .await?;
+        assert!(relocated.updated);
+        let rel_game = relocated.game.ok_or("missing relocated game")?;
+        assert_eq!(rel_game.id, created.id);
+        assert_eq!(
+            rel_game.installations[0].install_state,
+            InstallState::Installed
+        );
+        assert_eq!(
+            rel_game.installations[0].launch_targets[0].allowed_args,
+            vec!["--60fps"]
+        );
+        assert!(rel_game.is_favorite);
+        assert_eq!(rel_game.total_playtime_seconds, 5400);
+
+        // 3. Soft remove -> disappears from active library, records exclusion, preserves sessions in statistics
+        let removed = svc.remove_recomp_from_launcher(created.id, false).await?;
+        assert!(removed.history_preserved);
+        assert!(removed.exclusion_recorded);
+        assert!(exe_v2.is_file()); // physical file NEVER deleted!
+
+        let active = db
+            .list_games(&nexus_domain::LibraryFilter {
+                provider_ids: vec!["recomps".into()],
+                ..Default::default()
+            })
+            .await?;
+        assert!(active.is_empty());
+
+        let stats = db.get_gamer_statistics_overview().await?;
+        assert_eq!(stats.total_sessions_count, 1);
+        assert_eq!(stats.nexus_tracked_seconds, 5400);
+
+        // Reimport exclusion prevents auto-import
+        assert!(
+            db.is_excluded_from_reimport("recomps", "Shadow Port", &dir_v2.to_string_lossy())
+                .await?
+        );
+
+        // 4. Re-adding manually recovers original game ID & preserved history without duplicates!
+        let recovered = svc
+            .add_recomp_game(&AddRecompInput {
+                title: "Shadow Port".into(),
+                executable_path: exe_v2.to_string_lossy().to_string(),
+                source_platform: Some("PlayStation 4".into()),
+                working_dir: None,
+                args: vec![],
+                project_url: None,
+                monitor_process_name: None,
+            })
+            .await?;
+        assert_eq!(recovered.id, created.id);
+        assert!(recovered.is_favorite);
+        assert_eq!(recovered.total_playtime_seconds, 5400);
+        assert_eq!(recovered.personal_notes.as_deref(), Some("Roda perfeito!"));
         Ok(())
     }
 }

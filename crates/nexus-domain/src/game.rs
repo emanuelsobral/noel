@@ -223,6 +223,25 @@ pub struct GameCardSummary {
     pub emulator_id: Option<String>,
     #[serde(default)]
     pub emulator_name: Option<String>,
+    #[serde(default)]
+    pub disc_count: i64,
+    #[serde(default)]
+    pub achievement_unlocked: Option<i64>,
+    #[serde(default)]
+    pub achievement_total: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GameDiscView {
+    pub id: Uuid,
+    pub disc_number: i32,
+    pub disc_total: Option<i32>,
+    pub disc_label: String,
+    pub rom_path: String,
+    pub size_bytes: Option<i64>,
+    pub is_available: bool,
+    pub last_played_at: Option<DateTime<Utc>>,
+    pub external_disc_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -318,6 +337,12 @@ pub struct GameDetail {
     pub installations: Vec<InstallationView>,
     #[serde(default)]
     pub editions: Vec<GameEditionView>,
+    #[serde(default)]
+    pub discs: Vec<GameDiscView>,
+    #[serde(default)]
+    pub m3u_playlist_path: Option<String>,
+    #[serde(default)]
+    pub last_played_disc_number: Option<i32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -468,11 +493,34 @@ pub struct GameWaveCatalogView {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BecauseYouPlayedShelf {
+    pub title: String,
+    pub subtitle: String,
+    pub anchor_game_id: Option<Uuid>,
+    pub anchor_game_title: Option<String>,
+    pub session_duration_seconds: Option<i64>,
+    pub is_fallback: bool,
+    pub games: Vec<GameCardSummary>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GenreShelf {
+    pub genre: String,
+    pub total_playtime_seconds: i64,
+    pub games_count: usize,
+    pub games: Vec<GameCardSummary>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DashboardSummary {
     pub hero_game: Option<GameCardSummary>,
     pub continue_playing: Vec<GameCardSummary>,
     pub favorites: Vec<GameCardSummary>,
     pub recently_added: Vec<GameCardSummary>,
+    #[serde(default)]
+    pub because_you_played: Option<BecauseYouPlayedShelf>,
+    #[serde(default)]
+    pub genre_shelves: Vec<GenreShelf>,
     pub total_games: i64,
     pub installed_games: i64,
     pub total_installed_bytes: i64,

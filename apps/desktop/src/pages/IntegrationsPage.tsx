@@ -287,7 +287,7 @@ export function IntegrationsPage() {
   const steamWebConfigured = Boolean(steamWebQuery.data?.configured);
 
   return (
-    <div className="flex-1 overflow-y-auto p-6">
+    <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden p-6">
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#232B3D] pb-4">
         <div>
           <h1

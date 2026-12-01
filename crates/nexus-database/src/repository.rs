@@ -7,16 +7,18 @@ use chrono::{DateTime, Utc};
 use nexus_domain::{
     AccountConnectionStatus, AccountView, AchievementSource, AchievementView, AchievementsOverview,
     AddRomFolderInput, ArtworkKind, AuthMethod, AuthStatus, BacklogStatItem, BacklogStatus,
-    CapabilityKey, CapabilityStatus, ClientDetection, ConflictResolutionAction, DashboardSummary,
-    DiscoveredInstallation, EmulatorView, EntitlementType, GameAchievementRollup,
-    GameAchievementSummary, GameCardSummary, GameDetail, GameKind, GamerStatisticsOverview,
-    ImplementationStatus, ImportConflictView, InstallState, InstallationView, LaunchTargetKind,
-    LaunchTargetView, LibraryFilter, LibrarySort, MonitoredInstallation, PlatformStatItem,
-    PlaySessionStatus, PlaySessionView, ProviderCapability, ProviderCategory, ProviderCountSummary,
-    ProviderDescriptor, ProviderGameView, ProviderStatusView, RecentAchievementItem, RomFolderView,
-    SaveBackupRecord, StorageGameEntry, StorageOverview, StorageVolumeGroup, SyncProviderResult,
-    SyncRunStatus, SyncRunView, TopPlayedGameItem, UpdateGameUserData, UpdateLocalLaunchInput,
-    UpsertAccountRecord, UpsertAchievementRecord, ValidationStatus, VolumeStorageSummary,
+    BecauseYouPlayedShelf, CapabilityKey, CapabilityStatus, ClientDetection,
+    ConflictResolutionAction, DashboardSummary, DiscoveredInstallation, EmulatorView,
+    EntitlementType, GameAchievementRollup, GameAchievementSummary, GameCardSummary, GameDetail,
+    GameDiscView, GameKind, GamerStatisticsOverview, GenreShelf, ImplementationStatus,
+    ImportConflictView, InstallState, InstallationView, LaunchTargetKind, LaunchTargetView,
+    LibraryFilter, LibrarySort, MonitoredInstallation, PlatformStatItem, PlaySessionStatus,
+    PlaySessionView, ProviderCapability, ProviderCategory, ProviderCountSummary,
+    ProviderDescriptor, ProviderGameView, ProviderStatusView, RecentAchievementItem,
+    ReimportExclusionView, RemoveRecompResult, RomFolderView, SaveBackupRecord, StorageGameEntry,
+    StorageOverview, StorageVolumeGroup, SyncProviderResult, SyncRunStatus, SyncRunView,
+    TopPlayedGameItem, UpdateGameUserData, UpdateLocalLaunchInput, UpsertAccountRecord,
+    UpsertAchievementRecord, UpsertGameDiscInput, ValidationStatus, VolumeStorageSummary,
     extract_volume_root, normalize_dedup_title, normalize_sort_title, normalize_windows_path,
     title_token_similarity,
 };
@@ -1873,11 +1875,14 @@ impl NexusDatabase {
                     ELSE 0
                 END AS is_former_subscription,
                 MAX(pg.commercial_origin) AS commercial_origin,
-                MAX(pg.source_metadata_json) AS source_metadata_json
+                MAX(pg.source_metadata_json) AS source_metadata_json,
+                (SELECT COUNT(*) FROM game_discs gd WHERE gd.game_id = g.id) AS disc_count,
+                (SELECT SUM(CASE WHEN a.is_unlocked = 1 THEN 1 ELSE 0 END) FROM achievements a WHERE a.game_id = g.id) AS achievement_unlocked,
+                (SELECT COUNT(*) FROM achievements a WHERE a.game_id = g.id) AS achievement_total
             FROM games g
             LEFT JOIN provider_games pg ON pg.game_id = g.id
             LEFT JOIN installations i ON i.provider_game_id = pg.id
-            WHERE 1 = 1
+            WHERE g.is_removed_from_launcher = 0
             "#,
         );
 
@@ -2096,6 +2101,24 @@ impl NexusDatabase {
             system_name,
             emulator_id,
             emulator_name,
+            disc_count: row.try_get::<i64, _>("disc_count").unwrap_or(0),
+            achievement_unlocked: {
+                let total = row.try_get::<i64, _>("achievement_total").unwrap_or(0);
+                if total > 0 {
+                    Some(
+                        row.try_get::<Option<i64>, _>("achievement_unlocked")
+                            .ok()
+                            .flatten()
+                            .unwrap_or(0),
+                    )
+                } else {
+                    None
+                }
+            },
+            achievement_total: {
+                let total = row.try_get::<i64, _>("achievement_total").unwrap_or(0);
+                (total > 0).then_some(total)
+            },
         })
     }
 
@@ -2116,8 +2139,8 @@ impl NexusDatabase {
 
         let continue_playing: Vec<GameCardSummary> = all_visible
             .iter()
-            .filter(|g| g.last_played_at.is_some())
-            .take(10)
+            .filter(|g| g.last_played_at.is_some() || g.total_playtime_seconds > 0)
+            .take(16)
             .cloned()
             .collect();
 
@@ -2188,11 +2211,15 @@ impl NexusDatabase {
                     ELSE 0
                 END AS is_former_subscription,
                 MAX(pg.commercial_origin) AS commercial_origin,
-                MAX(pg.source_metadata_json) AS source_metadata_json
+                MAX(pg.source_metadata_json) AS source_metadata_json,
+                (SELECT COUNT(*) FROM game_discs gd WHERE gd.game_id = g.id) AS disc_count,
+                (SELECT SUM(CASE WHEN a.is_unlocked = 1 THEN 1 ELSE 0 END) FROM achievements a WHERE a.game_id = g.id) AS achievement_unlocked,
+                (SELECT COUNT(*) FROM achievements a WHERE a.game_id = g.id) AS achievement_total
             FROM games g
             LEFT JOIN provider_games pg ON pg.game_id = g.id
             LEFT JOIN installations i ON i.provider_game_id = pg.id
             WHERE g.is_hidden = 0
+              AND g.is_removed_from_launcher = 0
               AND EXISTS (
                 SELECT 1 FROM provider_games pgown
                 WHERE pgown.game_id = g.id
@@ -2200,7 +2227,7 @@ impl NexusDatabase {
               )
             GROUP BY g.id
             ORDER BY g.created_at DESC
-            LIMIT 12
+            LIMIT 16
             "#,
         )
         .fetch_all(&self.pool)
@@ -2211,6 +2238,9 @@ impl NexusDatabase {
             recently_added.push(Self::map_card_row(&row)?);
         }
 
+        let (because_you_played, genre_shelves) =
+            self.compute_personalized_home_shelves(&all_visible).await?;
+
         let provider_rows = sqlx::query(
             r#"
             SELECT
@@ -2218,7 +2248,7 @@ impl NexusDatabase {
                 COUNT(DISTINCT pg.game_id) AS total,
                 COUNT(DISTINCT CASE WHEN i.install_state = 'installed' THEN pg.game_id END) AS installed
             FROM provider_games pg
-            JOIN games g ON g.id = pg.game_id AND g.is_hidden = 0
+            JOIN games g ON g.id = pg.game_id AND g.is_hidden = 0 AND g.is_removed_from_launcher = 0
             LEFT JOIN installations i ON i.provider_game_id = pg.id
             WHERE pg.entitlement_type != 'former_subscription'
             GROUP BY pg.provider_id
@@ -2274,6 +2304,8 @@ impl NexusDatabase {
             continue_playing,
             favorites,
             recently_added,
+            because_you_played,
+            genre_shelves,
             total_games,
             installed_games,
             total_installed_bytes,
@@ -2460,6 +2492,52 @@ impl NexusDatabase {
             });
         }
 
+        let disc_rows =
+            sqlx::query("SELECT * FROM game_discs WHERE game_id = ?1 ORDER BY disc_number ASC")
+                .bind(&id_str)
+                .fetch_all(&self.pool)
+                .await?;
+
+        let mut discs = Vec::with_capacity(disc_rows.len());
+        let mut last_played_disc: Option<(DateTime<Utc>, i32)> = None;
+        for dr in disc_rows {
+            let disc_number: i32 = dr.try_get("disc_number")?;
+            let last_disc_played = dr
+                .try_get::<Option<String>, _>("last_played_at")?
+                .as_deref()
+                .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+                .map(|dt| dt.with_timezone(&Utc));
+            if let Some(ts) = last_disc_played
+                && last_played_disc.is_none_or(|(prev_ts, _)| ts > prev_ts)
+            {
+                last_played_disc = Some((ts, disc_number));
+            }
+            let rom_path: String = dr.try_get("rom_path")?;
+            let db_avail = dr.try_get::<i64, _>("is_available")? != 0;
+            let is_available = db_avail && Path::new(&rom_path).is_file();
+            discs.push(GameDiscView {
+                id: Uuid::parse_str(&dr.try_get::<String, _>("id")?)?,
+                disc_number,
+                disc_total: dr.try_get("disc_total")?,
+                disc_label: dr.try_get("disc_label")?,
+                rom_path,
+                size_bytes: dr.try_get("size_bytes")?,
+                is_available,
+                last_played_at: last_disc_played,
+                external_disc_id: dr.try_get("external_disc_id")?,
+            });
+        }
+
+        let m3u_playlist_path = provider_games.iter().find_map(|pg| {
+            let raw = pg.source_metadata_json.as_deref()?;
+            let val = serde_json::from_str::<serde_json::Value>(raw).ok()?;
+            val.get("m3u_playlist_path")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && Path::new(s).is_file())
+                .map(str::to_string)
+        });
+
         Ok(GameDetail {
             id: game_id,
             canonical_title: row.try_get("canonical_title")?,
@@ -2491,6 +2569,9 @@ impl NexusDatabase {
             provider_games,
             installations,
             editions,
+            discs,
+            m3u_playlist_path,
+            last_played_disc_number: last_played_disc.map(|(_, num)| num),
         })
     }
 
@@ -3165,7 +3246,7 @@ impl NexusDatabase {
             FROM installations i
             JOIN provider_games pg ON pg.id = i.provider_game_id
             JOIN games g ON g.id = pg.game_id
-            WHERE i.install_state = 'installed' AND g.is_hidden = 0
+            WHERE i.install_state = 'installed' AND g.is_hidden = 0 AND g.is_removed_from_launcher = 0
             ORDER BY volume_root ASC, COALESCE(i.size_bytes, 0) DESC, g.sort_title ASC
             "#,
         )
@@ -3637,10 +3718,12 @@ impl NexusDatabase {
                     g.cover_cache_path,
                     COUNT(*) AS total_count,
                     SUM(a.is_unlocked) AS unlocked_count,
-                    MAX(a.source) AS source
+                    MAX(a.source) AS source,
+                    MAX(CASE WHEN a.is_unlocked = 1 THEN a.unlocked_at ELSE NULL END) AS last_unlocked_at,
+                    g.total_playtime_seconds
                 FROM achievements a
                 JOIN games g ON g.id = a.game_id
-                WHERE g.is_hidden = 0 AND a.provider_id = ?1
+                WHERE g.is_hidden = 0 AND g.is_removed_from_launcher = 0 AND a.provider_id = ?1
                 GROUP BY a.game_id, a.provider_id
                 ORDER BY
                     (CAST(SUM(a.is_unlocked) AS REAL) / COUNT(*)) DESC,
@@ -3661,10 +3744,12 @@ impl NexusDatabase {
                     g.cover_cache_path,
                     COUNT(*) AS total_count,
                     SUM(a.is_unlocked) AS unlocked_count,
-                    MAX(a.source) AS source
+                    MAX(a.source) AS source,
+                    MAX(CASE WHEN a.is_unlocked = 1 THEN a.unlocked_at ELSE NULL END) AS last_unlocked_at,
+                    g.total_playtime_seconds
                 FROM achievements a
                 JOIN games g ON g.id = a.game_id
-                WHERE g.is_hidden = 0
+                WHERE g.is_hidden = 0 AND g.is_removed_from_launcher = 0
                 GROUP BY a.game_id, a.provider_id
                 ORDER BY
                     (CAST(SUM(a.is_unlocked) AS REAL) / COUNT(*)) DESC,
@@ -3676,7 +3761,7 @@ impl NexusDatabase {
             .await?
         };
 
-        let mut by_game = Vec::with_capacity(rollup_rows.len());
+        let mut by_game: Vec<GameAchievementRollup> = Vec::with_capacity(rollup_rows.len());
         let mut total_achievements = 0i64;
         let mut unlocked_achievements = 0i64;
         let mut perfect_games_count = 0i64;
@@ -3689,14 +3774,28 @@ impl NexusDatabase {
             if total_count <= 0 {
                 continue;
             }
-            unique_games.insert(game_id);
+            // Deduplicate per canonical game across providers (rows are already sorted by
+            // highest completion_percent & unlocked_count first) so a game never appears twice.
+            if !unique_games.insert(game_id) {
+                continue;
+            }
             total_achievements += total_count;
             unlocked_achievements += unlocked_count;
-            if unlocked_count == total_count {
+            let is_perfect = unlocked_count == total_count;
+            if is_perfect {
                 perfect_games_count += 1;
             }
             let completion_percent = ((unlocked_count as f64) / (total_count as f64)) * 100.0;
             let source = AchievementSource::from_db(&r.try_get::<String, _>("source")?);
+            let completed_at = if is_perfect {
+                r.try_get::<Option<String>, _>("last_unlocked_at")?
+                    .as_deref()
+                    .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+                    .map(|dt| dt.with_timezone(&Utc))
+            } else {
+                None
+            };
+            let total_playtime_seconds: i64 = r.try_get("total_playtime_seconds").unwrap_or(0);
 
             by_game.push(GameAchievementRollup {
                 game_id,
@@ -3707,6 +3806,8 @@ impl NexusDatabase {
                 total_count,
                 completion_percent,
                 source,
+                completed_at,
+                total_playtime_seconds,
             });
         }
 
@@ -3717,6 +3818,7 @@ impl NexusDatabase {
                 FROM achievements a
                 JOIN games g ON g.id = a.game_id
                 WHERE g.is_hidden = 0
+                  AND g.is_removed_from_launcher = 0
                   AND a.provider_id = ?1
                   AND a.is_unlocked = 1
                   AND a.rarity_percent IS NOT NULL
@@ -3734,6 +3836,7 @@ impl NexusDatabase {
                 FROM achievements a
                 JOIN games g ON g.id = a.game_id
                 WHERE g.is_hidden = 0
+                  AND g.is_removed_from_launcher = 0
                   AND a.is_unlocked = 1
                   AND a.rarity_percent IS NOT NULL
                   AND a.rarity_percent > 0.0
@@ -3750,12 +3853,12 @@ impl NexusDatabase {
                 SELECT a.*, g.canonical_title AS game_title, g.cover_cache_path
                 FROM achievements a
                 JOIN games g ON g.id = a.game_id
-                WHERE g.is_hidden = 0 AND a.is_unlocked = 1 AND a.provider_id = ?1
+                WHERE g.is_hidden = 0 AND g.is_removed_from_launcher = 0 AND a.is_unlocked = 1 AND a.provider_id = ?1
                 ORDER BY
                     CASE WHEN a.unlocked_at IS NULL THEN 1 ELSE 0 END ASC,
                     a.unlocked_at DESC,
                     a.updated_at DESC
-                LIMIT 30
+                LIMIT 40
                 "#,
             )
             .bind(provider)
@@ -3767,12 +3870,12 @@ impl NexusDatabase {
                 SELECT a.*, g.canonical_title AS game_title, g.cover_cache_path
                 FROM achievements a
                 JOIN games g ON g.id = a.game_id
-                WHERE g.is_hidden = 0 AND a.is_unlocked = 1
+                WHERE g.is_hidden = 0 AND g.is_removed_from_launcher = 0 AND a.is_unlocked = 1
                 ORDER BY
                     CASE WHEN a.unlocked_at IS NULL THEN 1 ELSE 0 END ASC,
                     a.unlocked_at DESC,
                     a.updated_at DESC
-                LIMIT 30
+                LIMIT 40
                 "#,
             )
             .fetch_all(&self.pool)
@@ -3853,7 +3956,7 @@ impl NexusDatabase {
             FROM installations i
             JOIN provider_games pg ON pg.id = i.provider_game_id
             JOIN games g ON g.id = pg.game_id
-            WHERE i.install_state = 'installed' AND g.is_hidden = 0
+            WHERE i.install_state = 'installed' AND g.is_hidden = 0 AND g.is_removed_from_launcher = 0
             "#,
         )
         .fetch_all(&self.pool)
@@ -4710,7 +4813,7 @@ impl NexusDatabase {
             SELECT COUNT(DISTINCT pg.game_id)
             FROM provider_games pg
             JOIN games g ON g.id = pg.game_id
-            WHERE pg.provider_id = 'classics' AND g.is_hidden = 0
+            WHERE pg.provider_id = 'classics' AND g.is_hidden = 0 AND g.is_removed_from_launcher = 0
             "#,
         )
         .fetch_one(&self.pool)
@@ -4863,6 +4966,1074 @@ impl NexusDatabase {
         drop(_write_guard);
         self.get_game_detail(game_id).await
     }
+
+    // ─── Personalized Home Shelves (4h Single Session Recommendations & Dynamic Genres) ───
+
+    async fn compute_personalized_home_shelves(
+        &self,
+        all_visible: &[GameCardSummary],
+    ) -> Result<(Option<BecauseYouPlayedShelf>, Vec<GenreShelf>), DatabaseError> {
+        if all_visible.is_empty() {
+            return Ok((None, Vec::new()));
+        }
+
+        let card_map: HashMap<Uuid, &GameCardSummary> =
+            all_visible.iter().map(|c| (c.id, c)).collect();
+
+        // Fetch lightweight metadata (genres, developer, publisher, description, title, playtime, favorite)
+        let meta_rows = sqlx::query(
+            r#"
+            SELECT
+                id, canonical_title, game_kind, genres_json, developer, publisher,
+                description, total_playtime_seconds, is_favorite
+            FROM games
+            WHERE is_hidden = 0 AND is_removed_from_launcher = 0
+            "#,
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        struct GameMeta {
+            id: Uuid,
+            title: String,
+            game_kind: String,
+            genres: Vec<String>,
+            genres_norm: Vec<String>,
+            developer: Option<String>,
+            publisher: Option<String>,
+            keywords: std::collections::HashSet<String>,
+            franchise_key: String,
+            playtime_seconds: i64,
+            is_favorite: bool,
+        }
+
+        let mut metas: Vec<GameMeta> = Vec::with_capacity(meta_rows.len());
+        let mut genre_doc_freq: HashMap<String, usize> = HashMap::new();
+
+        for r in meta_rows {
+            let Ok(id) = Uuid::parse_str(&r.try_get::<String, _>("id")?) else {
+                continue;
+            };
+            if !card_map.contains_key(&id) {
+                continue;
+            }
+            let title: String = r.try_get("canonical_title")?;
+            let game_kind: String = r.try_get("game_kind")?;
+            let genres_raw: String = r.try_get("genres_json")?;
+            let raw_genres: Vec<String> = serde_json::from_str(&genres_raw).unwrap_or_default();
+            let mut genres = Vec::new();
+            let mut genres_norm = Vec::new();
+            for g in raw_genres {
+                let clean = g.trim();
+                if clean.is_empty() {
+                    continue;
+                }
+                let norm = clean.to_lowercase();
+                if !genres_norm.contains(&norm) {
+                    *genre_doc_freq.entry(norm.clone()).or_insert(0) += 1;
+                    genres.push(clean.to_string());
+                    genres_norm.push(norm);
+                }
+            }
+            let developer: Option<String> = r
+                .try_get::<Option<String>, _>("developer")?
+                .map(|s| s.trim().to_lowercase())
+                .filter(|s| !s.is_empty());
+            let publisher: Option<String> = r
+                .try_get::<Option<String>, _>("publisher")?
+                .map(|s| s.trim().to_lowercase())
+                .filter(|s| !s.is_empty());
+            let description: Option<String> = r.try_get("description")?;
+            let keywords = extract_gameplay_keywords(description.as_deref(), &genres);
+            let franchise_key = extract_franchise_prefix(&title);
+
+            metas.push(GameMeta {
+                id,
+                title,
+                game_kind,
+                genres,
+                genres_norm,
+                developer,
+                publisher,
+                keywords,
+                franchise_key,
+                playtime_seconds: r.try_get("total_playtime_seconds")?,
+                is_favorite: r.try_get::<i64, _>("is_favorite")? != 0,
+            });
+        }
+
+        // Build user preference profile from actual played/favorited games
+        let mut user_genre_weights: HashMap<String, f64> = HashMap::new();
+        let mut user_dev_weights: HashMap<String, f64> = HashMap::new();
+        let mut genre_playtime: HashMap<String, (String, i64, Vec<Uuid>)> = HashMap::new();
+
+        for m in &metas {
+            let weight = (m.playtime_seconds as f64 / 3600.0).min(80.0)
+                + if m.is_favorite { 6.0 } else { 0.0 };
+            if weight > 0.0 {
+                for g in &m.genres_norm {
+                    *user_genre_weights.entry(g.clone()).or_insert(0.0) += weight;
+                }
+                if let Some(ref dev) = m.developer {
+                    *user_dev_weights.entry(dev.clone()).or_insert(0.0) += weight;
+                }
+            }
+            for (raw_g, norm_g) in m.genres.iter().zip(m.genres_norm.iter()) {
+                let entry = genre_playtime
+                    .entry(norm_g.clone())
+                    .or_insert_with(|| (raw_g.clone(), 0, Vec::new()));
+                entry.1 = entry.1.saturating_add(m.playtime_seconds);
+                entry.2.push(m.id);
+            }
+        }
+
+        // 1. Check most recent SINGLE play_session >= 4 hours (14400 seconds)
+        const FOUR_HOURS_SECS: i64 = 14_400;
+        let anchor_row = sqlx::query(
+            r#"
+            SELECT ps.game_id, ps.duration_seconds
+            FROM play_sessions ps
+            JOIN games g ON g.id = ps.game_id
+            WHERE ps.duration_seconds >= ?1
+              AND g.is_hidden = 0
+              AND g.is_removed_from_launcher = 0
+            ORDER BY COALESCE(ps.ended_at, ps.last_checkpoint_at, ps.started_at) DESC
+            LIMIT 1
+            "#,
+        )
+        .bind(FOUR_HOURS_SECS)
+        .fetch_optional(&self.pool)
+        .await?;
+
+        let total_docs = metas.len().max(1) as f64;
+        let mut because_shelf: Option<BecauseYouPlayedShelf> = None;
+
+        if let Some(ar) = anchor_row
+            && let Ok(anchor_id) = Uuid::parse_str(&ar.try_get::<String, _>("game_id")?)
+            && let Some(anchor) = metas.iter().find(|m| m.id == anchor_id)
+        {
+            let session_secs: i64 = ar.try_get("duration_seconds")?;
+            let mut scored: Vec<(f64, Uuid)> = Vec::new();
+
+            for cand in &metas {
+                if cand.id == anchor.id {
+                    continue;
+                }
+                let mut score = 0.0f64;
+
+                // Inverse-frequency weighted shared genres/subgenres
+                for g in &cand.genres_norm {
+                    if anchor.genres_norm.contains(g) {
+                        let df = *genre_doc_freq.get(g).unwrap_or(&1) as f64;
+                        let idf = (total_docs / df).ln().max(0.4) + 1.0;
+                        score += 3.5 * idf;
+                    }
+                }
+
+                // Developer & publisher affinity
+                if anchor.developer.is_some() && anchor.developer == cand.developer {
+                    score += 5.5;
+                }
+                if anchor.publisher.is_some() && anchor.publisher == cand.publisher {
+                    score += 2.0;
+                }
+
+                // Franchise / series prefix affinity
+                if !anchor.franchise_key.is_empty() && anchor.franchise_key == cand.franchise_key {
+                    score += 5.0;
+                }
+
+                // Thematic & mechanics overlap from real metadata descriptions
+                if !anchor.keywords.is_empty() && !cand.keywords.is_empty() {
+                    let shared_kw = anchor.keywords.intersection(&cand.keywords).count().min(5);
+                    score += (shared_kw as f64) * 1.4;
+                }
+
+                // Same game kind / ecosystem
+                if anchor.game_kind == cand.game_kind && score > 0.0 {
+                    score += 1.0;
+                }
+
+                // Only recommend when genuine metadata similarity exists (never fabricate)
+                if score <= 0.0 {
+                    continue;
+                }
+
+                // User historical preference bonus
+                let pref_bonus: f64 = cand
+                    .genres_norm
+                    .iter()
+                    .filter_map(|g| user_genre_weights.get(g))
+                    .sum::<f64>()
+                    .min(20.0)
+                    * 0.08;
+                score += pref_bonus;
+
+                // Prioritize unplayed or lightly explored games for discovery
+                if cand.playtime_seconds == 0 {
+                    score *= 1.35;
+                } else if cand.playtime_seconds < 7_200 {
+                    score *= 1.15;
+                } else {
+                    score *= 0.85;
+                }
+
+                scored.push((score, cand.id));
+            }
+
+            scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+
+            let rec_games: Vec<GameCardSummary> = scored
+                .into_iter()
+                .take(16)
+                .filter_map(|(_, gid)| card_map.get(&gid).copied().cloned())
+                .collect();
+
+            if !rec_games.is_empty() {
+                let hrs = session_secs / 3600;
+                let mins = (session_secs % 3600) / 60;
+                because_shelf = Some(BecauseYouPlayedShelf {
+                    title: format!("Porque você jogou muito {}", anchor.title),
+                    subtitle: format!(
+                        "Baseado na sua sessão contínua de {hrs}h {mins:02}m · priorizando títulos semelhantes ainda pouco explorados"
+                    ),
+                    anchor_game_id: Some(anchor.id),
+                    anchor_game_title: Some(anchor.title.clone()),
+                    session_duration_seconds: Some(session_secs),
+                    is_fallback: false,
+                    games: rec_games,
+                });
+            }
+        }
+
+        // Fallback: "Recomendados para você" when no >=4h single session exists (or no matches)
+        if because_shelf.is_none() && !user_genre_weights.is_empty() {
+            let mut scored: Vec<(f64, Uuid)> = Vec::new();
+            for cand in &metas {
+                if cand.playtime_seconds > 14_400 {
+                    continue;
+                }
+                let mut score = 0.0f64;
+                for g in &cand.genres_norm {
+                    if let Some(&w) = user_genre_weights.get(g) {
+                        score += w.sqrt();
+                    }
+                }
+                if let Some(ref dev) = cand.developer
+                    && let Some(&w) = user_dev_weights.get(dev)
+                {
+                    score += w.sqrt() * 1.4;
+                }
+                if score <= 0.0 {
+                    continue;
+                }
+                if cand.playtime_seconds == 0 {
+                    score *= 1.3;
+                }
+                if card_map.get(&cand.id).is_some_and(|c| c.is_installed) {
+                    score *= 1.15;
+                }
+                scored.push((score, cand.id));
+            }
+            scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+            let rec_games: Vec<GameCardSummary> = scored
+                .into_iter()
+                .take(16)
+                .filter_map(|(_, gid)| card_map.get(&gid).copied().cloned())
+                .collect();
+            if !rec_games.is_empty() {
+                because_shelf = Some(BecauseYouPlayedShelf {
+                    title: "Recomendados para você".into(),
+                    subtitle: "Com base nos gêneros e desenvolvedoras do seu histórico real (ainda sem sessão contínua acima de 4h)".into(),
+                    anchor_game_id: None,
+                    anchor_game_title: None,
+                    session_duration_seconds: None,
+                    is_fallback: true,
+                    games: rec_games,
+                });
+            }
+        }
+
+        // 2. Dynamic genre shelves ordered by real playtime per genre (non-empty only)
+        let mut genre_entries: Vec<(String, i64, Vec<Uuid>)> = genre_playtime
+            .into_values()
+            .filter(|(_, _, ids)| ids.len() >= 2)
+            .collect();
+        genre_entries.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.2.len().cmp(&a.2.len())));
+
+        let mut genre_shelves = Vec::new();
+        for (genre_label, total_secs, ids) in genre_entries.into_iter().take(6) {
+            let mut shelf_cards: Vec<GameCardSummary> = ids
+                .into_iter()
+                .filter_map(|gid| card_map.get(&gid).copied().cloned())
+                .collect();
+            shelf_cards.sort_by(|a, b| {
+                b.is_installed
+                    .cmp(&a.is_installed)
+                    .then_with(|| b.total_playtime_seconds.cmp(&a.total_playtime_seconds))
+                    .then_with(|| a.sort_title.cmp(&b.sort_title))
+            });
+            let games_count = shelf_cards.len();
+            shelf_cards.truncate(18);
+            if !shelf_cards.is_empty() {
+                genre_shelves.push(GenreShelf {
+                    genre: genre_label,
+                    total_playtime_seconds: total_secs,
+                    games_count,
+                    games: shelf_cards,
+                });
+            }
+        }
+
+        Ok((because_shelf, genre_shelves))
+    }
+
+    // ─── Recomps Filesystem Sync, Relocation, Removal & Reimport Exclusion ───
+
+    pub async fn list_recomps_for_verification(
+        &self,
+    ) -> Result<Vec<RecompVerificationRow>, DatabaseError> {
+        let rows = sqlx::query(
+            r#"
+            SELECT
+                g.id AS game_id,
+                i.id AS installation_id,
+                pg.provider_id,
+                i.install_path,
+                i.volume_root,
+                i.install_state,
+                (
+                    SELECT lt.target_value
+                    FROM launch_targets lt
+                    WHERE lt.installation_id = i.id
+                    ORDER BY lt.is_default DESC
+                    LIMIT 1
+                ) AS target_value
+            FROM installations i
+            JOIN provider_games pg ON pg.id = i.provider_game_id
+            JOIN games g ON g.id = pg.game_id
+            WHERE pg.provider_id IN ('recomps', 'gamewave')
+              AND g.is_removed_from_launcher = 0
+            "#,
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        let mut list = Vec::with_capacity(rows.len());
+        for r in rows {
+            list.push(RecompVerificationRow {
+                game_id: Uuid::parse_str(&r.try_get::<String, _>("game_id")?)?,
+                installation_id: Uuid::parse_str(&r.try_get::<String, _>("installation_id")?)?,
+                provider_id: r.try_get("provider_id")?,
+                install_path: r.try_get("install_path")?,
+                volume_root: r.try_get("volume_root")?,
+                install_state: InstallState::from_db(&r.try_get::<String, _>("install_state")?),
+                target_value: r.try_get("target_value")?,
+            });
+        }
+        Ok(list)
+    }
+
+    pub async fn set_installation_state(
+        &self,
+        installation_id: Uuid,
+        new_state: InstallState,
+    ) -> Result<(), DatabaseError> {
+        let _write_guard = self.write_lock.lock().await;
+        let now = Utc::now().to_rfc3339();
+        sqlx::query(
+            "UPDATE installations SET install_state = ?1, last_verified_at = ?2, updated_at = ?2 WHERE id = ?3",
+        )
+        .bind(new_state.as_str())
+        .bind(&now)
+        .bind(installation_id.to_string())
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Relocates an existing Recomp/GameWave installation to a new folder & executable,
+    /// preserving game ID, playtime, sessions, favorites, covers, notes, metadata, and args.
+    pub async fn relocate_recomp_installation(
+        &self,
+        game_id: Uuid,
+        new_install_dir: &str,
+        new_exe_path: &str,
+    ) -> Result<GameDetail, DatabaseError> {
+        let _write_guard = self.write_lock.lock().await;
+        let id_str = game_id.to_string();
+        let now = Utc::now().to_rfc3339();
+        let mut tx = self.pool.begin().await?;
+
+        let pg_row = sqlx::query(
+            "SELECT id, provider_id FROM provider_games WHERE game_id = ?1 AND provider_id IN ('recomps', 'gamewave') LIMIT 1",
+        )
+        .bind(&id_str)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        let Some(pg_row) = pg_row else {
+            return Err(DatabaseError::NotFound {
+                entity: "recomp_game",
+                id: id_str,
+            });
+        };
+        let pg_id_str: String = pg_row.try_get("id")?;
+
+        let clean_dir = new_install_dir.trim();
+        let clean_exe = new_exe_path.trim();
+        let normalized_dir = normalize_windows_path(clean_dir);
+        let volume_root = extract_volume_root(clean_dir);
+
+        let existing_inst: Option<String> =
+            sqlx::query_scalar("SELECT id FROM installations WHERE provider_game_id = ?1 LIMIT 1")
+                .bind(&pg_id_str)
+                .fetch_optional(&mut *tx)
+                .await?;
+
+        let inst_id_str = if let Some(eid) = existing_inst {
+            sqlx::query(
+                r#"
+                UPDATE installations
+                SET install_path = ?1,
+                    normalized_path = ?2,
+                    volume_root = ?3,
+                    install_state = 'installed',
+                    last_verified_at = ?4,
+                    updated_at = ?4
+                WHERE id = ?5
+                "#,
+            )
+            .bind(clean_dir)
+            .bind(&normalized_dir)
+            .bind(&volume_root)
+            .bind(&now)
+            .bind(&eid)
+            .execute(&mut *tx)
+            .await?;
+            eid
+        } else {
+            let new_inst = Uuid::new_v4().to_string();
+            sqlx::query(
+                r#"
+                INSERT INTO installations (
+                    id, provider_game_id, install_path, normalized_path, volume_root,
+                    size_bytes, install_state, discovery_source, last_verified_at, created_at, updated_at
+                )
+                VALUES (?1, ?2, ?3, ?4, ?5, NULL, 'installed', 'recomp_relocated', ?6, ?6, ?6)
+                "#,
+            )
+            .bind(&new_inst)
+            .bind(&pg_id_str)
+            .bind(clean_dir)
+            .bind(&normalized_dir)
+            .bind(&volume_root)
+            .bind(&now)
+            .execute(&mut *tx)
+            .await?;
+            new_inst
+        };
+
+        // Preserve existing launch args when relocating
+        let existing_args_json: Option<String> = sqlx::query_scalar(
+            "SELECT allowed_args_json FROM launch_targets WHERE installation_id = ?1 ORDER BY is_default DESC LIMIT 1",
+        )
+        .bind(&inst_id_str)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let args_json = existing_args_json.unwrap_or_else(|| "[]".to_string());
+
+        let monitor_proc = Path::new(clean_exe)
+            .file_name()
+            .and_then(|f| f.to_str())
+            .map(str::to_string);
+
+        let existing_target: Option<String> = sqlx::query_scalar(
+            "SELECT id FROM launch_targets WHERE installation_id = ?1 ORDER BY is_default DESC LIMIT 1",
+        )
+        .bind(&inst_id_str)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        if let Some(tid) = existing_target {
+            sqlx::query(
+                r#"
+                UPDATE launch_targets
+                SET target_value = ?1,
+                    working_dir = ?2,
+                    monitor_process_name = COALESCE(monitor_process_name, ?3),
+                    updated_at = ?4
+                WHERE id = ?5
+                "#,
+            )
+            .bind(clean_exe)
+            .bind(clean_dir)
+            .bind(&monitor_proc)
+            .bind(&now)
+            .bind(&tid)
+            .execute(&mut *tx)
+            .await?;
+        } else {
+            let tid = Uuid::new_v4().to_string();
+            sqlx::query(
+                r#"
+                INSERT INTO launch_targets (
+                    id, installation_id, target_kind, target_value, working_dir,
+                    allowed_args_json, monitor_process_name, is_default, created_at, updated_at
+                )
+                VALUES (?1, ?2, 'validated_executable', ?3, ?4, ?5, ?6, 1, ?7, ?7)
+                "#,
+            )
+            .bind(&tid)
+            .bind(&inst_id_str)
+            .bind(clean_exe)
+            .bind(clean_dir)
+            .bind(&args_json)
+            .bind(&monitor_proc)
+            .bind(&now)
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        // Also ensure game is active if it was previously removed
+        sqlx::query("UPDATE games SET is_removed_from_launcher = 0, updated_at = ?1 WHERE id = ?2")
+            .bind(&now)
+            .bind(&id_str)
+            .execute(&mut *tx)
+            .await?;
+
+        Self::refresh_fts_tx(&mut tx, &id_str).await?;
+        tx.commit().await?;
+        drop(_write_guard);
+        self.get_game_detail(game_id).await
+    }
+
+    /// Removes a Recomp or GameWave entry from the launcher (never deletes physical files).
+    /// - `delete_local_history = false` (default): soft-removes from active library & search,
+    ///   preserving playtime, play_sessions, favorites, notes, and covers for Statistics and future recovery.
+    /// - `delete_local_history = true`: removes the database record and local history permanently.
+    ///
+    /// In both cases, records a `reimport_exclusions` row so automatic scans do not silently re-add it.
+    pub async fn remove_recomp_from_launcher(
+        &self,
+        game_id: Uuid,
+        delete_local_history: bool,
+    ) -> Result<RemoveRecompResult, DatabaseError> {
+        let _write_guard = self.write_lock.lock().await;
+        let id_str = game_id.to_string();
+        let now = Utc::now().to_rfc3339();
+        let mut tx = self.pool.begin().await?;
+
+        let game_row = sqlx::query("SELECT canonical_title FROM games WHERE id = ?1")
+            .bind(&id_str)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(|| DatabaseError::NotFound {
+                entity: "recomp_game",
+                id: id_str.clone(),
+            })?;
+        let canonical_title: String = game_row.try_get("canonical_title")?;
+
+        let pg_rows = sqlx::query("SELECT id, provider_id FROM provider_games WHERE game_id = ?1")
+            .bind(&id_str)
+            .fetch_all(&mut *tx)
+            .await?;
+
+        if pg_rows.is_empty()
+            || !pg_rows.iter().all(|r| {
+                r.try_get::<String, _>("provider_id")
+                    .is_ok_and(|p| matches!(p.as_str(), "recomps" | "gamewave"))
+            })
+        {
+            return Err(DatabaseError::NotFound {
+                entity: "recomp_game",
+                id: id_str,
+            });
+        }
+
+        let norm_title = normalize_dedup_title(&canonical_title);
+        let install_paths: Vec<String> = sqlx::query_scalar(
+            r#"
+            SELECT i.normalized_path
+            FROM installations i
+            JOIN provider_games pg ON pg.id = i.provider_game_id
+            WHERE pg.game_id = ?1
+            "#,
+        )
+        .bind(&id_str)
+        .fetch_all(&mut *tx)
+        .await?;
+
+        let mut exclusion_recorded = false;
+        for pg in &pg_rows {
+            let pid: String = pg.try_get("provider_id")?;
+            let paths_to_record: Vec<String> = if install_paths.is_empty() {
+                vec![String::new()]
+            } else {
+                install_paths.clone()
+            };
+            for np in paths_to_record {
+                let ex_id = Uuid::new_v4().to_string();
+                let res = sqlx::query(
+                    r#"
+                    INSERT OR IGNORE INTO reimport_exclusions (
+                        id, provider_id, normalized_title, normalized_path, game_id, created_at
+                    )
+                    VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                    "#,
+                )
+                .bind(&ex_id)
+                .bind(&pid)
+                .bind(&norm_title)
+                .bind(&np)
+                .bind(if delete_local_history {
+                    None::<&str>
+                } else {
+                    Some(id_str.as_str())
+                })
+                .bind(&now)
+                .execute(&mut *tx)
+                .await?;
+                if res.rows_affected() > 0 {
+                    exclusion_recorded = true;
+                }
+            }
+        }
+
+        // Remove from FTS5 immediately so it disappears from search
+        sqlx::query("DELETE FROM games_fts WHERE game_id = ?1")
+            .bind(&id_str)
+            .execute(&mut *tx)
+            .await?;
+
+        if delete_local_history {
+            sqlx::query("DELETE FROM play_sessions WHERE game_id = ?1")
+                .bind(&id_str)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("DELETE FROM achievements WHERE game_id = ?1")
+                .bind(&id_str)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("DELETE FROM games WHERE id = ?1")
+                .bind(&id_str)
+                .execute(&mut *tx)
+                .await?;
+        } else {
+            sqlx::query(
+                "UPDATE games SET is_removed_from_launcher = 1, is_pinned = 0, updated_at = ?1 WHERE id = ?2",
+            )
+            .bind(&now)
+            .bind(&id_str)
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        tx.commit().await?;
+        Ok(RemoveRecompResult {
+            game_id,
+            history_preserved: !delete_local_history,
+            exclusion_recorded,
+        })
+    }
+
+    pub async fn list_reimport_exclusions(
+        &self,
+        provider_id: Option<&str>,
+    ) -> Result<Vec<ReimportExclusionView>, DatabaseError> {
+        let rows = if let Some(pid) = provider_id {
+            sqlx::query(
+                "SELECT * FROM reimport_exclusions WHERE provider_id = ?1 ORDER BY created_at DESC",
+            )
+            .bind(pid)
+            .fetch_all(&self.pool)
+            .await?
+        } else {
+            sqlx::query("SELECT * FROM reimport_exclusions ORDER BY created_at DESC")
+                .fetch_all(&self.pool)
+                .await?
+        };
+
+        let mut list = Vec::with_capacity(rows.len());
+        for r in rows {
+            let created_raw: String = r.try_get("created_at")?;
+            let created_at = DateTime::parse_from_rfc3339(&created_raw)
+                .map(|dt| dt.with_timezone(&Utc))
+                .unwrap_or_else(|_| Utc::now());
+            let game_id = r
+                .try_get::<Option<String>, _>("game_id")?
+                .and_then(|s| Uuid::parse_str(&s).ok());
+            list.push(ReimportExclusionView {
+                id: Uuid::parse_str(&r.try_get::<String, _>("id")?)?,
+                provider_id: r.try_get("provider_id")?,
+                normalized_title: r.try_get("normalized_title")?,
+                normalized_path: r.try_get("normalized_path")?,
+                game_id,
+                created_at,
+            });
+        }
+        Ok(list)
+    }
+
+    pub async fn delete_reimport_exclusion(&self, exclusion_id: Uuid) -> Result<(), DatabaseError> {
+        let _write_guard = self.write_lock.lock().await;
+        sqlx::query("DELETE FROM reimport_exclusions WHERE id = ?1")
+            .bind(exclusion_id.to_string())
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn is_excluded_from_reimport(
+        &self,
+        provider_id: &str,
+        title: &str,
+        install_path: &str,
+    ) -> Result<bool, DatabaseError> {
+        let norm_title = normalize_dedup_title(title);
+        let norm_path = normalize_windows_path(install_path);
+        let count: i64 = sqlx::query_scalar(
+            r#"
+            SELECT COUNT(*)
+            FROM reimport_exclusions
+            WHERE provider_id = ?1
+              AND (
+                (normalized_title != '' AND normalized_title = ?2)
+                OR (normalized_path != '' AND normalized_path = ?3)
+              )
+            "#,
+        )
+        .bind(provider_id)
+        .bind(&norm_title)
+        .bind(&norm_path)
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(count > 0)
+    }
+
+    /// Attempts to recover a previously soft-removed Recomp/GameWave game by normalized title
+    /// so re-adding it restores original `game_id`, playtime, sessions, favorites, notes, and covers.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn restore_removed_recomp_if_exists(
+        &self,
+        title: &str,
+        new_install_dir: &str,
+        new_exe_path: &str,
+        working_dir: Option<&str>,
+        args: &[String],
+        monitor_proc: Option<&str>,
+    ) -> Result<Option<Uuid>, DatabaseError> {
+        let norm_title = normalize_dedup_title(title);
+        let candidates = sqlx::query(
+            r#"
+            SELECT g.id, g.canonical_title
+            FROM games g
+            JOIN provider_games pg ON pg.game_id = g.id
+            WHERE g.is_removed_from_launcher = 1
+              AND pg.provider_id IN ('recomps', 'gamewave')
+            "#,
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        let mut matched_id: Option<Uuid> = None;
+        for c in candidates {
+            let ct: String = c.try_get("canonical_title")?;
+            if normalize_dedup_title(&ct) == norm_title {
+                matched_id = Uuid::parse_str(&c.try_get::<String, _>("id")?).ok();
+                break;
+            }
+        }
+
+        let Some(game_id) = matched_id else {
+            // Clear any stale reimport exclusion for this manually re-added title/path
+            let _write_guard = self.write_lock.lock().await;
+            let norm_dir = normalize_windows_path(new_install_dir);
+            sqlx::query(
+                "DELETE FROM reimport_exclusions WHERE provider_id IN ('recomps', 'gamewave') AND (normalized_title = ?1 OR (normalized_path != '' AND normalized_path = ?2))",
+            )
+            .bind(&norm_title)
+            .bind(&norm_dir)
+            .execute(&self.pool)
+            .await?;
+            return Ok(None);
+        };
+
+        // Restore game & update installation/launch target while preserving all history
+        let _ = self
+            .relocate_recomp_installation(game_id, new_install_dir, new_exe_path)
+            .await?;
+
+        if !args.is_empty() || working_dir.is_some() || monitor_proc.is_some() {
+            let _ = self
+                .update_local_game_launch(
+                    game_id,
+                    &UpdateLocalLaunchInput {
+                        executable_path: new_exe_path.to_string(),
+                        working_dir: working_dir.map(str::to_string),
+                        args: args.to_vec(),
+                        monitor_process_name: monitor_proc.map(str::to_string),
+                    },
+                )
+                .await?;
+        }
+
+        let _write_guard = self.write_lock.lock().await;
+        let norm_dir = normalize_windows_path(new_install_dir);
+        sqlx::query(
+            "DELETE FROM reimport_exclusions WHERE game_id = ?1 OR (provider_id IN ('recomps', 'gamewave') AND (normalized_title = ?2 OR (normalized_path != '' AND normalized_path = ?3)))",
+        )
+        .bind(game_id.to_string())
+        .bind(&norm_title)
+        .bind(&norm_dir)
+        .execute(&self.pool)
+        .await?;
+
+        Ok(Some(game_id))
+    }
+
+    // ─── Multi-Disc ROM Persistence ───
+
+    pub async fn find_provider_game_id(
+        &self,
+        provider_id: &str,
+        external_id: &str,
+    ) -> Result<Option<Uuid>, DatabaseError> {
+        let raw: Option<String> = sqlx::query_scalar(
+            "SELECT id FROM provider_games WHERE provider_id = ?1 AND external_id = ?2 LIMIT 1",
+        )
+        .bind(provider_id)
+        .bind(external_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(raw.and_then(|s| Uuid::parse_str(&s).ok()))
+    }
+
+    pub async fn replace_game_discs(
+        &self,
+        game_id: Uuid,
+        provider_game_id: Uuid,
+        discs: &[UpsertGameDiscInput],
+    ) -> Result<(), DatabaseError> {
+        let _write_guard = self.write_lock.lock().await;
+        let now = Utc::now().to_rfc3339();
+        let game_str = game_id.to_string();
+        let pg_str = provider_game_id.to_string();
+        let mut tx = self.pool.begin().await?;
+
+        // Preserve previous `last_played_at` timestamps per disc_number
+        let prev_rows = sqlx::query(
+            "SELECT disc_number, last_played_at FROM game_discs WHERE provider_game_id = ?1",
+        )
+        .bind(&pg_str)
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut prev_played: HashMap<i32, Option<String>> = HashMap::new();
+        for pr in prev_rows {
+            prev_played.insert(pr.try_get("disc_number")?, pr.try_get("last_played_at")?);
+        }
+
+        sqlx::query("DELETE FROM game_discs WHERE provider_game_id = ?1")
+            .bind(&pg_str)
+            .execute(&mut *tx)
+            .await?;
+
+        for d in discs {
+            let disc_id = Uuid::new_v4().to_string();
+            let norm_path = normalize_windows_path(&d.rom_path);
+            let last_played = prev_played.get(&d.disc_number).cloned().flatten();
+            sqlx::query(
+                r#"
+                INSERT INTO game_discs (
+                    id, game_id, provider_game_id, disc_number, disc_total, disc_label,
+                    rom_path, normalized_rom_path, size_bytes, is_available,
+                    last_played_at, external_disc_id, created_at, updated_at
+                )
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13)
+                "#,
+            )
+            .bind(&disc_id)
+            .bind(&game_str)
+            .bind(&pg_str)
+            .bind(d.disc_number)
+            .bind(d.disc_total)
+            .bind(&d.disc_label)
+            .bind(&d.rom_path)
+            .bind(&norm_path)
+            .bind(d.size_bytes)
+            .bind(i64::from(d.is_available))
+            .bind(&last_played)
+            .bind(&d.external_disc_id)
+            .bind(&now)
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub async fn mark_game_disc_played(
+        &self,
+        game_id: Uuid,
+        disc_number: i32,
+    ) -> Result<(), DatabaseError> {
+        let _write_guard = self.write_lock.lock().await;
+        let now = Utc::now().to_rfc3339();
+        let game_str = game_id.to_string();
+        sqlx::query(
+            "UPDATE game_discs SET last_played_at = ?1, updated_at = ?1 WHERE game_id = ?2 AND disc_number = ?3",
+        )
+        .bind(&now)
+        .bind(&game_str)
+        .bind(disc_number)
+        .execute(&self.pool)
+        .await?;
+        sqlx::query("UPDATE games SET last_played_at = ?1, updated_at = ?1 WHERE id = ?2")
+            .bind(&now)
+            .bind(&game_str)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// Merges any legacy per-disc single-entry `classics` rows into `target_game_id`,
+    /// preserving playtime, sessions, favorites, notes, and custom covers without duplicates.
+    pub async fn merge_legacy_single_disc_entries(
+        &self,
+        target_game_id: Uuid,
+        legacy_external_ids: &[String],
+    ) -> Result<usize, DatabaseError> {
+        let mut merged = 0usize;
+        for ext_id in legacy_external_ids {
+            let legacy_game_id_opt: Option<String> = sqlx::query_scalar(
+                "SELECT game_id FROM provider_games WHERE provider_id = 'classics' AND external_id = ?1 LIMIT 1",
+            )
+            .bind(ext_id)
+            .fetch_optional(&self.pool)
+            .await?;
+
+            let Some(legacy_game_id_str) = legacy_game_id_opt else {
+                continue;
+            };
+            let Ok(legacy_game_id) = Uuid::parse_str(&legacy_game_id_str) else {
+                continue;
+            };
+            if legacy_game_id == target_game_id {
+                continue;
+            }
+
+            let _write_guard = self.write_lock.lock().await;
+            let mut tx = self.pool.begin().await?;
+            let target_str = target_game_id.to_string();
+
+            // Transfer sessions, achievements, favorite, cover, playtime from legacy row into target
+            sqlx::query("UPDATE play_sessions SET game_id = ?1 WHERE game_id = ?2")
+                .bind(&target_str)
+                .bind(&legacy_game_id_str)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query(
+                r#"
+                UPDATE games
+                SET is_favorite = MAX(is_favorite, COALESCE((SELECT is_favorite FROM games WHERE id = ?2), 0)),
+                    total_playtime_seconds = MAX(total_playtime_seconds, COALESCE((SELECT total_playtime_seconds FROM games WHERE id = ?2), 0)),
+                    cover_cache_path = COALESCE(cover_cache_path, (SELECT cover_cache_path FROM games WHERE id = ?2)),
+                    banner_cache_path = COALESCE(banner_cache_path, (SELECT banner_cache_path FROM games WHERE id = ?2))
+                WHERE id = ?1
+                "#,
+            )
+            .bind(&target_str)
+            .bind(&legacy_game_id_str)
+            .execute(&mut *tx)
+            .await?;
+
+            // Remove legacy single-disc provider_game row and orphan game row
+            sqlx::query(
+                "DELETE FROM provider_games WHERE provider_id = 'classics' AND external_id = ?1",
+            )
+            .bind(ext_id)
+            .execute(&mut *tx)
+            .await?;
+
+            let remaining: i64 =
+                sqlx::query_scalar("SELECT COUNT(*) FROM provider_games WHERE game_id = ?1")
+                    .bind(&legacy_game_id_str)
+                    .fetch_one(&mut *tx)
+                    .await?;
+            if remaining == 0 {
+                sqlx::query("DELETE FROM games_fts WHERE game_id = ?1")
+                    .bind(&legacy_game_id_str)
+                    .execute(&mut *tx)
+                    .await?;
+                sqlx::query("DELETE FROM games WHERE id = ?1")
+                    .bind(&legacy_game_id_str)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+
+            tx.commit().await?;
+            merged += 1;
+        }
+        Ok(merged)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct RecompVerificationRow {
+    pub game_id: Uuid,
+    pub installation_id: Uuid,
+    pub provider_id: String,
+    pub install_path: String,
+    pub volume_root: Option<String>,
+    pub install_state: InstallState,
+    pub target_value: Option<String>,
+}
+
+fn extract_franchise_prefix(title: &str) -> String {
+    let norm = normalize_dedup_title(title);
+    let tokens: Vec<&str> = norm
+        .split_whitespace()
+        .filter(|t| t.len() >= 3 && !t.chars().all(|c| c.is_ascii_digit()))
+        .take(2)
+        .collect();
+    if tokens.len() >= 2 {
+        tokens.join(" ")
+    } else {
+        String::new()
+    }
+}
+
+fn extract_gameplay_keywords(
+    description: Option<&str>,
+    genres: &[String],
+) -> std::collections::HashSet<String> {
+    const STOP_WORDS: &[&str] = &[
+        "the", "and", "for", "with", "that", "this", "from", "your", "you", "are", "into", "have",
+        "will", "about", "more", "most", "over", "also", "been", "their", "they", "game", "play",
+        "player", "players", "world", "new", "one", "all", "can", "out", "para", "com", "uma",
+        "por", "mais", "dos", "das", "que", "seu", "sua", "jogo", "jogos", "como", "sobre",
+        "entre", "onde", "este", "esta", "isso",
+    ];
+    let mut set = std::collections::HashSet::new();
+    for g in genres {
+        for tok in g.to_lowercase().split(|c: char| !c.is_alphanumeric()) {
+            if tok.len() >= 4 && !STOP_WORDS.contains(&tok) {
+                set.insert(tok.to_string());
+            }
+        }
+    }
+    if let Some(desc) = description {
+        for tok in desc.to_lowercase().split(|c: char| !c.is_alphanumeric()) {
+            if tok.len() >= 5 && !STOP_WORDS.contains(&tok) {
+                set.insert(tok.to_string());
+                if set.len() >= 24 {
+                    break;
+                }
+            }
+        }
+    }
+    set
 }
 
 enum DedupOutcome {
@@ -5551,6 +6722,75 @@ mod tests {
         assert_eq!(stats.nexus_tracked_seconds, 1800);
         assert_eq!(stats.total_sessions_count, 1);
         assert_eq!(stats.top_played_games.len(), 1);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn personalized_home_recommends_by_4h_single_session_and_ranks_genres_by_playtime()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let db = NexusDatabase::connect_in_memory().await?;
+        db.upsert_provider_descriptor(&sample_descriptor("steam", "Steam"))
+            .await?;
+
+        let mut elden = sample_installation("steam", "1245620", "Elden Ring");
+        elden.genres = vec!["RPG".into(), "Soulslike".into()];
+        elden.developer = Some("FromSoftware".into());
+        elden.description =
+            Some("Dark fantasy open-world action RPG with challenging bosses.".into());
+        let elden_id = db.upsert_discovered_installation(&elden).await?;
+
+        let mut sekiro = sample_installation("steam", "814380", "Sekiro: Shadows Die Twice");
+        sekiro.genres = vec!["Action".into(), "Soulslike".into()];
+        sekiro.developer = Some("FromSoftware".into());
+        sekiro.description = Some("Challenging sword combat with intense bosses.".into());
+        let sekiro_id = db.upsert_discovered_installation(&sekiro).await?;
+
+        let mut baldur = sample_installation("steam", "1086940", "Baldur's Gate 3");
+        baldur.genres = vec!["RPG".into()];
+        baldur.developer = Some("Larian Studios".into());
+        let _baldur_id = db.upsert_discovered_installation(&baldur).await?;
+
+        // Two 2.5h sessions (5h total) must NOT trigger "Porque você jogou muito" (requires single session >= 4h)
+        let s1 = db
+            .start_play_session(elden_id, None, "steam", Some("eldenring.exe"), Some(1))
+            .await?;
+        db.finish_play_session(s1, 9000).await?;
+        let s2 = db
+            .start_play_session(elden_id, None, "steam", Some("eldenring.exe"), Some(2))
+            .await?;
+        db.finish_play_session(s2, 9000).await?;
+
+        let dash_fallback = db.get_dashboard_summary().await?;
+        let fallback_shelf = dash_fallback
+            .because_you_played
+            .as_ref()
+            .ok_or("expected fallback shelf")?;
+        assert!(fallback_shelf.is_fallback);
+        assert_eq!(fallback_shelf.title, "Recomendados para você");
+
+        // Now record ONE continuous 4.5h session (16200s >= 14400s) -> triggers dynamic title!
+        let s3 = db
+            .start_play_session(elden_id, None, "steam", Some("eldenring.exe"), Some(3))
+            .await?;
+        db.finish_play_session(s3, 16_200).await?;
+
+        let dash = db.get_dashboard_summary().await?;
+        assert_eq!(dash.continue_playing.len(), 1);
+        assert_eq!(dash.continue_playing[0].id, elden_id);
+
+        let shelf = dash
+            .because_you_played
+            .as_ref()
+            .ok_or("expected personalized shelf")?;
+        assert!(!shelf.is_fallback);
+        assert_eq!(shelf.title, "Porque você jogou muito Elden Ring");
+        assert!(shelf.games.iter().all(|g| g.id != elden_id));
+        // Sekiro shares Soulslike + FromSoftware + description keywords -> ranked #1
+        assert_eq!(shelf.games[0].id, sekiro_id);
+
+        // Dynamic genre shelves: RPG & Soulslike have real playtime and >= 2 games each
+        assert!(!dash.genre_shelves.is_empty());
+        assert!(dash.genre_shelves.iter().all(|s| s.games.len() >= 2));
         Ok(())
     }
 }

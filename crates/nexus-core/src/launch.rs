@@ -374,8 +374,22 @@ impl LaunchEngine {
                     validate_executable_path(&target.target_value)?
                 };
                 if !exe.is_file() {
+                    if is_recomp {
+                        let volume_offline = installation
+                            .volume_root
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|v| !v.is_empty())
+                            .is_some_and(|v| !Path::new(v).exists());
+                        let new_state = if volume_offline {
+                            InstallState::MissingVolume
+                        } else {
+                            InstallState::Uninstalled
+                        };
+                        let _ = self.db.set_installation_state(inst_id, new_state).await;
+                    }
                     let msg = format!(
-                        "Arquivo de inicialização não encontrado no disco: {}",
+                        "Arquivo de inicialização não encontrado no disco (instalação marcada como indisponível): {}",
                         exe.display()
                     );
                     self.emit(game_id, inst_id, LaunchState::Failed, &msg, None);

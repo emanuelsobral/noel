@@ -7,9 +7,10 @@ use nexus_domain::{
     ClassicsOverview, ConflictResolutionAction, DashboardSummary, DiscoverySummary, EmulatorView,
     GameAchievementSummary, GameCardSummary, GameDetail, GameWaveCatalogView,
     GamerStatisticsOverview, ImportConflictView, LaunchStatusEvent, LibraryFilter, ManualGameInput,
-    OAuthStartResult, PlaySessionView, ProviderStatusView, RetroAchievementsStatus, RomFolderView,
-    RomScanSummary, SaveBackupRecord, ScannedLocalGameCandidate, SteamGridDbAsset, SteamGridDbGame,
-    SteamGridDbStatus, SteamWebApiStatus, SteamWebApiSyncSummary, StorageOverview,
+    OAuthStartResult, PlaySessionView, ProviderStatusView, RecompVerificationSummary,
+    ReimportExclusionView, RelocateRecompResult, RemoveRecompResult, RetroAchievementsStatus,
+    RomFolderView, RomScanSummary, SaveBackupRecord, ScannedLocalGameCandidate, SteamGridDbAsset,
+    SteamGridDbGame, SteamGridDbStatus, SteamWebApiStatus, SteamWebApiSyncSummary, StorageOverview,
     SyncProviderResult, SyncRunView, SyncSummary, UpdateGameUserData, UpdateLocalLaunchInput,
 };
 use nexus_providers::{GameWaveProvider, ManualProvider, ProviderRegistry};
@@ -171,6 +172,11 @@ impl NexusCore {
                 tokio::spawn(async move {
                     let _ = art.auto_fill_xbox_official_covers().await;
                 });
+            }
+            if provider_filter.is_none()
+                || matches!(provider_filter, Some("recomps") | Some("gamewave"))
+            {
+                let _ = self.classics.verify_recomps_installations().await;
             }
             if trigger_kind == "manual" {
                 let sm = Arc::clone(&self.sync_manager);
@@ -921,6 +927,55 @@ impl NexusCore {
 
     pub async fn delete_recomp_game(&self, game_id: Uuid) -> Result<(), CoreError> {
         self.classics.delete_recomp_game(game_id).await
+    }
+
+    pub async fn remove_recomp_from_launcher(
+        &self,
+        game_id: Uuid,
+        delete_local_history: bool,
+    ) -> Result<RemoveRecompResult, CoreError> {
+        self.classics
+            .remove_recomp_from_launcher(game_id, delete_local_history)
+            .await
+    }
+
+    pub async fn verify_recomps_installations(
+        &self,
+    ) -> Result<RecompVerificationSummary, CoreError> {
+        self.classics.verify_recomps_installations().await
+    }
+
+    pub async fn relocate_recomp_installation(
+        &self,
+        game_id: Uuid,
+        new_folder_path: &str,
+        explicit_exe_path: Option<&str>,
+    ) -> Result<RelocateRecompResult, CoreError> {
+        self.classics
+            .relocate_recomp_installation(game_id, new_folder_path, explicit_exe_path)
+            .await
+    }
+
+    pub async fn list_reimport_exclusions(
+        &self,
+        provider_id: Option<&str>,
+    ) -> Result<Vec<ReimportExclusionView>, CoreError> {
+        self.classics.list_reimport_exclusions(provider_id).await
+    }
+
+    pub async fn delete_reimport_exclusion(&self, exclusion_id: Uuid) -> Result<(), CoreError> {
+        self.classics.delete_reimport_exclusion(exclusion_id).await
+    }
+
+    pub async fn launch_classic_disc(
+        &self,
+        game_id: Uuid,
+        disc_number: Option<i32>,
+        use_m3u: bool,
+    ) -> Result<LaunchStatusEvent, CoreError> {
+        self.classics
+            .launch_classic_disc(game_id, disc_number, use_m3u)
+            .await
     }
 }
 

@@ -442,7 +442,7 @@ export function GameWavePage() {
           />
         )
       ) : tab === 'ports' ? (
-        <div className="flex-1 overflow-y-auto p-6">
+        <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden p-6">
           <div className="mb-3 flex items-center justify-between text-xs text-[#94A0B8]">
             <span>
               Exibindo {Math.min(visibleLimit, filteredPorts.length)} de {filteredPorts.length}{' '}
@@ -528,7 +528,7 @@ export function GameWavePage() {
           )}
         </div>
       ) : (
-        <div className="flex-1 overflow-y-auto p-6">
+        <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden p-6">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#2FD187]/30 bg-[#2FD187]/8 px-3.5 py-2 text-xs text-[#BCEFD6]">
             <span className="inline-flex items-center gap-2">
               <ShieldCheck className="h-4 w-4 text-[#2FD187]" />

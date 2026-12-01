@@ -34,6 +34,10 @@ import type {
   OAuthStartResult,
   PlaySessionView,
   ProviderStatusView,
+  RecompVerificationSummary,
+  ReimportExclusionView,
+  RelocateRecompResult,
+  RemoveRecompResult,
   RetroAchievementsStatus,
   RomFolderView,
   RomScanSummary,
@@ -346,6 +350,45 @@ export const nexusApi = {
 
   deleteRecompGame: (gameId: string): Promise<void> =>
     invoke<void>('delete_recomp_game', { gameId }),
+
+  removeRecompFromLauncher: (
+    gameId: string,
+    deleteLocalHistory = false,
+  ): Promise<RemoveRecompResult> =>
+    invoke<RemoveRecompResult>('remove_recomp_from_launcher', { gameId, deleteLocalHistory }),
+
+  verifyRecompsInstallations: (): Promise<RecompVerificationSummary> =>
+    invoke<RecompVerificationSummary>('verify_recomps_installations'),
+
+  relocateRecompInstallation: (
+    gameId: string,
+    newFolderPath: string,
+    explicitExePath?: string | null,
+  ): Promise<RelocateRecompResult> =>
+    invoke<RelocateRecompResult>('relocate_recomp_installation', {
+      gameId,
+      newFolderPath,
+      explicitExePath: explicitExePath ?? null,
+    }),
+
+  listReimportExclusions: (providerId?: string | null): Promise<ReimportExclusionView[]> =>
+    invoke<ReimportExclusionView[]>('list_reimport_exclusions', {
+      providerId: providerId ?? null,
+    }),
+
+  deleteReimportExclusion: (exclusionId: string): Promise<void> =>
+    invoke<void>('delete_reimport_exclusion', { exclusionId }),
+
+  launchClassicDisc: (
+    gameId: string,
+    discNumber?: number | null,
+    useM3u = false,
+  ): Promise<LaunchStatusEvent> =>
+    invoke<LaunchStatusEvent>('launch_classic_disc', {
+      gameId,
+      discNumber: discNumber ?? null,
+      useM3u,
+    }),
 
   pickDirectory: async (title = 'Selecionar pasta'): Promise<string | null> => {
     const selected = await open({

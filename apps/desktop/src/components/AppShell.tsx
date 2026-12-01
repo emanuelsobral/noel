@@ -213,7 +213,7 @@ export function AppShell({ children }: AppShellProps) {
         )}
       </aside>
 
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-[#232B3D] bg-[#11151E]/95 px-5">
           <search className="relative flex max-w-md flex-1 items-center">
             <Search className="pointer-events-none absolute left-3 h-4 w-4 text-[#6E7C99]" />

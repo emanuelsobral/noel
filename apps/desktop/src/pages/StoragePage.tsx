@@ -111,7 +111,7 @@ export function StoragePage() {
 
   if (storageQuery.isLoading) {
     return (
-      <div className="flex-1 overflow-y-auto p-6">
+      <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden p-6">
         <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
           {['v1', 'v2', 'v3'].map((k) => (
             <div key={k} className="h-32 animate-pulse rounded-xl bg-[#11151E]" />
@@ -122,7 +122,7 @@ export function StoragePage() {
   }
 
   return (
-    <div className="flex-1 overflow-y-auto p-6">
+    <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden p-6">
       <div className="mx-auto max-w-6xl space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#232B3D] pb-4">
           <div>

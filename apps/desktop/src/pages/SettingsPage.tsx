@@ -209,7 +209,7 @@ export function SettingsPage() {
   const conflicts = conflictsQuery.data ?? [];
 
   return (
-    <div className="flex-1 overflow-y-auto p-6">
+    <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden p-6">
       <div className="border-b border-[#232B3D] pb-4">
         <h1
           className="text-xl font-semibold tracking-tight text-[#EEF2FA]"

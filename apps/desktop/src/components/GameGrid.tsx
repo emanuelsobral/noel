@@ -1,13 +1,18 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
+  Disc3,
   Eye,
   EyeOff,
   FolderOpen,
+  FolderSync,
   HardDrive,
   ImageIcon,
   MoreHorizontal,
   Play,
+  RefreshCw,
+  Settings2,
   Star,
+  Trash2,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -24,6 +29,10 @@ interface GameGridProps {
   onOpenArtwork?: (game: GameCardSummary) => void;
   onOpenFolder?: (game: GameCardSummary) => void;
   onToggleHidden?: (game: GameCardSummary) => void;
+  onRelocateFolder?: (game: GameCardSummary) => void;
+  onLocateExecutable?: (game: GameCardSummary) => void;
+  onVerifyInstallation?: (game: GameCardSummary) => void;
+  onRemoveFromLauncher?: (game: GameCardSummary) => void;
 }
 
 const MIN_CARD_WIDTH = 176;
@@ -39,6 +48,10 @@ export function GameGrid({
   onOpenArtwork,
   onOpenFolder,
   onToggleHidden,
+  onRelocateFolder,
+  onLocateExecutable,
+  onVerifyInstallation,
+  onRemoveFromLauncher,
 }: GameGridProps) {
   const navigate = useNavigate();
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
@@ -103,7 +116,7 @@ export function GameGrid({
   return (
     <div
       ref={scrollContainerRef}
-      className="flex-1 overflow-y-auto px-6 pb-10 pt-4"
+      className="min-h-0 flex-1 overflow-y-auto px-6 pb-10 pt-4"
       data-testid="library-virtual-scroll"
     >
       <div className="relative w-full" style={{ height: `${rowVirtualizer.getTotalSize()}px` }}>
@@ -215,11 +228,26 @@ export function GameGrid({
             >
               {rowGames.map((game) => {
                 const menuOpen = openMenuGameId === game.id;
+                const hasMenuActions = Boolean(
+                  onOpenArtwork ||
+                    onOpenFolder ||
+                    onToggleHidden ||
+                    onRelocateFolder ||
+                    onLocateExecutable ||
+                    onVerifyInstallation ||
+                    onRemoveFromLauncher,
+                );
                 return (
                   <article
                     key={game.id}
                     onMouseEnter={() => setHoveredGameId(game.id)}
                     onMouseLeave={() => setHoveredGameId((cur) => (cur === game.id ? null : cur))}
+                    onContextMenu={(e) => {
+                      if (!hasMenuActions) return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setOpenMenuGameId(game.id);
+                    }}
                     className="group relative flex flex-col"
                     data-testid="game-card"
                   >
@@ -244,7 +272,17 @@ export function GameGrid({
 
                       <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-[#090B10]/90 via-[#090B10]/40 to-transparent opacity-0 transition-opacity group-hover:opacity-100" />
 
-                      {(onOpenArtwork || onOpenFolder || onToggleHidden) && (
+                      {(game.disc_count ?? 0) >= 2 && (
+                        <span
+                          title={`${game.disc_count} discos agrupados`}
+                          className="pointer-events-none absolute right-2 bottom-2.5 z-10 inline-flex items-center gap-1 rounded-md border border-[#4C82FF]/45 bg-[#090B10]/85 px-1.5 py-0.5 text-[10px] font-semibold text-[#CFE0FF] backdrop-blur-sm transition-opacity group-hover:opacity-0"
+                        >
+                          <Disc3 className="h-2.5 w-2.5 text-[#4C82FF]" />
+                          {game.disc_count} discos
+                        </span>
+                      )}
+
+                      {hasMenuActions && (
                         <div className="absolute left-2 top-2 z-10">
                           <button
                             type="button"
@@ -298,6 +336,45 @@ export function GameGrid({
                                   Abrir pasta
                                 </button>
                               )}
+                              {onRelocateFolder && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenMenuGameId(null);
+                                    onRelocateFolder(game);
+                                  }}
+                                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-[#EEF2FA] hover:bg-[#181E2B]"
+                                >
+                                  <FolderSync className="h-3.5 w-3.5 text-[#4C82FF]" />
+                                  Alterar pasta de instalação
+                                </button>
+                              )}
+                              {onLocateExecutable && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenMenuGameId(null);
+                                    onLocateExecutable(game);
+                                  }}
+                                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-[#EEF2FA] hover:bg-[#181E2B]"
+                                >
+                                  <Settings2 className="h-3.5 w-3.5 text-[#94A0B8]" />
+                                  Localizar executável
+                                </button>
+                              )}
+                              {onVerifyInstallation && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenMenuGameId(null);
+                                    onVerifyInstallation(game);
+                                  }}
+                                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-[#EEF2FA] hover:bg-[#181E2B]"
+                                >
+                                  <RefreshCw className="h-3.5 w-3.5 text-[#2FD187]" />
+                                  Verificar instalação
+                                </button>
+                              )}
                               {onToggleHidden && (
                                 <button
                                   type="button"
@@ -313,6 +390,19 @@ export function GameGrid({
                                     <EyeOff className="h-3.5 w-3.5 text-[#94A0B8]" />
                                   )}
                                   {game.is_hidden ? 'Exibir na biblioteca' : 'Ocultar jogo'}
+                                </button>
+                              )}
+                              {onRemoveFromLauncher && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenMenuGameId(null);
+                                    onRemoveFromLauncher(game);
+                                  }}
+                                  className="mt-1 flex w-full items-center gap-2 border-t border-[#232B3D] px-2.5 pb-1 pt-2 text-left text-xs text-[#F7A3AC] hover:bg-[#261217]"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5 text-[#F05D6C]" />
+                                  Remover do launcher
                                 </button>
                               )}
                             </div>

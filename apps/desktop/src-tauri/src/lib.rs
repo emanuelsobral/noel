@@ -13,6 +13,7 @@ use nexus_domain::{
     GameAchievementSummary, GameCardSummary, GameDetail, GameWaveCatalogView,
     GamerStatisticsOverview, ImportConflictView, LaunchStatusEvent, LibraryFilter,
     MAX_ARTWORK_BYTES, ManualGameInput, OAuthStartResult, PlaySessionView, ProviderStatusView,
+    RecompVerificationSummary, ReimportExclusionView, RelocateRecompResult, RemoveRecompResult,
     RetroAchievementsStatus, RomFolderView, RomScanSummary, SaveBackupRecord,
     ScannedLocalGameCandidate, SteamGridDbAsset, SteamGridDbGame, SteamGridDbStatus,
     SteamWebApiStatus, SteamWebApiSyncSummary, StorageOverview, SyncProgressEvent,
@@ -1055,6 +1056,86 @@ async fn delete_recomp_game(state: State<'_, AppState>, game_id: String) -> Resu
 }
 
 #[tauri::command]
+async fn remove_recomp_from_launcher(
+    state: State<'_, AppState>,
+    game_id: String,
+    delete_local_history: bool,
+) -> Result<RemoveRecompResult, String> {
+    let id = parse_uuid(&game_id)?;
+    state
+        .core
+        .remove_recomp_from_launcher(id, delete_local_history)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn verify_recomps_installations(
+    state: State<'_, AppState>,
+) -> Result<RecompVerificationSummary, String> {
+    state
+        .core
+        .verify_recomps_installations()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn relocate_recomp_installation(
+    state: State<'_, AppState>,
+    game_id: String,
+    new_folder_path: String,
+    explicit_exe_path: Option<String>,
+) -> Result<RelocateRecompResult, String> {
+    let id = parse_uuid(&game_id)?;
+    state
+        .core
+        .relocate_recomp_installation(id, &new_folder_path, explicit_exe_path.as_deref())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn list_reimport_exclusions(
+    state: State<'_, AppState>,
+    provider_id: Option<String>,
+) -> Result<Vec<ReimportExclusionView>, String> {
+    state
+        .core
+        .list_reimport_exclusions(provider_id.as_deref())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn delete_reimport_exclusion(
+    state: State<'_, AppState>,
+    exclusion_id: String,
+) -> Result<(), String> {
+    let id = parse_uuid(&exclusion_id)?;
+    state
+        .core
+        .delete_reimport_exclusion(id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn launch_classic_disc(
+    state: State<'_, AppState>,
+    game_id: String,
+    disc_number: Option<i32>,
+    use_m3u: Option<bool>,
+) -> Result<LaunchStatusEvent, String> {
+    let id = parse_uuid(&game_id)?;
+    state
+        .core
+        .launch_classic_disc(id, disc_number, use_m3u.unwrap_or(false))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn get_app_diagnostics(state: State<'_, AppState>) -> Result<DiagnosticsSnapshot, String> {
     let all_games = state
         .core
@@ -1242,6 +1323,9 @@ pub fn run() {
                 // Start passive non-invasive session monitor immediately (recovers orphaned sessions first)
                 bg_core.start_session_monitor().await;
 
+                if let Err(err) = bg_core.verify_recomps_installations().await {
+                    error!(error = %err, "Erro durante verificação inicial de Recomps");
+                }
                 if let Err(err) = bg_core.run_discovery("startup", None).await {
                     error!(error = %err, "Erro durante descoberta inicial em segundo plano");
                 }
@@ -1353,6 +1437,12 @@ pub fn run() {
             update_local_game_launch,
             add_recomp_game,
             delete_recomp_game,
+            remove_recomp_from_launcher,
+            verify_recomps_installations,
+            relocate_recomp_installation,
+            list_reimport_exclusions,
+            delete_reimport_exclusion,
+            launch_classic_disc,
             get_app_diagnostics,
         ]);
 

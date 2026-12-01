@@ -1,9 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  AlertTriangle,
   Check,
   Compass,
   FolderOpen,
   FolderSearch,
+  FolderSync,
+  HardDrive,
+  History,
   LayoutGrid,
   List,
   Pin,
@@ -14,14 +18,17 @@ import {
   Rocket,
   Search,
   Settings2,
+  ShieldCheck,
   Trash2,
   X,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { ArtworkPickerModal } from '../components/ArtworkPickerModal';
+import { GameArtwork } from '../components/GameArtwork';
 import { GameGrid } from '../components/GameGrid';
+import { RemoveRecompModal, type RemoveRecompTarget } from '../components/RemoveRecompModal';
 import { formatBytes } from '../lib/format';
 import { nexusApi } from '../lib/ipc';
 import { useUiStore } from '../store/uiStore';
@@ -32,7 +39,7 @@ import type {
   ScannedLocalGameCandidate,
 } from '../types/ipc';
 
-type OriginFilter = 'all' | 'recomps' | 'gamewave';
+type OriginFilter = 'all' | 'recomps' | 'gamewave' | 'unavailable';
 
 const CONSOLE_ORIGINS = [
   'PlayStation 5',
@@ -90,14 +97,16 @@ export function RecompsPage() {
   const [editArgs, setEditArgs] = useState('');
   const [editMonitorProc, setEditMonitorProc] = useState('');
 
-  // Confirm delete user-added recomp
-  const [confirmDeleteGame, setConfirmDeleteGame] = useState<GameCardSummary | null>(null);
+  // Remove Recomp modal (supports soft removal + optional local history deletion)
+  const [removeTarget, setRemoveTarget] = useState<RemoveRecompTarget | null>(null);
+  const [exclusionsModalOpen, setExclusionsModalOpen] = useState(false);
 
   const filter: LibraryFilter = useMemo(
     () => ({
       search: localSearch.trim() ? localSearch.trim() : null,
-      provider_id: originFilter === 'all' ? null : originFilter,
-      provider_ids: originFilter === 'all' ? ['recomps', 'gamewave'] : [],
+      provider_id: originFilter === 'recomps' || originFilter === 'gamewave' ? originFilter : null,
+      provider_ids:
+        originFilter === 'all' || originFilter === 'unavailable' ? ['recomps', 'gamewave'] : [],
       installed_only: false,
       favorites_only: false,
       include_hidden: false,
@@ -113,13 +122,49 @@ export function RecompsPage() {
     queryFn: () => nexusApi.listGames(filter),
   });
 
+  const exclusionsQuery = useQuery({
+    queryKey: ['reimport-exclusions'],
+    queryFn: () => nexusApi.listReimportExclusions(),
+  });
+
   const invalidateAll = () => {
     void queryClient.invalidateQueries({ queryKey: ['games'] });
     void queryClient.invalidateQueries({ queryKey: ['providers'] });
     void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
     void queryClient.invalidateQueries({ queryKey: ['storage'] });
     void queryClient.invalidateQueries({ queryKey: ['game-detail'] });
+    void queryClient.invalidateQueries({ queryKey: ['gamer-statistics'] });
+    void queryClient.invalidateQueries({ queryKey: ['achievements-overview'] });
+    void queryClient.invalidateQueries({ queryKey: ['reimport-exclusions'] });
   };
+
+  // Automatic filesystem verification on mount & every 45s while viewing Recomps
+  const verifyMutation = useMutation({
+    mutationFn: () => nexusApi.verifyRecompsInstallations(),
+    onSuccess: (sum, _vars, _ctx) => {
+      if (sum.changed > 0) {
+        invalidateAll();
+      }
+    },
+  });
+
+  useEffect(() => {
+    void nexusApi.verifyRecompsInstallations().then((sum) => {
+      if (sum.changed > 0) {
+        void queryClient.invalidateQueries({ queryKey: ['games'] });
+        void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      }
+    });
+    const timer = window.setInterval(() => {
+      void nexusApi.verifyRecompsInstallations().then((sum) => {
+        if (sum.changed > 0) {
+          void queryClient.invalidateQueries({ queryKey: ['games'] });
+          void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+        }
+      });
+    }, 45_000);
+    return () => window.clearInterval(timer);
+  }, [queryClient]);
 
   const refreshGameWaveMutation = useMutation({
     mutationFn: () => nexusApi.runDiscovery('gamewave'),
@@ -161,11 +206,25 @@ export function RecompsPage() {
     onError: (err) => setFeedback(err instanceof Error ? err.message : String(err)),
   });
 
-  const deleteRecompMutation = useMutation({
-    mutationFn: (gameId: string) => nexusApi.deleteRecompGame(gameId),
+  const removeRecompMutation = useMutation({
+    mutationFn: ({ gameId, deleteLocalHistory }: { gameId: string; deleteLocalHistory: boolean }) =>
+      nexusApi.removeRecompFromLauncher(gameId, deleteLocalHistory),
+    onSuccess: (res) => {
+      setRemoveTarget(null);
+      setFeedback(
+        res.history_preserved
+          ? 'Recomp removida do launcher. Arquivos físicos e histórico de jogo foram preservados.'
+          : 'Recomp removida do launcher e histórico local excluído. Nenhum arquivo físico foi apagado.',
+      );
+      invalidateAll();
+    },
+    onError: (err) => setFeedback(err instanceof Error ? err.message : String(err)),
+  });
+
+  const deleteExclusionMutation = useMutation({
+    mutationFn: (id: string) => nexusApi.deleteReimportExclusion(id),
     onSuccess: () => {
-      setConfirmDeleteGame(null);
-      setFeedback('Recomp removido da biblioteca do NEXUS (nenhum arquivo foi apagado do disco).');
+      setFeedback('Exclusão de importação removida. O jogo poderá ser detectado novamente.');
       invalidateAll();
     },
     onError: (err) => setFeedback(err instanceof Error ? err.message : String(err)),
@@ -283,6 +342,65 @@ export function RecompsPage() {
     }
   };
 
+  const handleOpenRemoveModal = async (game: GameCardSummary) => {
+    try {
+      const detail = await nexusApi.getGameDetail(game.id);
+      const firstInst = detail.installations[0];
+      setRemoveTarget({
+        id: game.id,
+        title: game.canonical_title,
+        providerId: game.primary_provider_id,
+        coverCachePath: game.cover_cache_path,
+        installPath: firstInst?.install_path ?? null,
+      });
+    } catch {
+      setRemoveTarget({
+        id: game.id,
+        title: game.canonical_title,
+        providerId: game.primary_provider_id,
+        coverCachePath: game.cover_cache_path,
+        installPath: null,
+      });
+    }
+  };
+
+  const handleRelocateFolder = async (game: GameCardSummary) => {
+    const newDir = await nexusApi.pickDirectory(
+      `Selecionar nova pasta de instalação · ${game.canonical_title}`,
+    );
+    if (!newDir) return;
+    try {
+      const res = await nexusApi.relocateRecompInstallation(game.id, newDir, null);
+      if (res.updated) {
+        setFeedback(res.message);
+        invalidateAll();
+        return;
+      }
+      if (res.needs_executable_selection) {
+        setFeedback(res.message);
+        const pickedExe = await nexusApi.pickRecompExecutableFile();
+        if (!pickedExe) return;
+        const second = await nexusApi.relocateRecompInstallation(game.id, newDir, pickedExe);
+        setFeedback(second.message);
+        if (second.updated) invalidateAll();
+      }
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleManualVerify = () => {
+    verifyMutation.mutate(undefined, {
+      onSuccess: (sum) => {
+        setFeedback(
+          `Verificação concluída: ${sum.available} disponível(is), ${sum.unavailable} ausente(s)${sum.missing_volume > 0 ? `, ${sum.missing_volume} em disco desconectado` : ''}.`,
+        );
+        invalidateAll();
+      },
+      onError: (err) => setFeedback(err instanceof Error ? err.message : String(err)),
+    });
+  };
+
   const handlePickAddExe = async () => {
     const picked = await nexusApi.pickRecompExecutableFile();
     if (!picked) return;
@@ -308,7 +426,7 @@ export function RecompsPage() {
       setBatchCandidates(
         found.map((c) => ({
           ...c,
-          selected: !c.already_in_library,
+          selected: !c.already_in_library && !c.excluded_from_auto_import,
           editedTitle: c.title,
         })),
       );
@@ -320,15 +438,19 @@ export function RecompsPage() {
     }
   };
 
-  const games = gamesQuery.data ?? [];
+  const allGames = gamesQuery.data ?? [];
+  const availableGames = useMemo(() => allGames.filter((g) => g.is_installed), [allGames]);
+  const unavailableGames = useMemo(() => allGames.filter((g) => !g.is_installed), [allGames]);
+  const displayedGames = originFilter === 'unavailable' ? unavailableGames : availableGames;
   const customCount = useMemo(
-    () => games.filter((g) => g.provider_ids.includes('recomps')).length,
-    [games],
+    () => availableGames.filter((g) => g.provider_ids.includes('recomps')).length,
+    [availableGames],
   );
   const gamewaveCount = useMemo(
-    () => games.filter((g) => g.provider_ids.includes('gamewave')).length,
-    [games],
+    () => availableGames.filter((g) => g.provider_ids.includes('gamewave')).length,
+    [availableGames],
   );
+  const exclusions = exclusionsQuery.data ?? [];
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -343,8 +465,18 @@ export function RecompsPage() {
               Recomps & Portes Nativos
             </h1>
             <span className="rounded border border-[#2FD187]/35 bg-[#2FD187]/15 px-2 py-0.5 text-[11px] font-medium text-[#2FD187]">
-              {games.length} pronto(s) para jogar
+              {availableGames.length} pronto(s) para jogar
             </span>
+            {unavailableGames.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setOriginFilter('unavailable')}
+                className="inline-flex items-center gap-1 rounded border border-[#F5B749]/40 bg-[#F5B749]/15 px-2 py-0.5 text-[11px] font-medium text-[#FDE3AC] hover:bg-[#F5B749]/25"
+              >
+                <AlertTriangle className="h-3 w-3" />
+                {unavailableGames.length} indisponível(is)
+              </button>
+            )}
           </div>
           <p className="mt-1 text-xs text-[#94A0B8]">
             Central dedicada a recompilações nativas e portes de PC (Zelda 64, Sonic Unleashed,
@@ -374,6 +506,19 @@ export function RecompsPage() {
 
           <button
             type="button"
+            disabled={verifyMutation.isPending}
+            onClick={handleManualVerify}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#232B3D] bg-[#181E2B] px-3 py-2 text-xs font-medium text-[#EEF2FA] hover:border-[#2FD187]"
+            title="Verificar se pastas e executáveis continuam presentes no disco"
+          >
+            <ShieldCheck
+              className={`h-3.5 w-3.5 text-[#2FD187] ${verifyMutation.isPending ? 'animate-pulse' : ''}`}
+            />
+            Verificar instalações
+          </button>
+
+          <button
+            type="button"
             disabled={refreshGameWaveMutation.isPending}
             onClick={() => refreshGameWaveMutation.mutate()}
             className="inline-flex items-center gap-1.5 rounded-lg border border-[#232B3D] bg-[#181E2B] px-3 py-2 text-xs font-medium text-[#EEF2FA] hover:border-[#3A4868]"
@@ -384,6 +529,18 @@ export function RecompsPage() {
             />
             Sincronizar GameWave
           </button>
+
+          {exclusions.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setExclusionsModalOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#232B3D] bg-[#11151E] px-3 py-2 text-xs font-medium text-[#94A0B8] hover:border-[#3A4868] hover:text-[#EEF2FA]"
+              title="Gerenciar Recomps removidas que não serão reimportadas automaticamente"
+            >
+              <History className="h-3.5 w-3.5" />
+              Exclusões ({exclusions.length})
+            </button>
+          )}
 
           <Link
             to="/gamewave"
@@ -412,15 +569,15 @@ export function RecompsPage() {
         </div>
       )}
 
-      {/* Quick Launch & Pin Management Strip */}
-      {games.length > 0 && (
+      {/* Quick Launch & Pin Management Strip (available Recomps only) */}
+      {availableGames.length > 0 && originFilter !== 'unavailable' && (
         <div className="border-b border-[#232B3D]/70 bg-[#0D111A] px-6 py-2.5">
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-[#6E7C99]">
               <Play className="h-3 w-3 text-[#2FD187]" />
               Acesso rápido:
             </span>
-            {games.map((g) => {
+            {availableGames.map((g) => {
               const isUserRecomp = g.provider_ids.includes('recomps');
               return (
                 <div
@@ -458,22 +615,28 @@ export function RecompsPage() {
                   </button>
                   <button
                     type="button"
+                    onClick={() => void handleRelocateFolder(g)}
+                    title="Alterar pasta de instalação"
+                    className="rounded p-0.5 text-[#94A0B8] hover:text-[#4C82FF]"
+                  >
+                    <FolderSync className="h-3 w-3" />
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => void handleOpenQuickEdit(g)}
-                    title="Editar executável, argumentos e processo"
+                    title="Localizar executável, argumentos e processo"
                     className="rounded p-0.5 text-[#94A0B8] hover:text-[#EEF2FA]"
                   >
                     <Settings2 className="h-3 w-3" />
                   </button>
-                  {isUserRecomp && (
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDeleteGame(g)}
-                      title="Remover da lista"
-                      className="rounded p-0.5 text-[#94A0B8] hover:text-[#F05D6C]"
-                    >
-                      <Trash2 className="h-3 w-3" />
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => void handleOpenRemoveModal(g)}
+                    title="Remover do launcher"
+                    className="rounded p-0.5 text-[#94A0B8] hover:text-[#F05D6C]"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </button>
                 </div>
               );
             })}
@@ -499,9 +662,10 @@ export function RecompsPage() {
           <fieldset className="inline-flex rounded-lg border border-[#232B3D] bg-[#11151E] p-0.5">
             {(
               [
-                { id: 'all', label: 'Todos' },
+                { id: 'all', label: `Disponíveis (${availableGames.length})` },
                 { id: 'recomps', label: 'Meus Recomps' },
                 { id: 'gamewave', label: 'GameWave' },
+                { id: 'unavailable', label: `Indisponíveis (${unavailableGames.length})` },
               ] as const
             ).map((opt) => (
               <button
@@ -511,7 +675,9 @@ export function RecompsPage() {
                 onClick={() => setOriginFilter(opt.id)}
                 className={`rounded-md px-2.5 py-1 text-xs font-medium ${
                   originFilter === opt.id
-                    ? 'bg-[#232B3D] text-[#EEF2FA]'
+                    ? opt.id === 'unavailable'
+                      ? 'bg-[#F5B749]/20 text-[#FDE3AC]'
+                      : 'bg-[#232B3D] text-[#EEF2FA]'
                     : 'text-[#94A0B8] hover:text-[#EEF2FA]'
                 }`}
               >
@@ -560,11 +726,120 @@ export function RecompsPage() {
             <div key={slot} className="aspect-[2/3] animate-pulse rounded-lg bg-[#141925]" />
           ))}
         </div>
-      ) : games.length === 0 ? (
+      ) : originFilter === 'unavailable' ? (
+        <div className="min-h-0 flex-1 overflow-y-auto p-6">
+          {unavailableGames.length === 0 ? (
+            <div className="flex flex-col items-center justify-center rounded-xl border border-[#232B3D] bg-[#11151E] p-12 text-center">
+              <ShieldCheck className="h-10 w-10 text-[#2FD187]" />
+              <p className="mt-3 text-sm font-semibold text-[#EEF2FA]">
+                Todas as suas Recomps estão íntegras e acessíveis
+              </p>
+              <p className="mt-1 text-xs text-[#94A0B8]">
+                Nenhuma pasta ou executável ausente foi detectado.
+              </p>
+            </div>
+          ) : (
+            <div className="mx-auto max-w-4xl space-y-3">
+              <div className="rounded-xl border border-[#F5B749]/35 bg-[#F5B749]/10 px-4 py-3 text-xs text-[#FDE3AC]">
+                Estas Recomps tiveram sua pasta/executável movido, excluído ou estão em uma unidade
+                externa desconectada. Seu histórico, tempo jogado e favoritos permanecem preservados
+                — localize a nova pasta ou remova o cadastro do launcher.
+              </div>
+              {unavailableGames.map((g) => {
+                const isDriveOffline = g.install_state === 'missing_volume';
+                return (
+                  <div
+                    key={g.id}
+                    className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#232B3D] bg-[#11151E] p-4"
+                  >
+                    <div className="flex min-w-0 items-center gap-3.5">
+                      <div className="h-16 w-12 shrink-0 overflow-hidden rounded-lg bg-[#0D1017] opacity-75">
+                        <GameArtwork
+                          gameId={g.id}
+                          title={g.canonical_title}
+                          providerId={g.primary_provider_id}
+                          hasArtwork={Boolean(g.cover_cache_path)}
+                          artworkPath={g.cover_cache_path}
+                          kind="cover"
+                          className="h-full w-full object-cover"
+                        />
+                      </div>
+                      <div className="min-w-0">
+                        <Link
+                          to={`/game/${g.id}`}
+                          className="truncate text-sm font-semibold text-[#EEF2FA] hover:text-[#4C82FF]"
+                        >
+                          {g.canonical_title}
+                        </Link>
+                        <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px]">
+                          <span
+                            className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-medium ${
+                              isDriveOffline
+                                ? 'bg-[#F5B749]/15 text-[#FDE3AC]'
+                                : 'bg-[#F05D6C]/15 text-[#F7A3AC]'
+                            }`}
+                          >
+                            {isDriveOffline ? (
+                              <>
+                                <HardDrive className="h-3 w-3" />
+                                Unidade desconectada ({g.volume_root?.replace(/\\+$/, '')})
+                              </>
+                            ) : (
+                              <>
+                                <AlertTriangle className="h-3 w-3" />
+                                Pasta ou executável ausente
+                              </>
+                            )}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleRelocateFolder(g)}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#4C82FF] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#3B71EE]"
+                      >
+                        <FolderSync className="h-3.5 w-3.5" />
+                        Alterar pasta
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleOpenQuickEdit(g)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#232B3D] bg-[#181E2B] px-3 py-1.5 text-xs font-medium text-[#EEF2FA] hover:border-[#4C82FF]"
+                      >
+                        <Settings2 className="h-3.5 w-3.5" />
+                        Localizar executável
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleManualVerify}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#232B3D] bg-[#181E2B] px-2.5 py-1.5 text-xs text-[#94A0B8] hover:text-[#EEF2FA]"
+                        title="Verificar novamente"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleOpenRemoveModal(g)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#F05D6C]/40 bg-[#261217] px-3 py-1.5 text-xs font-medium text-[#F7A3AC] hover:border-[#F05D6C]"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Remover do launcher
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ) : displayedGames.length === 0 ? (
         <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
           <Rocket className="h-10 w-10 text-[#5B6780]" />
           <p className="mt-3 text-base font-semibold text-[#EEF2FA]">
-            Nenhum Recomp ou Port Nativo encontrado neste filtro
+            Nenhum Recomp ou Port Nativo disponível neste filtro
           </p>
           <p className="mt-1 max-w-md text-xs text-[#94A0B8]">
             Clique em <strong>Adicionar Recomp</strong> para cadastrar qualquer recompilação do seu
@@ -574,13 +849,17 @@ export function RecompsPage() {
         </div>
       ) : (
         <GameGrid
-          games={games}
+          games={displayedGames}
           viewMode={viewMode}
           onQuickLaunch={(g) => launchMutation.mutate(g)}
           onToggleFavorite={(g) => toggleFavMutation.mutate(g)}
           onOpenArtwork={(g) => void handleOpenArtworkModal(g)}
           onOpenFolder={(g) => openFolderMutation.mutate(g)}
+          onRelocateFolder={(g) => void handleRelocateFolder(g)}
+          onLocateExecutable={(g) => void handleOpenQuickEdit(g)}
+          onVerifyInstallation={() => handleManualVerify()}
           onToggleHidden={(g) => toggleHiddenMutation.mutate(g)}
+          onRemoveFromLauncher={(g) => void handleOpenRemoveModal(g)}
         />
       )}
 
@@ -807,6 +1086,11 @@ export function RecompsPage() {
                               Já existe
                             </span>
                           )}
+                          {cand.excluded_from_auto_import && (
+                            <span className="shrink-0 rounded bg-[#F05D6C]/15 px-2 py-0.5 text-[10px] text-[#F7A3AC]">
+                              Removido anteriormente
+                            </span>
+                          )}
                         </div>
                         <div className="mt-1 truncate font-mono text-[10px] text-[#6E7C99]">
                           {cand.executable_path}
@@ -959,36 +1243,69 @@ export function RecompsPage() {
         </div>
       )}
 
-      {/* Confirm Delete Modal */}
-      {confirmDeleteGame && (
+      <RemoveRecompModal
+        target={removeTarget}
+        isPending={removeRecompMutation.isPending}
+        onClose={() => setRemoveTarget(null)}
+        onConfirm={(gameId, deleteLocalHistory) =>
+          removeRecompMutation.mutate({ gameId, deleteLocalHistory })
+        }
+      />
+
+      {exclusionsModalOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-md rounded-xl border border-[#232B3D] bg-[#11151E] p-6 shadow-2xl">
-            <h2 className="text-base font-semibold text-[#EEF2FA]">Remover Recomp da lista?</h2>
-            <p className="mt-2 text-xs leading-relaxed text-[#94A0B8]">
-              O registro de{' '}
-              <strong className="text-[#EEF2FA]">{confirmDeleteGame.canonical_title}</strong> será
-              removido da biblioteca do NEXUS. Nenhum arquivo no disco será apagado.
-            </p>
-            <div className="mt-5 flex justify-end gap-2">
+          <div className="flex max-h-[80vh] w-full max-w-lg flex-col rounded-xl border border-[#232B3D] bg-[#11151E] shadow-2xl">
+            <div className="flex items-center justify-between border-b border-[#232B3D] px-5 py-4">
+              <div>
+                <h2 className="text-base font-semibold text-[#EEF2FA]">
+                  Exclusões de importação automática
+                </h2>
+                <p className="mt-0.5 text-xs text-[#94A0B8]">
+                  Recomps removidas manualmente não são reimportadas automaticamente. Restaure aqui
+                  se quiser permitir a detecção automática novamente.
+                </p>
+              </div>
               <button
                 type="button"
-                onClick={() => setConfirmDeleteGame(null)}
-                className="rounded-lg border border-[#232B3D] px-4 py-2 text-xs text-[#94A0B8] hover:text-[#EEF2FA]"
+                onClick={() => setExclusionsModalOpen(false)}
+                className="rounded p-1 text-[#94A0B8] hover:bg-[#181E2B]"
               >
-                Cancelar
+                <X className="h-4 w-4" />
               </button>
-              <button
-                type="button"
-                disabled={deleteRecompMutation.isPending}
-                onClick={() => deleteRecompMutation.mutate(confirmDeleteGame.id)}
-                className="rounded-lg bg-[#F05D6C] px-4 py-2 text-xs font-semibold text-white hover:bg-[#DC4B5A] disabled:opacity-50"
-              >
-                {deleteRecompMutation.isPending ? 'Removendo...' : 'Remover da lista'}
-              </button>
+            </div>
+            <div className="flex-1 space-y-2 overflow-y-auto p-5">
+              {exclusions.length === 0 ? (
+                <p className="py-6 text-center text-xs text-[#94A0B8]">
+                  Nenhuma exclusão registrada.
+                </p>
+              ) : (
+                exclusions.map((ex) => (
+                  <div
+                    key={ex.id}
+                    className="flex items-center justify-between gap-3 rounded-lg border border-[#232B3D] bg-[#0D1017] p-3 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-semibold text-[#EEF2FA]">{ex.normalized_title}</div>
+                      <div className="truncate font-mono text-[10px] text-[#6E7C99]">
+                        {ex.provider_id}
+                        {ex.normalized_path ? ` · ${ex.normalized_path}` : ''}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={deleteExclusionMutation.isPending}
+                      onClick={() => deleteExclusionMutation.mutate(ex.id)}
+                      className="shrink-0 rounded-lg border border-[#4C82FF]/40 bg-[#4C82FF]/15 px-2.5 py-1 text-[11px] font-medium text-[#CFE0FF] hover:bg-[#4C82FF]/25"
+                    >
+                      Restaurar
+                    </button>
+                  </div>
+                ))
+              )}
             </div>
           </div>
         </div>

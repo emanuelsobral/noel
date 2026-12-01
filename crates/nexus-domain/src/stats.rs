@@ -107,6 +107,10 @@ pub struct GameAchievementRollup {
     pub total_count: i64,
     pub completion_percent: f64,
     pub source: AchievementSource,
+    #[serde(default)]
+    pub completed_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub total_playtime_seconds: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

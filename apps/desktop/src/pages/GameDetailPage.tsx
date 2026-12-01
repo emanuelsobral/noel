@@ -1,19 +1,25 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  AlertTriangle,
   ArrowLeft,
   Check,
+  Disc3,
   Download,
   Eye,
   EyeOff,
   FolderOpen,
+  FolderSync,
   Globe,
   HardDrive,
   ImageIcon,
+  ListMusic,
   Package,
   Pencil,
   Play,
+  RefreshCw,
   Save,
   Search,
+  Settings2,
   Star,
   Trash2,
   Unlink,
@@ -24,6 +30,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { ArtworkPickerModal } from '../components/ArtworkPickerModal';
 import { GameAchievementsCard } from '../components/GameAchievementsCard';
 import { GameArtwork } from '../components/GameArtwork';
+import { RemoveRecompModal } from '../components/RemoveRecompModal';
 import {
   BACKLOG_LABELS,
   formatBytes,
@@ -489,7 +496,9 @@ export function GameDetailPage() {
   const [notesSaved, setNotesSaved] = useState(false);
   const [artworkModalOpen, setArtworkModalOpen] = useState(false);
   const [confirmDeleteManual, setConfirmDeleteManual] = useState(false);
+  const [confirmRemoveRecomp, setConfirmRemoveRecomp] = useState(false);
   const [confirmUninstallProvider, setConfirmUninstallProvider] = useState<string | null>(null);
+  const [recompFeedback, setRecompFeedback] = useState<string | null>(null);
 
   useEffect(() => {
     if (detailQuery.data) {
@@ -524,6 +533,49 @@ export function GameDetailPage() {
         pid: null,
         timestamp: new Date().toISOString(),
       });
+    },
+  });
+
+  const launchDiscMutation = useMutation({
+    mutationFn: ({
+      discNumber,
+      useM3u = false,
+    }: {
+      discNumber?: number | null;
+      useM3u?: boolean;
+    }) => nexusApi.launchClassicDisc(gameId ?? '', discNumber ?? null, useM3u),
+    onSuccess: (event) => {
+      setLaunchStatus(event);
+      invalidateAll();
+    },
+    onError: (err) => {
+      setLaunchStatus({
+        game_id: gameId ?? '',
+        installation_id: '',
+        state: 'failed',
+        message: err instanceof Error ? err.message : String(err),
+        pid: null,
+        timestamp: new Date().toISOString(),
+      });
+    },
+  });
+
+  const removeRecompMutation = useMutation({
+    mutationFn: ({ deleteLocalHistory }: { deleteLocalHistory: boolean }) =>
+      nexusApi.removeRecompFromLauncher(gameId ?? '', deleteLocalHistory),
+    onSuccess: () => {
+      setConfirmRemoveRecomp(false);
+      void queryClient.invalidateQueries({ queryKey: ['games'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      void queryClient.invalidateQueries({ queryKey: ['providers'] });
+      void queryClient.invalidateQueries({ queryKey: ['storage'] });
+      void queryClient.invalidateQueries({ queryKey: ['gamer-statistics'] });
+      void queryClient.invalidateQueries({ queryKey: ['achievements-overview'] });
+      void queryClient.invalidateQueries({ queryKey: ['reimport-exclusions'] });
+      navigate('/recomps');
+    },
+    onError: (err) => {
+      setRecompFeedback(err instanceof Error ? err.message : String(err));
     },
   });
 
@@ -671,6 +723,67 @@ export function GameDetailPage() {
     null;
 
   const canLaunch = primaryInstall?.install_state === 'installed';
+  const isRecompGame =
+    game.provider_games.length > 0 &&
+    game.provider_games.every(
+      (pg) => pg.provider_id === 'recomps' || pg.provider_id === 'gamewave',
+    );
+  const discs = game.discs ?? [];
+  const availableDiscs = discs.filter((d) => d.is_available);
+  const lastPlayedDisc =
+    game.last_played_disc_number != null
+      ? discs.find((d) => d.disc_number === game.last_played_disc_number && d.is_available)
+      : undefined;
+
+  const handleRelocateRecompFolder = async () => {
+    const newDir = await nexusApi.pickDirectory(
+      `Selecionar nova pasta de instalação · ${game.canonical_title}`,
+    );
+    if (!newDir) return;
+    try {
+      const res = await nexusApi.relocateRecompInstallation(game.id, newDir, null);
+      if (res.updated) {
+        setRecompFeedback(res.message);
+        invalidateAll();
+        return;
+      }
+      if (res.needs_executable_selection) {
+        setRecompFeedback(res.message);
+        const pickedExe = await nexusApi.pickRecompExecutableFile();
+        if (!pickedExe) return;
+        const second = await nexusApi.relocateRecompInstallation(game.id, newDir, pickedExe);
+        setRecompFeedback(second.message);
+        if (second.updated) invalidateAll();
+      }
+    } catch (err) {
+      setRecompFeedback(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleLocateRecompExe = async () => {
+    const pickedExe = await nexusApi.pickRecompExecutableFile();
+    if (!pickedExe) return;
+    const parentDir = pickedExe.replace(/[\\/][^\\/]+$/, '');
+    try {
+      const res = await nexusApi.relocateRecompInstallation(game.id, parentDir, pickedExe);
+      setRecompFeedback(res.message);
+      if (res.updated) invalidateAll();
+    } catch (err) {
+      setRecompFeedback(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleVerifyRecomp = async () => {
+    try {
+      const sum = await nexusApi.verifyRecompsInstallations();
+      setRecompFeedback(
+        `Verificação concluída: ${sum.available} disponível(is), ${sum.unavailable} ausente(s).`,
+      );
+      invalidateAll();
+    } catch (err) {
+      setRecompFeedback(err instanceof Error ? err.message : String(err));
+    }
+  };
   const hasFormerGamePass = game.provider_games.some(
     (pg) => pg.entitlement_type === 'former_subscription',
   );
@@ -698,7 +811,7 @@ export function GameDetailPage() {
   };
 
   return (
-    <div className="flex-1 overflow-y-auto">
+    <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
       <div className="relative h-64 w-full overflow-hidden border-b border-[#232B3D] bg-[#11151E]">
         <GameArtwork
           gameId={game.id}
@@ -888,6 +1001,43 @@ export function GameDetailPage() {
               </button>
             )}
 
+            {isRecompGame && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => void handleRelocateRecompFolder()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#232B3D] bg-[#181E2B] px-3.5 py-2.5 text-xs font-medium text-[#EEF2FA] hover:border-[#4C82FF]"
+                >
+                  <FolderSync className="h-4 w-4 text-[#4C82FF]" />
+                  Alterar pasta de instalação
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleLocateRecompExe()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#232B3D] bg-[#181E2B] px-3.5 py-2.5 text-xs font-medium text-[#EEF2FA] hover:border-[#3A4868]"
+                >
+                  <Settings2 className="h-4 w-4 text-[#94A0B8]" />
+                  Localizar executável
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleVerifyRecomp()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#232B3D] bg-[#181E2B] px-3.5 py-2.5 text-xs font-medium text-[#EEF2FA] hover:border-[#2FD187]"
+                >
+                  <RefreshCw className="h-3.5 w-3.5 text-[#2FD187]" />
+                  Verificar instalação
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmRemoveRecomp(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#F05D6C]/40 bg-[#261217] px-3.5 py-2.5 text-xs font-medium text-[#F7A3AC] hover:border-[#F05D6C]"
+                >
+                  <Trash2 className="h-3.5 w-3.5 text-[#F05D6C]" />
+                  Remover do launcher
+                </button>
+              </>
+            )}
+
             {game.is_manual_only && (
               <>
                 <button
@@ -937,6 +1087,136 @@ export function GameDetailPage() {
 
       <div className="grid grid-cols-1 gap-6 p-6 lg:grid-cols-3">
         <section className="space-y-6 lg:col-span-2">
+          {recompFeedback && (
+            <div
+              role="status"
+              className="rounded-xl border border-[#4C82FF]/35 bg-[#131C30] px-4 py-3 text-xs text-[#CFE0FF]"
+            >
+              {recompFeedback}
+            </div>
+          )}
+
+          {discs.length > 0 && (
+            <div className="rounded-xl border border-[#232B3D] bg-[#11151E] p-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <Disc3 className="h-4 w-4 text-[#4C82FF]" />
+                  <h2 className="text-sm font-semibold text-[#EEF2FA]">
+                    Discos do Jogo ({availableDiscs.length} de {discs.length} disponíveis)
+                  </h2>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {lastPlayedDisc && (
+                    <button
+                      type="button"
+                      disabled={launchDiscMutation.isPending}
+                      onClick={() =>
+                        launchDiscMutation.mutate({ discNumber: lastPlayedDisc.disc_number })
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#2FD187] px-3 py-1.5 text-xs font-semibold text-[#090B10] hover:bg-[#25BA76] disabled:opacity-50"
+                    >
+                      <Play className="h-3.5 w-3.5 fill-current" />
+                      Continuar (Disco {lastPlayedDisc.disc_number})
+                    </button>
+                  )}
+
+                  {availableDiscs.length > 0 && (
+                    <button
+                      type="button"
+                      disabled={launchDiscMutation.isPending}
+                      onClick={() =>
+                        launchDiscMutation.mutate({ discNumber: availableDiscs[0].disc_number })
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#4C82FF] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
+                    >
+                      <Play className="h-3.5 w-3.5 fill-current" />
+                      Iniciar Disco {availableDiscs[0].disc_number}
+                    </button>
+                  )}
+
+                  {game.m3u_playlist_path && availableDiscs.length >= 2 && (
+                    <button
+                      type="button"
+                      disabled={launchDiscMutation.isPending}
+                      onClick={() => launchDiscMutation.mutate({ useM3u: true })}
+                      title="Inicia usando a playlist M3U gerada pelo NEXUS para troca de disco no emulador"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#4C82FF]/45 bg-[#4C82FF]/15 px-3 py-1.5 text-xs font-medium text-[#CFE0FF] hover:bg-[#4C82FF]/25 disabled:opacity-50"
+                    >
+                      <ListMusic className="h-3.5 w-3.5" />
+                      Iniciar via M3U
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="mt-4 space-y-2">
+                {discs.map((disc) => {
+                  const isLast = game.last_played_disc_number === disc.disc_number;
+                  return (
+                    <div
+                      key={disc.id}
+                      className={`flex flex-wrap items-center justify-between gap-3 rounded-lg border px-3.5 py-2.5 text-xs ${
+                        disc.is_available
+                          ? isLast
+                            ? 'border-[#2FD187]/40 bg-[#10261D]/45'
+                            : 'border-[#232B3D] bg-[#0D1017]'
+                          : 'border-[#F05D6C]/35 bg-[#261217]/50'
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-semibold text-[#EEF2FA]">{disc.disc_label}</span>
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                              disc.is_available
+                                ? 'bg-[#2FD187]/15 text-[#2FD187]'
+                                : 'bg-[#F05D6C]/15 text-[#F7A3AC]'
+                            }`}
+                          >
+                            {disc.is_available ? 'Disponível' : 'Ausente no disco'}
+                          </span>
+                          {isLast && (
+                            <span className="rounded bg-[#4C82FF]/15 px-1.5 py-0.5 text-[10px] font-medium text-[#CFE0FF]">
+                              Último jogado
+                            </span>
+                          )}
+                          {disc.size_bytes != null && disc.size_bytes > 0 && (
+                            <span className="tabular-nums text-[11px] text-[#6E7C99]">
+                              {formatBytes(disc.size_bytes)}
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-1 truncate font-mono text-[11px] text-[#94A0B8]">
+                          {disc.rom_path || 'Arquivo deste disco não encontrado na pasta de ROMs'}
+                        </div>
+                      </div>
+
+                      {disc.is_available ? (
+                        <button
+                          type="button"
+                          disabled={launchDiscMutation.isPending}
+                          onClick={() =>
+                            launchDiscMutation.mutate({ discNumber: disc.disc_number })
+                          }
+                          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#232B3D] bg-[#181E2B] px-3 py-1.5 text-xs font-medium text-[#EEF2FA] hover:border-[#4C82FF]"
+                        >
+                          <Play className="h-3 w-3 fill-current text-[#4C82FF]" />
+                          Iniciar Disco {disc.disc_number}
+                        </button>
+                      ) : (
+                        <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-[#F7A3AC]">
+                          <AlertTriangle className="h-3.5 w-3.5" />
+                          Indisponível
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {(game.description ||
             game.developer ||
             game.publisher ||
@@ -1284,6 +1564,23 @@ export function GameDetailPage() {
           </div>
         </div>
       )}
+
+      <RemoveRecompModal
+        target={
+          confirmRemoveRecomp
+            ? {
+                id: game.id,
+                title: game.canonical_title,
+                providerId: game.preferred_provider_id,
+                coverCachePath: game.cover_cache_path,
+                installPath: primaryInstall?.install_path ?? null,
+              }
+            : null
+        }
+        isPending={removeRecompMutation.isPending}
+        onClose={() => setConfirmRemoveRecomp(false)}
+        onConfirm={(_id, deleteLocalHistory) => removeRecompMutation.mutate({ deleteLocalHistory })}
+      />
 
       {confirmUninstallProvider && (
         <div
