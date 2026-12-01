@@ -73,19 +73,6 @@ impl GameProvider for PlannedProvider {
 
 pub fn planned_providers() -> Vec<Arc<dyn GameProvider>> {
     let entries: &[(&str, &str, ProviderCategory, &str)] = &[
-        ("ea", "EA App", ProviderCategory::Publisher, "Fase 2D"),
-        (
-            "ubisoft",
-            "Ubisoft Connect",
-            ProviderCategory::Publisher,
-            "Fase 2D",
-        ),
-        (
-            "rockstar",
-            "Rockstar Games Launcher",
-            ProviderCategory::Publisher,
-            "Fase 2D",
-        ),
         (
             "battlenet",
             "Battle.net",

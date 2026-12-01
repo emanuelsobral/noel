@@ -6,7 +6,10 @@ use nexus_domain::{
     ClientDetection, DiscoverySummary, ImplementationStatus, ProviderDiscoveryOutcome,
     redact_sensitive_text,
 };
-use nexus_providers::{DiscoveryContext, GameProvider, OperationOutcome, ProviderRegistry};
+use nexus_providers::{
+    DiscoveryContext, GameProvider, OperationOutcome, ProviderRegistry,
+    detect_installation_dependencies,
+};
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
@@ -100,6 +103,11 @@ impl DiscoveryEngine {
                     warn!(error = %join_err, "Tarefa de descoberta interrompida inesperadamente");
                 }
             }
+        }
+
+        // Detect and persist cross-launcher dependencies (EA / Ubisoft / Rockstar) for installed games
+        if !cancel.is_cancelled() {
+            sync_cross_launcher_dependencies(&self.db, &cancel).await;
         }
 
         let status = if cancel.is_cancelled() {
@@ -318,5 +326,42 @@ async fn discover_single_provider(
                 error: Some(msg),
             }
         }
+    }
+}
+
+async fn sync_cross_launcher_dependencies(db: &NexusDatabase, cancel: &CancellationToken) {
+    let Ok(installations) = db.list_installed_for_dependency_scan().await else {
+        return;
+    };
+
+    let mut total_deps = 0usize;
+    for (inst_id, game_id, provider_id, install_path) in installations {
+        if cancel.is_cancelled() {
+            break;
+        }
+        let path = std::path::PathBuf::from(&install_path);
+        let detected = detect_installation_dependencies(&provider_id, &path);
+        let mapped: Vec<(String, bool, Option<String>)> = detected
+            .into_iter()
+            .map(|d| (d.required_provider_id, d.is_mandatory, Some(d.notes)))
+            .collect();
+        total_deps += mapped.len();
+        if let Err(err) = db
+            .replace_installation_dependencies(inst_id, game_id, &mapped)
+            .await
+        {
+            warn!(
+                installation_id = %inst_id,
+                error = %err,
+                "Falha ao persistir dependências cruzadas de launcher"
+            );
+        }
+    }
+
+    if total_deps > 0 {
+        info!(
+            total_deps,
+            "Dependências cruzadas de launchers secundários atualizadas"
+        );
     }
 }

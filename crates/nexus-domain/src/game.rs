@@ -240,6 +240,15 @@ pub struct LaunchTargetView {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LauncherDependencyView {
+    pub required_provider_id: String,
+    pub required_provider_name: String,
+    pub client_detected: bool,
+    pub is_mandatory: bool,
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InstallationView {
     pub id: Uuid,
     pub provider_game_id: Uuid,
@@ -251,6 +260,8 @@ pub struct InstallationView {
     pub discovery_source: String,
     pub last_verified_at: DateTime<Utc>,
     pub launch_targets: Vec<LaunchTargetView>,
+    #[serde(default)]
+    pub launcher_dependencies: Vec<LauncherDependencyView>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

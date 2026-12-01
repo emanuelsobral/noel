@@ -64,19 +64,13 @@
 
 ---
 
-## 4. Ubisoft Connect (`provider_id = "ubisoft"`)
+## 4. Ubisoft Connect (`provider_id = "ubisoft"`) — **Implementada e Validada (Fase 2D)**
 
-### Evidências Locais Verificadas (2026-11-30)
-- **Executável:** `C:\Program Files (x86)\Ubisoft\Ubisoft Game Launcher\UbisoftConnect.exe` (v`3.0.0`)
-- **Registro:** `HKLM\SOFTWARE\WOW6432Node\Ubisoft\Launcher` (`InstallDir`), subchave `Installs` (atualmente 0 entradas diretas).
+### Evidências Locais Verificadas (2026-12-01)
+- **Executável:** `C:\Program Files (x86)\Ubisoft\Ubisoft Game Launcher\UbisoftConnect.exe` (v`172.0.13225` via `Uninstall\Uplay`)
+- **Registro:** `HKLM\SOFTWARE\WOW6432Node\Ubisoft\Launcher` (`InstallDir`, `Version = 13225`), subchave `Installs` (`0` instalações diretas atualmente).
 - **Protocolo:** `uplay://` → `"C:\Program Files (x86)\Ubisoft\Ubisoft Game Launcher\UbisoftConnect.exe" "%1"`
-- **Dados locais:** `%LOCALAPPDATA%\Ubisoft Game Launcher\` (`settings.yaml`, `cache\configuration`, `cache\ownership`, `spool\`).
-
-### Estratégia Técnica
-- Ler `HKLM\...\Ubisoft\Launcher\Installs\<id>` (`InstallDir`) e validar caminhos existentes.
-- Mapear dependências cruzadas para jogos adquiridos via Steam/Epic (ex.: `Tom Clancy's The Division 2` detectado na Steam).
-- Lançamento direto via `uplay://launch/<game_id>/0` apenas para instalações diretas Ubisoft; jogos Steam+Ubisoft mantêm launch target primário via Steam com `launcher_dependency = ubisoft`.
-- Limitação explícita: Ubisoft não expõe API pública oficial de terceiros para biblioteca não instalada nem conquistas.
+- **Implementação validada (`crates/nexus-providers/src/ubisoft/mod.rs` + `dependencies.rs`):** detectado em `2 ms`, ignora `user.dat`/tokens/spool, evita duplicação de caminhos `steamapps\common`, lança instalações diretas via `uplay://launch/<id>/0` e persiste dependência cruzada validada em `Tom Clancy's The Division 2` (`uplay_r2_loader64.dll`).
 
 ---
 
@@ -128,19 +122,13 @@
 
 ---
 
-## 7. EA App (`provider_id = "ea"`)
+## 7. EA App (`provider_id = "ea"`) — **Implementada e Validada (Fase 2D)**
 
-### Evidências Locais Verificadas (2026-11-30)
+### Evidências Locais Verificadas (2026-12-01)
 - **Executáveis:** `C:\Program Files\Electronic Arts\EA Desktop\EA Desktop\EADesktop.exe` e `EALauncher.exe` (v`13.735.2.6250`).
-- **Registro:** `HKLM\SOFTWARE\Electronic Arts\EA Desktop` e `WOW6432Node` (`ClientPath`, `DesktopAppPath`, `LauncherAppPath`, `InstallLocation`), além de chave legada `Origin`.
+- **Registro:** `HKLM\SOFTWARE\Electronic Arts\EA Desktop` e `WOW6432Node` (`DesktopAppPath`, `ClientPath`, `LauncherAppPath`, `DestagerLoopCheck\UpdateTargetVersion`). Chaves históricas em `WOW6432Node\Origin Games\*` sem `InstallDir` são descartadas (zero falsos positivos).
 - **Protocolo:** `origin2://` → `C:\Program Files\Electronic Arts\EA Desktop\EA Desktop\EALauncher.exe "%1"`
-- **Dados locais:** `C:\ProgramData\EA Desktop\` e `%LOCALAPPDATA%\Electronic Arts\EA Desktop\` (`cloudsync`, `OfflineCache`).
-
-### Estratégia Técnica
-- Detecção via chaves `EA Desktop` (64-bit e 32-bit) + validação de `EADesktop.exe`/`EALauncher.exe`.
-- Descoberta de jogos instalados via entradas de Uninstall/registro de títulos EA + manifestos locais de instalação (`__Installer\installerdata.xml` quando presentes nas pastas de jogo).
-- Modelar `launcher_dependency = ea` para jogos Steam/Epic/Game Pass que exigem EA App.
-- Limitação explícita: EA não disponibiliza API pública oficial para biblioteca, EA Play ou conquistas.
+- **Implementação validada (`crates/nexus-providers/src/ea/mod.rs`):** detectado em `15 ms`, parser de `%PROGRAMDATA%\Origin\LocalContent\*\*.mfst` e `__Installer\installerdata.xml` validado em fixtures, ignora caminhos `steamapps\common` (tratados via `launcher_dependencies = ea`) e ignora caches/sessões cifradas em `ProgramData\EA Desktop\<hash>`.
 
 ---
 
@@ -165,22 +153,14 @@
 
 ---
 
-## 9. Rockstar Games Launcher (`provider_id = "rockstar"`)
+## 9. Rockstar Games Launcher (`provider_id = "rockstar"`) — **Implementada e Validada (Fase 2D)**
 
-### Evidências Locais Verificadas (2026-11-30)
-- **Executável:** `C:\Program Files\Rockstar Games\Launcher\Launcher.exe`
-- **Identificação Multifatorial Verificada (jamais apenas por `Launcher.exe`!):**
-  - `CompanyName = "Rockstar Games"`
-  - `ProductName = "Rockstar Games Launcher"`
-  - `FileDescription = "Rockstar Games Launcher"`
-  - `ProductVersion = "1.0.106.2879"`
-- **Protocolo:** `rockstar://` → `"C:\Program Files\Rockstar Games\Launcher\Launcher.exe" "%1"%*`
-- **Dados locais:** `%PROGRAMDATA%\Rockstar Games\Launcher\` (`titles.dat` 6.256 bytes binário/cifrado, `settings_machine.dat`, `svc_events.json`).
-
-### Estratégia Técnica
-- Detecção exige no mínimo 2 evidências convergentes: protocolo `rockstar://` ou registro `HKLM\SOFTWARE\[WOW6432Node\]Rockstar Games\Launcher` **+** assinatura/metadados PE `VersionInfo` confirmando `Rockstar Games Launcher`.
-- Descoberta de jogos via subchaves `HKLM\SOFTWARE\[WOW6432Node\]Rockstar Games\*` (`InstallFolder`, `InstallFolderSteam`, `InstallFolderEpic`).
-- Mapeamento explícito de dependência para jogos Steam/Epic (ex.: `GTA: San Andreas - The Definitive Edition` já presente na Steam) evitando criação de entradas duplicadas.
+### Evidências Locais Verificadas (2026-12-01)
+- **Executável:** `C:\Program Files\Rockstar Games\Launcher\Launcher.exe` (v`1.0.106.2879`)
+- **Identificação Multifatorial Implementada em Rust Puro (`crates/nexus-providers/src/pe_version.rs` + `rockstar/mod.rs`):**
+  - Lê `VS_VERSION_INFO` / `StringFileInfo` da seção `.rsrc` sem `unsafe`: confirma `CompanyName = "Rockstar Games"` e `ProductName = "Rockstar Games Launcher"` (`ProductVersion = "1.0.106.2879"`).
+  - Exige ≥ 2 fatores convergentes (`PE VersionInfo` + `rockstar://` / `Uninstall\Rockstar Games Launcher` / `%PROGRAMDATA%\Rockstar Games\Launcher`). Teste automatizado garante rejeição de qualquer `Launcher.exe` genérico de terceiros.
+- **Implementação validada:** detectado em `1 ms`, `titles.dat` cifrado estritamente ignorado, `InstallFolderSteam`/`InstallFolderEpic` nunca duplicam jogos de lojas, e dependência cruzada validada em `Grand Theft Auto: San Andreas - The Definitive Edition` (`title.rgl`, `Rockstar-Games-Launcher.exe`, `Social-Club-Setup.exe`).
 
 ---
 

@@ -1465,6 +1465,91 @@ impl NexusDatabase {
         Ok(removed)
     }
 
+    /// Lists all active installed entries (`installation_id`, `game_id`, `provider_id`, `install_path`)
+    /// so the discovery engine can inspect and persist cross-launcher dependencies (Phase 2D).
+    pub async fn list_installed_for_dependency_scan(
+        &self,
+    ) -> Result<Vec<(Uuid, Uuid, String, String)>, DatabaseError> {
+        let rows = sqlx::query(
+            r#"
+            SELECT i.id AS inst_id, pg.game_id, pg.provider_id, i.install_path
+            FROM installations i
+            JOIN provider_games pg ON pg.id = i.provider_game_id
+            WHERE i.install_state = 'installed'
+              AND i.install_path != ''
+            "#,
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        let mut list = Vec::with_capacity(rows.len());
+        for row in rows {
+            let inst_id = Uuid::parse_str(&row.try_get::<String, _>("inst_id")?)?;
+            let game_id = Uuid::parse_str(&row.try_get::<String, _>("game_id")?)?;
+            let provider_id: String = row.try_get("provider_id")?;
+            let install_path: String = row.try_get("install_path")?;
+            list.push((inst_id, game_id, provider_id, install_path));
+        }
+        Ok(list)
+    }
+
+    /// Replaces the detected secondary `launcher_dependencies` for a single installation idempotently.
+    pub async fn replace_installation_dependencies(
+        &self,
+        installation_id: Uuid,
+        game_id: Uuid,
+        deps: &[(String, bool, Option<String>)],
+    ) -> Result<(), DatabaseError> {
+        let _write_guard = self.write_lock.lock().await;
+        let inst_str = installation_id.to_string();
+        let game_str = game_id.to_string();
+        let mut tx = self.pool.begin().await?;
+
+        sqlx::query("DELETE FROM launcher_dependencies WHERE installation_id = ?1")
+            .bind(&inst_str)
+            .execute(&mut *tx)
+            .await?;
+
+        for (req_provider_id, is_mandatory, notes) in deps {
+            // Only insert if the required provider exists in `providers` (FK safety)
+            let exists: Option<String> =
+                sqlx::query_scalar("SELECT id FROM providers WHERE id = ?1")
+                    .bind(req_provider_id)
+                    .fetch_optional(&mut *tx)
+                    .await?;
+            if exists.is_none() {
+                continue;
+            }
+            sqlx::query(
+                r#"
+                INSERT INTO launcher_dependencies (installation_id, required_provider_id, is_mandatory, notes)
+                VALUES (?1, ?2, ?3, ?4)
+                ON CONFLICT(installation_id, required_provider_id) DO UPDATE SET
+                    is_mandatory = excluded.is_mandatory,
+                    notes = excluded.notes
+                "#,
+            )
+            .bind(&inst_str)
+            .bind(req_provider_id)
+            .bind(i64::from(*is_mandatory))
+            .bind(notes)
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        if !deps.is_empty() {
+            sqlx::query(
+                "UPDATE games SET game_kind = 'launcher_dependent' WHERE id = ?1 AND game_kind = 'native'",
+            )
+            .bind(&game_str)
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        tx.commit().await?;
+        Ok(())
+    }
+
     /// Returns the raw `source_metadata_json` stored for a canonical game under a provider.
     pub async fn get_provider_metadata_json(
         &self,
@@ -1951,6 +2036,35 @@ impl NexusDatabase {
                 });
             }
 
+            let dep_rows = sqlx::query(
+                r#"
+                SELECT
+                    ld.required_provider_id,
+                    p.display_name AS required_provider_name,
+                    p.client_detected,
+                    ld.is_mandatory,
+                    ld.notes
+                FROM launcher_dependencies ld
+                JOIN providers p ON p.id = ld.required_provider_id
+                WHERE ld.installation_id = ?1
+                ORDER BY p.display_name ASC
+                "#,
+            )
+            .bind(&inst_id_str)
+            .fetch_all(&self.pool)
+            .await?;
+
+            let mut launcher_dependencies = Vec::with_capacity(dep_rows.len());
+            for d in dep_rows {
+                launcher_dependencies.push(nexus_domain::LauncherDependencyView {
+                    required_provider_id: d.try_get("required_provider_id")?,
+                    required_provider_name: d.try_get("required_provider_name")?,
+                    client_detected: d.try_get::<i64, _>("client_detected")? != 0,
+                    is_mandatory: d.try_get::<i64, _>("is_mandatory")? != 0,
+                    notes: d.try_get("notes")?,
+                });
+            }
+
             installations.push(InstallationView {
                 id: inst_id,
                 provider_game_id: pg_id,
@@ -1962,6 +2076,7 @@ impl NexusDatabase {
                 discovery_source: inst.try_get("discovery_source")?,
                 last_verified_at,
                 launch_targets,
+                launcher_dependencies,
             });
         }
 

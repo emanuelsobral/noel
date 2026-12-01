@@ -4,6 +4,18 @@ Todas as alterações relevantes do **NEXUS Gaming Hub** serão registradas nest
 
 ---
 
+## [0.5.0-phase2d] — 2026-12-01
+
+### Adicionado (Fase 2D — EA App, Ubisoft Connect, Rockstar Games Launcher e Dependências Cruzadas)
+- **Leitor PE `VS_VERSION_INFO` em Rust Puro (`crates/nexus-providers/src/pe_version.rs`):** parser seguro (`#![forbid(unsafe_code)]`, zero FFI/processos externos) da seção `.rsrc` (`StringFileInfo`) para extrair `CompanyName`, `ProductName`, `FileDescription`, `ProductVersion` e `FileVersion` de executáveis Windows PE32/PE32+.
+- **EA App Provider (`crates/nexus-providers/src/ea/mod.rs`):** detecção multi-visão (64/32-bit `EA Desktop` + `origin2://` + `Uninstall`, versão `13.735.2.6250`), parser de `.mfst` (`LocalContent`) e `__Installer\installerdata.xml`, descarte de chaves históricas sem pasta real no disco e exclusão de caminhos gerenciados pela Steam.
+- **Ubisoft Connect Provider (`crates/nexus-providers/src/ubisoft/mod.rs`):** detecção via `Ubisoft\Launcher`, `uplay://` e `Uninstall\Uplay` (`172.0.13225`), descoberta de instalações diretas em `Installs` com lançamento `uplay://launch/<id>/0` sem duplicar jogos Steam.
+- **Rockstar Games Launcher Provider (`crates/nexus-providers/src/rockstar/mod.rs`):** detecção multifatorial estrita exigindo `PE VersionInfo` (`Rockstar Games` / `Rockstar Games Launcher`) + fator convergente (`rockstar://`, registro ou `ProgramData`), rejeitando qualquer `Launcher.exe` genérico; `titles.dat` cifrado ignorado; `InstallFolderSteam`/`InstallFolderEpic` não duplicados.
+- **Dependências Cruzadas (`crates/nexus-providers/src/dependencies.rs` + `launcher_dependencies` + `GameDetailPage.tsx`):** varredura somente leitura limitada de marcadores determinísticos (`title.rgl`, `Rockstar-Games-Launcher.exe`, `uplay_r2_loader64.dll`, `__Installer\installerdata.xml`, etc.), persistência idempotente em `launcher_dependencies`, atualização de `game_kind = 'launcher_dependent'` e exibição de badges/status (*Detectado* / *Ausente*) na página de detalhes do jogo.
+- **Validação Real (2026-12-01):** `42/42` testes Rust + `2/2` Vitest + `integration_phase2d` real confirmando `ea` (`13.735.2.6250`, `15 ms`), `ubisoft` (`172.0.13225`, `2 ms`), `rockstar` (`1.0.106.2879` via PE `VersionInfo`, `1 ms`), `Tom Clancy's The Division 2 → ubisoft` e `GTA: San Andreas - The Definitive Edition → rockstar` com `0` duplicatas e `0` falsos positivos.
+
+---
+
 ## [0.4.0-phase2c] — 2026-12-01
 
 ### Adicionado (Fase 2C — Amazon Games + Melhorias pós-2B)

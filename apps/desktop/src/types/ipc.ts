@@ -266,6 +266,14 @@ export interface LaunchTargetView {
   is_default: boolean;
 }
 
+export interface LauncherDependencyView {
+  required_provider_id: string;
+  required_provider_name: string;
+  client_detected: boolean;
+  is_mandatory: boolean;
+  notes: string | null;
+}
+
 export interface InstallationView {
   id: string;
   provider_game_id: string;
@@ -277,6 +285,7 @@ export interface InstallationView {
   discovery_source: string;
   last_verified_at: string;
   launch_targets: LaunchTargetView[];
+  launcher_dependencies?: LauncherDependencyView[];
 }
 
 export interface GameDetail {

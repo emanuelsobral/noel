@@ -69,6 +69,7 @@ export function IntegrationsPage() {
                   <p className="mt-1 text-xs text-[#94A0B8]">
                     Adaptador v{p.adapter_version} ·{' '}
                     {p.client_detected ? 'Cliente detectado' : 'Cliente não detectado'}
+                    {p.client_version ? ` (v${p.client_version})` : ''}
                   </p>
                 </div>
 
@@ -135,7 +136,7 @@ export function IntegrationsPage() {
 
       <section className="mt-8">
         <h2 className="text-sm font-semibold text-[#EEF2FA]">
-          Ecossistemas planejados para as Fases 2D–2F ({planned.length})
+          Ecossistemas planejados para as Fases 2E–2F ({planned.length})
         </h2>
         <p className="mt-1 text-xs text-[#94A0B8]">
           Estes adaptadores já tiveram seus caminhos investigados na Fase 0 e entrarão

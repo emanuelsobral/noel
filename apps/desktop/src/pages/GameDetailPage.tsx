@@ -694,6 +694,20 @@ export function GameDetailPage() {
                     Unidade {primaryInstall.volume_root.replace(/\\+$/, '')}
                   </span>
                 )}
+                {primaryInstall?.launcher_dependencies?.map((dep) => (
+                  <span
+                    key={dep.required_provider_id}
+                    title={dep.notes ?? undefined}
+                    className={`rounded border px-2 py-0.5 text-[11px] font-medium ${
+                      dep.client_detected
+                        ? 'border-[#4C82FF]/40 bg-[#4C82FF]/10 text-[#CFE0FF]'
+                        : 'border-[#F5B749]/40 bg-[#F5B749]/15 text-[#F5B749]'
+                    }`}
+                  >
+                    Requer {dep.required_provider_name}
+                    {dep.client_detected ? '' : ' (não detectado)'}
+                  </span>
+                ))}
               </div>
               {game.logo_cache_path ? (
                 <div className="mt-2.5 h-16 max-w-md">
@@ -962,6 +976,24 @@ export function GameDetailPage() {
                           <p className="break-all text-[11px] text-[#6E7C99]">
                             {inst.install_path}
                           </p>
+                        )}
+                        {inst?.launcher_dependencies && inst.launcher_dependencies.length > 0 && (
+                          <div className="mt-2 flex flex-wrap gap-1.5">
+                            {inst.launcher_dependencies.map((dep) => (
+                              <span
+                                key={dep.required_provider_id}
+                                title={dep.notes ?? undefined}
+                                className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-medium ${
+                                  dep.client_detected
+                                    ? 'border-[#4C82FF]/35 bg-[#4C82FF]/10 text-[#CFE0FF]'
+                                    : 'border-[#F5B749]/45 bg-[#F5B749]/15 text-[#F5B749]'
+                                }`}
+                              >
+                                Dependência: {dep.required_provider_name} ·{' '}
+                                {dep.client_detected ? 'Detectado' : 'Ausente'}
+                              </span>
+                            ))}
+                          </div>
                         )}
                       </div>
 
