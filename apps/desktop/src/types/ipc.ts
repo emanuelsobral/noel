@@ -251,6 +251,7 @@ export interface ProviderGameView {
   grouping_origin: string;
   grouping_confidence: number;
   playtime_seconds: number | null;
+  source_metadata_json: string | null;
   last_seen_at: string;
 }
 

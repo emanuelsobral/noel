@@ -96,7 +96,7 @@ impl NexusCore {
             && !trigger_kind.starts_with("real_validation")
             && trigger_kind != "test"
         {
-            for target_provider in ["hydra", "gamewave"] {
+            for target_provider in ["hydra", "gamewave", "hytale", "horizon"] {
                 if provider_filter.is_none() || provider_filter == Some(target_provider) {
                     let _ = self
                         .artwork

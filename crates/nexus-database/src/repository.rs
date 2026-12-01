@@ -1896,6 +1896,7 @@ impl NexusDatabase {
                 grouping_origin: pg.try_get("grouping_origin")?,
                 grouping_confidence: pg.try_get("grouping_confidence")?,
                 playtime_seconds: pg.try_get("official_playtime_seconds")?,
+                source_metadata_json: pg.try_get("source_metadata_json").ok().flatten(),
                 last_seen_at,
             });
         }

@@ -6,16 +6,19 @@ import {
   Eye,
   EyeOff,
   FolderOpen,
+  Globe,
   HardDrive,
   ImageIcon,
+  Package,
   Pencil,
   Play,
   Save,
+  Search,
   Star,
   Trash2,
   Unlink,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 
 import { ArtworkPickerModal } from '../components/ArtworkPickerModal';
@@ -31,6 +34,145 @@ import {
 import { nexusApi } from '../lib/ipc';
 import { useUiStore } from '../store/uiStore';
 import type { BacklogStatus } from '../types/ipc';
+
+interface HytaleMetadata {
+  patchline?: string;
+  saves_count?: number;
+  save_names?: string[];
+  saves_size_bytes?: number;
+  mods_count?: number;
+  mod_names?: string[];
+  mods_size_bytes?: number;
+  user_data_dir?: string;
+}
+
+function HytaleDetailsCard({ meta }: { meta: HytaleMetadata }) {
+  const [modSearch, setModSearch] = useState('');
+  const [showAllMods, setShowAllMods] = useState(false);
+
+  const saves = meta.save_names ?? [];
+  const mods = meta.mod_names ?? [];
+  const savesCount = meta.saves_count ?? saves.length;
+  const modsCount = meta.mods_count ?? mods.length;
+
+  const filteredMods = useMemo(() => {
+    const q = modSearch.trim().toLowerCase();
+    if (!q) return mods;
+    return mods.filter((m) => m.toLowerCase().includes(q));
+  }, [mods, modSearch]);
+
+  const visibleMods = showAllMods || modSearch.trim() ? filteredMods : filteredMods.slice(0, 12);
+
+  return (
+    <div className="rounded-xl border border-[#232B3D] bg-[#11151E] p-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <h2 className="text-sm font-semibold text-[#EEF2FA]">Mundos salvos e Mods do Hytale</h2>
+          {meta.patchline && (
+            <span className="rounded border border-[#4C82FF]/40 bg-[#4C82FF]/10 px-2 py-0.5 text-[10px] font-medium text-[#CFE0FF]">
+              Canal {meta.patchline}
+            </span>
+          )}
+        </div>
+        <span className="text-[11px] text-[#6E7C99]">Leitura somente leitura</span>
+      </div>
+
+      <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
+        <div className="rounded-lg border border-[#232B3D] bg-[#0D1017] p-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#EEF2FA]">
+              <Globe className="h-3.5 w-3.5 text-[#2FD187]" />
+              Mundos salvos ({savesCount})
+            </span>
+            {typeof meta.saves_size_bytes === 'number' && meta.saves_size_bytes > 0 && (
+              <span className="tabular-nums text-[11px] text-[#94A0B8]">
+                {formatBytes(meta.saves_size_bytes)}
+              </span>
+            )}
+          </div>
+
+          {saves.length === 0 ? (
+            <p className="mt-2 text-xs text-[#6E7C99]">
+              Nenhum mundo detectado em UserData\\Saves.
+            </p>
+          ) : (
+            <div className="mt-2.5 flex flex-wrap gap-1.5">
+              {saves.map((world) => (
+                <span
+                  key={world}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-[#2FD187]/30 bg-[#2FD187]/10 px-2.5 py-1 text-xs font-medium text-[#BCEFD6]"
+                >
+                  {world}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="rounded-lg border border-[#232B3D] bg-[#0D1017] p-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#EEF2FA]">
+              <Package className="h-3.5 w-3.5 text-[#4C82FF]" />
+              Mods instalados ({modsCount})
+            </span>
+            {typeof meta.mods_size_bytes === 'number' && meta.mods_size_bytes > 0 && (
+              <span className="tabular-nums text-[11px] text-[#94A0B8]">
+                {formatBytes(meta.mods_size_bytes)}
+              </span>
+            )}
+          </div>
+
+          {mods.length > 8 && (
+            <div className="relative mt-2.5">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3 w-3 -translate-y-1/2 text-[#6E7C99]" />
+              <input
+                type="search"
+                value={modSearch}
+                onChange={(e) => setModSearch(e.target.value)}
+                placeholder="Filtrar mods..."
+                aria-label="Filtrar mods do Hytale"
+                className="w-full rounded-md border border-[#232B3D] bg-[#11151E] py-1 pl-7 pr-2.5 text-xs text-[#EEF2FA] placeholder:text-[#5B6780] focus:border-[#4C82FF] focus:outline-none"
+              />
+            </div>
+          )}
+
+          {mods.length === 0 ? (
+            <p className="mt-2 text-xs text-[#6E7C99]">Nenhum mod detectado em UserData\\Mods.</p>
+          ) : (
+            <>
+              <ul className="mt-2.5 max-h-56 space-y-1 overflow-y-auto pr-1 text-xs text-[#CBD5E8]">
+                {visibleMods.map((modName) => (
+                  <li
+                    key={modName}
+                    title={modName}
+                    className="truncate rounded border border-[#232B3D]/60 bg-[#11151E] px-2.5 py-1 text-[11px]"
+                  >
+                    {modName}
+                  </li>
+                ))}
+              </ul>
+              {filteredMods.length > 12 && !modSearch.trim() && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllMods((v) => !v)}
+                  className="mt-2 text-[11px] font-medium text-[#7AA2FF] hover:underline"
+                >
+                  {showAllMods ? 'Mostrar menos' : `Ver todos os ${filteredMods.length} mods`}
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+
+      {meta.user_data_dir && (
+        <p className="mt-3 truncate text-[11px] text-[#6E7C99]">
+          Pasta UserData: <span className="font-mono text-[#94A0B8]">{meta.user_data_dir}</span>
+        </p>
+      )}
+    </div>
+  );
+}
 
 const BACKLOG_OPTIONS: BacklogStatus[] = [
   'never_played',
@@ -513,6 +655,19 @@ export function GameDetailPage() {
               )}
             </div>
           )}
+
+          {(() => {
+            const hytalePg = game.provider_games.find(
+              (pg) => pg.provider_id === 'hytale' && pg.source_metadata_json,
+            );
+            if (!hytalePg?.source_metadata_json) return null;
+            try {
+              const parsed = JSON.parse(hytalePg.source_metadata_json) as HytaleMetadata;
+              return <HytaleDetailsCard meta={parsed} />;
+            } catch {
+              return null;
+            }
+          })()}
 
           <div className="rounded-xl border border-[#232B3D] bg-[#11151E] p-5">
             <div className="flex items-center justify-between gap-2">

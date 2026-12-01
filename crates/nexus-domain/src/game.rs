@@ -223,6 +223,7 @@ pub struct ProviderGameView {
     pub grouping_origin: String,
     pub grouping_confidence: f64,
     pub playtime_seconds: Option<i64>,
+    pub source_metadata_json: Option<String>,
     pub last_seen_at: DateTime<Utc>,
 }
 

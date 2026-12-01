@@ -119,6 +119,46 @@ impl HytaleProvider {
         names.sort();
         (names.len(), names)
     }
+
+    /// Bounded read-only recursive directory size calculation.
+    /// Strictly skips `.keys` and `account.dat` so sensitive files are never touched.
+    fn compute_dir_size_bytes(root: &Path) -> u64 {
+        if !root.is_dir() {
+            return 0;
+        }
+        let mut total = 0u64;
+        let mut stack = vec![root.to_path_buf()];
+        let mut visited = 0usize;
+        const MAX_ENTRIES: usize = 25_000;
+
+        while let Some(dir) = stack.pop() {
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                visited += 1;
+                if visited > MAX_ENTRIES {
+                    return total;
+                }
+                let name = entry.file_name();
+                let name_str = name.to_string_lossy();
+                if name_str.eq_ignore_ascii_case(".keys")
+                    || name_str.eq_ignore_ascii_case("account.dat")
+                {
+                    continue;
+                }
+                let Ok(meta) = entry.metadata() else {
+                    continue;
+                };
+                if meta.is_dir() {
+                    stack.push(entry.path());
+                } else if meta.is_file() {
+                    total = total.saturating_add(meta.len());
+                }
+            }
+        }
+        total
+    }
 }
 
 #[async_trait]
@@ -237,8 +277,21 @@ impl GameProvider for HytaleProvider {
             .filter(|p| p.is_dir())
             .unwrap_or_else(|| hytale_dir.join("UserData"));
 
-        let (saves_count, save_names) = Self::count_entries(&user_data_dir.join("Saves"));
-        let (mods_count, _) = Self::count_entries(&user_data_dir.join("Mods"));
+        let saves_dir = user_data_dir.join("Saves");
+        let mods_dir = user_data_dir.join("Mods");
+        let (saves_count, save_names) = Self::count_entries(&saves_dir);
+        let (mods_count, mod_names) = Self::count_entries(&mods_dir);
+
+        let saves_size_bytes = Self::compute_dir_size_bytes(&saves_dir);
+        let mods_size_bytes = Self::compute_dir_size_bytes(&mods_dir);
+        let install_root_for_size = if hytale_dir.join("install").is_dir() {
+            hytale_dir.join("install")
+        } else {
+            install_dir.clone()
+        };
+        let total_size_bytes = Self::compute_dir_size_bytes(&install_root_for_size)
+            .saturating_add(saves_size_bytes)
+            .saturating_add(mods_size_bytes);
 
         let install_path = install_dir.to_string_lossy().to_string();
         let description = format!(
@@ -256,7 +309,10 @@ impl GameProvider for HytaleProvider {
             "client_exe_present": client_exe.is_file(),
             "saves_count": saves_count,
             "save_names": save_names,
+            "saves_size_bytes": saves_size_bytes,
             "mods_count": mods_count,
+            "mod_names": mod_names,
+            "mods_size_bytes": mods_size_bytes,
             "user_data_dir": user_data_dir.to_string_lossy(),
         });
 
@@ -274,7 +330,7 @@ impl GameProvider for HytaleProvider {
             entitlement_type: EntitlementType::OwnedPermanent,
             install_path: install_path.clone(),
             volume_root: extract_volume_root(&install_path),
-            size_bytes: None,
+            size_bytes: (total_size_bytes > 0).then_some(total_size_bytes as i64),
             install_state: if client_exe.is_file() || target_exe.is_file() {
                 InstallState::Installed
             } else {
