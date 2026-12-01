@@ -5,11 +5,12 @@ use nexus_core::events::{DiscoveryProgressEvent, EventSink};
 use nexus_core::logging::init_logging;
 use nexus_core::{NexusCore, NexusPaths};
 use nexus_domain::{
-    ArtworkKind, BatchArtworkProgressEvent, BatchArtworkSummary, ConflictResolutionAction,
-    DashboardSummary, DiscoverySummary, GameCardSummary, GameDetail, GameWaveCatalogView,
-    ImportConflictView, LaunchStatusEvent, LibraryFilter, MAX_ARTWORK_BYTES, ManualGameInput,
-    ProviderStatusView, SteamGridDbAsset, SteamGridDbGame, SteamGridDbStatus, SteamWebApiStatus,
-    SteamWebApiSyncSummary, StorageOverview, UpdateGameUserData,
+    AccountView, ArtworkKind, BatchArtworkProgressEvent, BatchArtworkSummary,
+    ConflictResolutionAction, DashboardSummary, DiscoverySummary, GameCardSummary, GameDetail,
+    GameWaveCatalogView, ImportConflictView, LaunchStatusEvent, LibraryFilter, MAX_ARTWORK_BYTES,
+    ManualGameInput, OAuthStartResult, ProviderStatusView, SteamGridDbAsset, SteamGridDbGame,
+    SteamGridDbStatus, SteamWebApiStatus, SteamWebApiSyncSummary, StorageOverview,
+    SyncProgressEvent, SyncProviderResult, SyncRunView, SyncSummary, UpdateGameUserData,
 };
 use serde::Serialize;
 use tauri::http::{Response, StatusCode};
@@ -41,6 +42,14 @@ impl EventSink for TauriEventSink {
 
     fn emit_batch_artwork_progress(&self, event: BatchArtworkProgressEvent) {
         let _ = self.app.emit("nexus://batch-artwork-progress", event);
+    }
+
+    fn emit_sync_progress(&self, event: SyncProgressEvent) {
+        let _ = self.app.emit("nexus://sync-progress", event);
+    }
+
+    fn emit_sync_completed(&self, summary: SyncSummary) {
+        let _ = self.app.emit("nexus://sync-completed", summary);
     }
 }
 
@@ -543,6 +552,95 @@ async fn cancel_batch_artwork(state: State<'_, AppState>) -> Result<(), String> 
 }
 
 #[tauri::command]
+async fn list_accounts(state: State<'_, AppState>) -> Result<Vec<AccountView>, String> {
+    state.core.list_accounts().await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn connect_steam_openid(state: State<'_, AppState>) -> Result<AccountView, String> {
+    state
+        .core
+        .connect_steam_openid()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn start_gog_oauth(state: State<'_, AppState>) -> Result<OAuthStartResult, String> {
+    state
+        .core
+        .start_gog_oauth()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn complete_gog_oauth(
+    state: State<'_, AppState>,
+    code_or_url: String,
+) -> Result<AccountView, String> {
+    state
+        .core
+        .complete_gog_oauth(&code_or_url)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn cancel_pending_auth(state: State<'_, AppState>) -> Result<(), String> {
+    state.core.cancel_pending_auth().await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn disconnect_account(state: State<'_, AppState>, provider_id: String) -> Result<(), String> {
+    state
+        .core
+        .disconnect_account(&provider_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn sync_provider(
+    state: State<'_, AppState>,
+    provider_id: String,
+) -> Result<SyncProviderResult, String> {
+    state
+        .core
+        .sync_provider(&provider_id, "manual")
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn sync_all_accounts(state: State<'_, AppState>) -> Result<SyncSummary, String> {
+    state
+        .core
+        .sync_all_accounts("sync_all")
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn cancel_sync(state: State<'_, AppState>) -> Result<(), String> {
+    state.core.cancel_sync().await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn list_recent_sync_runs(
+    state: State<'_, AppState>,
+    limit: Option<i64>,
+) -> Result<Vec<SyncRunView>, String> {
+    state
+        .core
+        .list_recent_sync_runs(limit.unwrap_or(20))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn get_app_diagnostics(state: State<'_, AppState>) -> Result<DiagnosticsSnapshot, String> {
     let all_games = state
         .core
@@ -781,6 +879,16 @@ pub fn run() {
             reset_artwork,
             fill_missing_artwork,
             cancel_batch_artwork,
+            list_accounts,
+            connect_steam_openid,
+            start_gog_oauth,
+            complete_gog_oauth,
+            cancel_pending_auth,
+            disconnect_account,
+            sync_provider,
+            sync_all_accounts,
+            cancel_sync,
+            list_recent_sync_runs,
             get_app_diagnostics,
         ]);
 

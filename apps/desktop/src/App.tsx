@@ -73,6 +73,13 @@ function TauriEventBridge() {
           void qc.invalidateQueries({ queryKey: ['dashboard'] });
         }
       }),
+      nexusApi.onSyncCompleted(() => {
+        void qc.invalidateQueries({ queryKey: ['accounts'] });
+        void qc.invalidateQueries({ queryKey: ['sync-runs'] });
+        void qc.invalidateQueries({ queryKey: ['providers'] });
+        void qc.invalidateQueries({ queryKey: ['games'] });
+        void qc.invalidateQueries({ queryKey: ['dashboard'] });
+      }),
     ]).then((unlisteners) => {
       if (cancelled) {
         for (const u of unlisteners) u();

@@ -1,15 +1,16 @@
 # PROJECT_STATE.md — Estado Vivo do Projeto
 
 **Última atualização:** `2026-12-01`  
-**Fase atual:** **FASE 2F — Xbox / Microsoft Store (FASE 2 100% CONCLUÍDA!)** (**Aguardando revisão e autorização para Fase 3**)
+**Fase atual:** **FASE 3 — Contas Conectadas, OAuth 2.0 + PKCE e Sync Manager (CONCLUÍDA!)** (**Aguardando revisão e autorização para Fase 4**)
 
 ---
 
-## 1. Objetivos da Fase Atual (Fase 2F — Concluída)
-- [x] Inspecionar somente leitura `HKCU\...\AppModel\Repository\Packages`, `HKLM\SOFTWARE\Microsoft\GamingServices\PackageRepository\Root`, `GameConfig`, `C:\XboxGames` (`MicrosoftGame.Config` + `appxmanifest.xml`) e `galaxy-2.0.db` (`xboxone_*`), **sem jamais tocar em ACLs ou posse de `WindowsApps`**.
-- [x] Implementar **Xbox / Microsoft Store Provider** (`crates/nexus-providers/src/xbox/mod.rs`) em Rust puro (`winreg` + parser XML seguro de `MicrosoftGame.config` e `AppxManifest.xml` + leitor somente leitura de `Microsoft.GamingApp` `AsyncCache.db` `entitlement_data`/`product_summary` + `galaxy_cache` `xboxone_*`), separando rigorosamente os **`15` jogos adquiridos** (`1` instalado: `Minecraft Launcher` + `14` adquiridos com capas/banners oficiais `store-images.s-microsoft.com` e `StoreId`) dos **`61` jogos do Histórico Game Pass** (`EntitlementType::FormerSubscription`, ocultos da biblioteca principal por padrão e acessíveis via filtro dedicado **"Histórico Game Pass"**).
-- [x] Implementar validador `validate_winrt_aumid` (`nexus-domain`) e execução segura `LaunchTargetKind::WinrtAumid` via `explorer.exe shell:AppsFolder\<PackageFamilyName>!<AppId>` + abertura oficial da Microsoft Store (`ms-windows-store://pdp/?ProductId=<StoreId>`) em `LaunchEngine`.
-- [x] Registrar todos os **14 ecossistemas ativos** em `ProviderRegistry::with_phase2f_defaults()` (zero provedores planejados restantes na Fase 2!), executar todos os Quality Gates + `integration_phase2f` real e atualizar documentação viva.
+## 1. Objetivos da Fase Atual (Fase 3 — Concluída)
+- [x] Criar migration `0003_phase3_accounts_and_sync.sql` (`accounts` apenas com `credential_ref` opaco — zero segredos no SQLite; `sync_runs` para auditoria do Sync Manager) e tipos de domínio (`AccountView`, `AuthMethod`, `SyncProviderResult`, `SyncRunView`, `SyncSummary`, `SyncProgressEvent`, `OAuthStartResult`).
+- [x] Implementar **OAuth 2.0 + PKCE (`S256` RFC 7636)**, servidor de callback loopback efêmero (`127.0.0.1:0` com validação CSRF `state` e CSP restrita), cofre **Windows Credential Manager** (`com.nexus.gaminghub.<provider>`) e autenticação oficial via navegador padrão para **Steam OpenID 2.0** (com verificação `check_authentication` `is_valid:true` + integração Steam Web API `GetOwnedGames`) e **GOG OAuth 2.0 + PKCE** (troca de código + renovação automática via `refresh_token`).
+- [x] Implementar **Sync Manager** (`crates/nexus-core/src/sync.rs`) com concorrência global limitada (`Semaphore(3)`), trava por provedor, política de retry com backoff exponencial + jitter + respeito a `Retry-After` (HTTP `429`/`5xx`), parada imediata em `401`/`403` (marcando conta como `expired`), cancelamento limpo via `CancellationToken` e persistência em `sync_runs`.
+- [x] Refletir dinamicamente os 5 estados ortogonais em `ProviderStatusView.auth_status` e evoluir a **Central de Integrações** (`IntegrationsPage.tsx`) com cards de contas conectadas (Steam OpenID/Web API e GOG OAuth), botão **Sincronizar contas**, desconexão segura (limpando SQLite + Credential Manager) e tabela de histórico recente do Sync Manager.
+- [x] Reconciliação automática de jogos desinstalados/movidos (`reconcile_provider_installations`) em todos os provedores não manuais (com detecção de volume desconectado `missing_volume`).
 
 ---
 
@@ -43,16 +44,16 @@
 
 - `cargo fmt --all -- --check`: **PASSOU** (0 diffs)
 - `cargo clippy --workspace --exclude nexus-desktop --all-targets -- -D warnings`: **PASSOU** (0 warnings, 0 erros)
-- `cargo test --workspace --exclude nexus-desktop`: **PASSOU** (`46/46` testes unitários, regressão e integração aprovados)
+- `cargo test --workspace --exclude nexus-desktop`: **PASSOU** (`54/54` testes unitários, regressão e integração aprovados — incluindo PKCE RFC 7636, callback loopback com validação CSRF `state`, backoff/retry `429`/`401`/cancelamento, `accounts`/`sync_runs` e reconciliação de jogos desinstalados)
 - `integration_phase2f --ignored --nocapture` (dados reais): **PASSOU** (`xbox` `v2701.1001.24.0` em `325 ms`, `15` adquiridos separados de `61` ex-Game Pass, `1` instalado `Minecraft Launcher` com `WinrtAumid`, idempotência confirmada, `0,68 s`)
 - `pnpm --filter @nexus/desktop typecheck`: **PASSOU** (0 erros)
-- `pnpm --filter @nexus/desktop exec biome check .`: **PASSOU** (`28` arquivos, 0 erros)
+- `pnpm --filter @nexus/desktop exec biome check .`: **PASSOU** (`28` arquivos, 0 erros, 0 warnings)
 - `pnpm --filter @nexus/desktop test -- --run` (Vitest): **PASSOU** (`2/2` testes)
-- `pnpm --filter @nexus/desktop build` (Vite): **PASSOU** (`dist/` gerado em `4,35 s`)
+- `pnpm --filter @nexus/desktop build` (Vite): **PASSOU** (`dist/` gerado em `5,29 s`)
 
 ---
 
-## 5. Próximas Tarefas (FASE 3 — Contas e Bibliotecas Completas · Aguardando Autorização)
-1. Fluxos OAuth2 + PKCE no navegador padrão com callback loopback validado e armazenamento exclusivo no Windows Credential Manager (`keyring`).
-2. Sync Manager com backoff exponencial, rate limits e sincronização unificada de contas conectadas (Steam Web API, GOG OAuth, etc.).
-3. Central de Integrações com status detalhado de conta conectada vs cliente detectado vs biblioteca sincronizada.
+## 5. Próximas Tarefas (FASE 4 — Conquistas, Sessões e Estatísticas · Aguardando Autorização)
+1. Central Universal de Conquistas (Steam `ISteamUserStats` + conquistas locais `galaxy-2.0.db` + diferenciação explícita de fontes oficiais vs terceiros).
+2. Session Monitor Rust não invasivo (`sysinfo`, detecção de suspensão, checkpoints no SQLite, zero interferência com anticheat) + reconciliação honesta de horas (`play_sessions` + `playtime_snapshots`).
+3. Estatísticas visuais com Apache ECharts, Perfil Gamer e notificações discretas.

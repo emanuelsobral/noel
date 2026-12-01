@@ -5,14 +5,15 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use nexus_domain::{
-    ArtworkKind, AuthStatus, BacklogStatus, CapabilityKey, CapabilityStatus, ClientDetection,
-    ConflictResolutionAction, DashboardSummary, DiscoveredInstallation, EntitlementType,
-    GameCardSummary, GameDetail, GameKind, ImplementationStatus, ImportConflictView, InstallState,
-    InstallationView, LaunchTargetKind, LaunchTargetView, LibraryFilter, LibrarySort,
-    ProviderCapability, ProviderCategory, ProviderCountSummary, ProviderDescriptor,
-    ProviderGameView, ProviderStatusView, StorageGameEntry, StorageOverview, StorageVolumeGroup,
-    UpdateGameUserData, ValidationStatus, VolumeStorageSummary, normalize_dedup_title,
-    normalize_sort_title, normalize_windows_path, title_token_similarity,
+    AccountConnectionStatus, AccountView, ArtworkKind, AuthMethod, AuthStatus, BacklogStatus,
+    CapabilityKey, CapabilityStatus, ClientDetection, ConflictResolutionAction, DashboardSummary,
+    DiscoveredInstallation, EntitlementType, GameCardSummary, GameDetail, GameKind,
+    ImplementationStatus, ImportConflictView, InstallState, InstallationView, LaunchTargetKind,
+    LaunchTargetView, LibraryFilter, LibrarySort, ProviderCapability, ProviderCategory,
+    ProviderCountSummary, ProviderDescriptor, ProviderGameView, ProviderStatusView,
+    StorageGameEntry, StorageOverview, StorageVolumeGroup, SyncProviderResult, SyncRunStatus,
+    SyncRunView, UpdateGameUserData, UpsertAccountRecord, ValidationStatus, VolumeStorageSummary,
+    normalize_dedup_title, normalize_sort_title, normalize_windows_path, title_token_similarity,
 };
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 use sqlx::{QueryBuilder, Row, Sqlite, SqlitePool};
@@ -2569,6 +2570,46 @@ impl NexusDatabase {
                     .map(|dt| dt.with_timezone(&Utc))
             };
 
+            let acc_row = sqlx::query(
+                "SELECT display_name, status, last_error, expires_at FROM accounts WHERE provider_id = ?1 ORDER BY updated_at DESC LIMIT 1",
+            )
+            .bind(&id)
+            .fetch_optional(&self.pool)
+            .await?;
+
+            let auth_status = if let Some(acc) = acc_row {
+                let acc_status: String = acc.try_get("status")?;
+                let acc_label: String = acc.try_get("display_name")?;
+                let acc_err: Option<String> = acc.try_get("last_error")?;
+                let expires_at_opt = acc
+                    .try_get::<Option<String>, _>("expires_at")
+                    .ok()
+                    .flatten()
+                    .and_then(|s| DateTime::parse_from_rfc3339(&s).ok())
+                    .map(|dt| dt.with_timezone(&Utc));
+                let is_expired =
+                    acc_status == "expired" || expires_at_opt.is_some_and(|exp| exp < Utc::now());
+
+                if is_expired && acc_status == "connected" {
+                    AuthStatus::Expired
+                } else {
+                    match acc_status.as_str() {
+                        "connected" => AuthStatus::Connected {
+                            account_label: acc_label,
+                        },
+                        "expired" => AuthStatus::Expired,
+                        "error" => AuthStatus::Error {
+                            message: acc_err.unwrap_or_else(|| "Erro de autenticação".into()),
+                        },
+                        _ => AuthStatus::Disconnected,
+                    }
+                }
+            } else if matches!(id.as_str(), "steam" | "gog") {
+                AuthStatus::Disconnected
+            } else {
+                AuthStatus::NotRequired
+            };
+
             list.push(ProviderStatusView {
                 id,
                 display_name: r.try_get("display_name")?,
@@ -2581,7 +2622,7 @@ impl NexusDatabase {
                 client_exe_path: r.try_get("client_exe_path")?,
                 client_version: r.try_get("client_version")?,
                 detection_source: r.try_get("detection_source")?,
-                auth_status: AuthStatus::NotRequired,
+                auth_status,
                 installed_games_count: r.try_get("installed_games")?,
                 total_games_count: r.try_get("total_games")?,
                 last_detected_at: parse_dt("last_detected_at"),
@@ -2592,6 +2633,309 @@ impl NexusDatabase {
         }
 
         Ok(list)
+    }
+
+    /// Upserts an external account record (opaque `credential_ref` only; NEVER stores raw secrets).
+    pub async fn upsert_account(
+        &self,
+        rec: &UpsertAccountRecord,
+    ) -> Result<AccountView, DatabaseError> {
+        let _write_guard = self.write_lock.lock().await;
+        let now = Utc::now().to_rfc3339();
+        let new_id = Uuid::new_v4().to_string();
+        let scopes_json = serde_json::to_string(&rec.scopes)?;
+        let expires_str = rec.expires_at.map(|dt| dt.to_rfc3339());
+
+        let mut tx = self.pool.begin().await?;
+        // Replace any prior account row for the same provider so each provider keeps one clean active session
+        sqlx::query("DELETE FROM accounts WHERE provider_id = ?1 AND external_account_id != ?2")
+            .bind(&rec.provider_id)
+            .bind(&rec.external_account_id)
+            .execute(&mut *tx)
+            .await?;
+
+        sqlx::query(
+            r#"
+            INSERT INTO accounts (
+                id, provider_id, external_account_id, display_name, avatar_url,
+                auth_method, credential_ref, status, scopes_json, expires_at,
+                last_error, created_at, updated_at
+            )
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, NULL, ?11, ?11)
+            ON CONFLICT(provider_id, external_account_id) DO UPDATE SET
+                display_name = excluded.display_name,
+                avatar_url = COALESCE(excluded.avatar_url, accounts.avatar_url),
+                auth_method = excluded.auth_method,
+                credential_ref = excluded.credential_ref,
+                status = excluded.status,
+                scopes_json = excluded.scopes_json,
+                expires_at = excluded.expires_at,
+                last_error = NULL,
+                updated_at = excluded.updated_at
+            "#,
+        )
+        .bind(&new_id)
+        .bind(&rec.provider_id)
+        .bind(&rec.external_account_id)
+        .bind(&rec.display_name)
+        .bind(&rec.avatar_url)
+        .bind(rec.auth_method.as_str())
+        .bind(&rec.credential_ref)
+        .bind(rec.status.as_str())
+        .bind(&scopes_json)
+        .bind(&expires_str)
+        .bind(&now)
+        .execute(&mut *tx)
+        .await?;
+
+        let row = sqlx::query(
+            "SELECT * FROM accounts WHERE provider_id = ?1 AND external_account_id = ?2 LIMIT 1",
+        )
+        .bind(&rec.provider_id)
+        .bind(&rec.external_account_id)
+        .fetch_one(&mut *tx)
+        .await?;
+
+        tx.commit().await?;
+        Self::map_account_row(&row)
+    }
+
+    pub async fn list_accounts(&self) -> Result<Vec<AccountView>, DatabaseError> {
+        let rows = sqlx::query("SELECT * FROM accounts ORDER BY provider_id ASC, updated_at DESC")
+            .fetch_all(&self.pool)
+            .await?;
+
+        let mut list = Vec::with_capacity(rows.len());
+        for row in rows {
+            list.push(Self::map_account_row(&row)?);
+        }
+        Ok(list)
+    }
+
+    pub async fn get_account_for_provider(
+        &self,
+        provider_id: &str,
+    ) -> Result<Option<(AccountView, String)>, DatabaseError> {
+        let row = sqlx::query(
+            "SELECT * FROM accounts WHERE provider_id = ?1 ORDER BY updated_at DESC LIMIT 1",
+        )
+        .bind(provider_id)
+        .fetch_optional(&self.pool)
+        .await?;
+
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let cred_ref: String = row.try_get("credential_ref")?;
+        Ok(Some((Self::map_account_row(&row)?, cred_ref)))
+    }
+
+    pub async fn update_account_status(
+        &self,
+        provider_id: &str,
+        status: AccountConnectionStatus,
+        last_error: Option<&str>,
+        mark_synced: bool,
+    ) -> Result<(), DatabaseError> {
+        let _write_guard = self.write_lock.lock().await;
+        let now = Utc::now().to_rfc3339();
+        sqlx::query(
+            r#"
+            UPDATE accounts
+            SET status = ?1,
+                last_error = ?2,
+                last_synced_at = CASE WHEN ?3 = 1 THEN ?4 ELSE last_synced_at END,
+                updated_at = ?4
+            WHERE provider_id = ?5
+            "#,
+        )
+        .bind(status.as_str())
+        .bind(last_error)
+        .bind(i64::from(mark_synced))
+        .bind(&now)
+        .bind(provider_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn update_account_expiry(
+        &self,
+        provider_id: &str,
+        expires_at: Option<DateTime<Utc>>,
+    ) -> Result<(), DatabaseError> {
+        let _write_guard = self.write_lock.lock().await;
+        let now = Utc::now().to_rfc3339();
+        let exp = expires_at.map(|dt| dt.to_rfc3339());
+        sqlx::query(
+            "UPDATE accounts SET expires_at = ?1, status = 'connected', last_error = NULL, updated_at = ?2 WHERE provider_id = ?3",
+        )
+        .bind(&exp)
+        .bind(&now)
+        .bind(provider_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn delete_account_for_provider(
+        &self,
+        provider_id: &str,
+    ) -> Result<Option<String>, DatabaseError> {
+        let _write_guard = self.write_lock.lock().await;
+        let cred_ref: Option<String> = sqlx::query_scalar(
+            "SELECT credential_ref FROM accounts WHERE provider_id = ?1 LIMIT 1",
+        )
+        .bind(provider_id)
+        .fetch_optional(&self.pool)
+        .await?;
+
+        sqlx::query("DELETE FROM accounts WHERE provider_id = ?1")
+            .bind(provider_id)
+            .execute(&self.pool)
+            .await?;
+
+        Ok(cred_ref)
+    }
+
+    pub async fn start_sync_run(
+        &self,
+        run_id: Uuid,
+        provider_id: &str,
+        account_id: Option<Uuid>,
+        trigger_kind: &str,
+    ) -> Result<(), DatabaseError> {
+        let _write_guard = self.write_lock.lock().await;
+        let now = Utc::now().to_rfc3339();
+        sqlx::query(
+            r#"
+            INSERT INTO sync_runs (
+                id, provider_id, account_id, trigger_kind, status,
+                items_synced, items_added, items_updated, attempts, started_at
+            )
+            VALUES (?1, ?2, ?3, ?4, 'running', 0, 0, 0, 1, ?5)
+            "#,
+        )
+        .bind(run_id.to_string())
+        .bind(provider_id)
+        .bind(account_id.map(|u| u.to_string()))
+        .bind(trigger_kind)
+        .bind(&now)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn finish_sync_run(
+        &self,
+        run_id: Uuid,
+        result: &SyncProviderResult,
+    ) -> Result<(), DatabaseError> {
+        let _write_guard = self.write_lock.lock().await;
+        let now = Utc::now().to_rfc3339();
+        sqlx::query(
+            r#"
+            UPDATE sync_runs
+            SET status = ?1,
+                items_synced = ?2,
+                items_added = ?3,
+                items_updated = ?4,
+                attempts = ?5,
+                duration_ms = ?6,
+                warning = ?7,
+                error_message = ?8,
+                finished_at = ?9
+            WHERE id = ?10
+            "#,
+        )
+        .bind(result.status.as_str())
+        .bind(result.items_synced as i64)
+        .bind(result.items_added as i64)
+        .bind(result.items_updated as i64)
+        .bind(i64::from(result.attempts))
+        .bind(result.duration_ms as i64)
+        .bind(&result.warning)
+        .bind(&result.error)
+        .bind(&now)
+        .bind(run_id.to_string())
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn list_recent_sync_runs(
+        &self,
+        limit: i64,
+    ) -> Result<Vec<SyncRunView>, DatabaseError> {
+        let safe_limit = limit.clamp(1, 100);
+        let rows = sqlx::query("SELECT * FROM sync_runs ORDER BY started_at DESC LIMIT ?1")
+            .bind(safe_limit)
+            .fetch_all(&self.pool)
+            .await?;
+
+        let mut list = Vec::with_capacity(rows.len());
+        for row in rows {
+            let started_raw: String = row.try_get("started_at")?;
+            let started_at = DateTime::parse_from_rfc3339(&started_raw)
+                .map(|dt| dt.with_timezone(&Utc))
+                .unwrap_or_else(|_| Utc::now());
+            let finished_at = row
+                .try_get::<Option<String>, _>("finished_at")
+                .ok()
+                .flatten()
+                .and_then(|s| DateTime::parse_from_rfc3339(&s).ok())
+                .map(|dt| dt.with_timezone(&Utc));
+            let account_id = row
+                .try_get::<Option<String>, _>("account_id")
+                .ok()
+                .flatten()
+                .and_then(|s| Uuid::parse_str(&s).ok());
+
+            list.push(SyncRunView {
+                id: Uuid::parse_str(&row.try_get::<String, _>("id")?)?,
+                provider_id: row.try_get("provider_id")?,
+                account_id,
+                trigger_kind: row.try_get("trigger_kind")?,
+                status: SyncRunStatus::from_db(&row.try_get::<String, _>("status")?),
+                items_synced: row.try_get("items_synced")?,
+                items_added: row.try_get("items_added")?,
+                items_updated: row.try_get("items_updated")?,
+                attempts: row.try_get("attempts")?,
+                duration_ms: row.try_get("duration_ms")?,
+                warning: row.try_get("warning")?,
+                error_message: row.try_get("error_message")?,
+                started_at,
+                finished_at,
+            });
+        }
+        Ok(list)
+    }
+
+    fn map_account_row(row: &sqlx::sqlite::SqliteRow) -> Result<AccountView, DatabaseError> {
+        let parse_opt_dt = |col: &str| -> Option<DateTime<Utc>> {
+            row.try_get::<Option<String>, _>(col)
+                .ok()
+                .flatten()
+                .and_then(|s| DateTime::parse_from_rfc3339(&s).ok())
+                .map(|dt| dt.with_timezone(&Utc))
+        };
+        let scopes_raw: String = row.try_get("scopes_json")?;
+        let scopes: Vec<String> = serde_json::from_str(&scopes_raw).unwrap_or_default();
+
+        Ok(AccountView {
+            id: Uuid::parse_str(&row.try_get::<String, _>("id")?)?,
+            provider_id: row.try_get("provider_id")?,
+            external_account_id: row.try_get("external_account_id")?,
+            display_name: row.try_get("display_name")?,
+            avatar_url: row.try_get("avatar_url")?,
+            auth_method: AuthMethod::from_db(&row.try_get::<String, _>("auth_method")?),
+            status: AccountConnectionStatus::from_db(&row.try_get::<String, _>("status")?),
+            scopes,
+            expires_at: parse_opt_dt("expires_at"),
+            last_synced_at: parse_opt_dt("last_synced_at"),
+            last_error: row.try_get("last_error")?,
+            storage_backend: "Windows Credential Manager".into(),
+        })
     }
 
     pub async fn record_discovery_run(
@@ -3172,6 +3516,85 @@ mod tests {
             detail_c.installations[0].install_state,
             InstallState::MissingVolume
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn accounts_and_sync_runs_reflect_provider_auth_status()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let db = NexusDatabase::connect_in_memory().await?;
+        db.upsert_provider_descriptor(&sample_descriptor("steam", "Steam"))
+            .await?;
+        db.upsert_provider_descriptor(&sample_descriptor("gog", "GOG GALAXY"))
+            .await?;
+
+        // Initially disconnected for auth-capable providers
+        let initial = db.list_provider_statuses().await?;
+        let steam_init = initial
+            .iter()
+            .find(|p| p.id == "steam")
+            .ok_or("steam missing")?;
+        assert_eq!(steam_init.auth_status, AuthStatus::Disconnected);
+
+        // Upsert account (opaque ref only, no raw secret)
+        let acc = db
+            .upsert_account(&UpsertAccountRecord {
+                provider_id: "gog".into(),
+                external_account_id: "gog-user-42".into(),
+                display_name: "GamerGOG".into(),
+                avatar_url: None,
+                auth_method: AuthMethod::Oauth2Pkce,
+                credential_ref: "oauth_bundle".into(),
+                status: AccountConnectionStatus::Connected,
+                scopes: vec!["library:read".into()],
+                expires_at: None,
+            })
+            .await?;
+        assert_eq!(acc.display_name, "GamerGOG");
+
+        let statuses = db.list_provider_statuses().await?;
+        let gog = statuses
+            .iter()
+            .find(|p| p.id == "gog")
+            .ok_or("gog missing")?;
+        assert_eq!(
+            gog.auth_status,
+            AuthStatus::Connected {
+                account_label: "GamerGOG".into()
+            }
+        );
+
+        // Record a sync run and query history
+        let run_id = Uuid::new_v4();
+        db.start_sync_run(run_id, "gog", Some(acc.id), "manual")
+            .await?;
+        db.finish_sync_run(
+            run_id,
+            &SyncProviderResult {
+                provider_id: "gog".into(),
+                status: SyncRunStatus::Completed,
+                items_synced: 183,
+                items_added: 5,
+                items_updated: 178,
+                attempts: 1,
+                duration_ms: 420,
+                warning: None,
+                error: None,
+            },
+        )
+        .await?;
+
+        let runs = db.list_recent_sync_runs(10).await?;
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].items_synced, 183);
+        assert_eq!(runs[0].status, SyncRunStatus::Completed);
+
+        // Disconnect removes account and flips status back to Disconnected
+        let removed_ref = db.delete_account_for_provider("gog").await?;
+        assert_eq!(removed_ref.as_deref(), Some("oauth_bundle"));
+        let after = db.list_provider_statuses().await?;
+        let gog_after = after.iter().find(|p| p.id == "gog").ok_or("gog missing")?;
+        assert_eq!(gog_after.auth_status, AuthStatus::Disconnected);
         Ok(())
     }
 }

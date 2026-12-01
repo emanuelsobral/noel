@@ -15,9 +15,13 @@ license = "MIT"
 
 [workspace.dependencies]
 # Async & Concurrency
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "fs", "process"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "fs", "process", "net", "io-util"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 async-trait = "0.1"
+
+# Cryptography & Encoding (PKCE S256)
+sha2 = "0.10"
+base64 = "0.22"
 
 # Serialization & Types
 serde = { version = "1", features = ["derive"] }

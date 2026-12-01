@@ -1,0 +1,939 @@
+use std::collections::HashMap;
+use std::future::Future;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use nexus_database::NexusDatabase;
+use nexus_domain::{
+    AccountConnectionStatus, DiscoveredInstallation, DiscoveredLaunchTarget, EntitlementType,
+    GameKind, InstallState, LaunchTargetKind, SyncProgressEvent, SyncProviderResult, SyncRunStatus,
+    SyncRunView, SyncSummary, redact_sensitive_text, validate_launcher_uri,
+};
+use reqwest::Client;
+use serde::Deserialize;
+use tokio::sync::{Mutex, Semaphore};
+use tokio_util::sync::CancellationToken;
+use tracing::{info, warn};
+use uuid::Uuid;
+
+use crate::CoreError;
+use crate::auth::AuthService;
+use crate::discovery::DiscoveryEngine;
+use crate::events::EventSink;
+use crate::steam_api::SteamWebApiService;
+
+const MAX_CONCURRENT_SYNCS: usize = 3;
+const GOG_OWNED_GAMES_URL: &str = "https://embed.gog.com/user/data/games";
+const GOG_GAME_DETAILS_BASE: &str = "https://embed.gog.com/account/gameDetails";
+
+/// Exponential backoff & rate-limit retry configuration for remote provider syncs.
+#[derive(Debug, Clone, Copy)]
+pub struct RetryPolicy {
+    pub max_attempts: u32,
+    pub base_delay_ms: u64,
+    pub max_delay_ms: u64,
+}
+
+impl Default for RetryPolicy {
+    fn default() -> Self {
+        Self {
+            max_attempts: 3,
+            base_delay_ms: 800,
+            max_delay_ms: 15_000,
+        }
+    }
+}
+
+impl RetryPolicy {
+    /// Computes exponential backoff with deterministic bounded jitter (`[0..=25%]`) and respects
+    /// optional `retry_after_secs` returned by HTTP `429` responses (capped at `max_delay_ms`).
+    pub fn delay_for_attempt(&self, attempt: u32, retry_after_secs: Option<u64>) -> Duration {
+        if let Some(secs) = retry_after_secs {
+            let ms = secs.saturating_mul(1_000).min(self.max_delay_ms);
+            return Duration::from_millis(ms.max(self.base_delay_ms));
+        }
+        let exp = attempt.saturating_sub(1).min(10);
+        let raw = self.base_delay_ms.saturating_mul(1u64 << exp);
+        let capped = raw.min(self.max_delay_ms);
+        // Bounded jitter in [0, capped / 4] derived from current subsec nanos (zero extra RNG crates)
+        let nanos = chrono::Utc::now().timestamp_subsec_nanos() as u64;
+        let jitter_cap = (capped / 4).max(1);
+        let jitter = nanos % jitter_cap;
+        Duration::from_millis(capped.saturating_add(jitter).min(self.max_delay_ms))
+    }
+}
+
+#[derive(Debug)]
+pub enum SyncAttemptError {
+    Transient {
+        message: String,
+        retry_after_secs: Option<u64>,
+        rate_limited: bool,
+    },
+    AuthExpired(String),
+    Fatal(String),
+}
+
+/// Executes an async operation with exponential backoff, jitter, `Retry-After`, and cancellation.
+pub async fn execute_with_retry<T, F, Fut>(
+    policy: RetryPolicy,
+    cancel: &CancellationToken,
+    mut on_retry: impl FnMut(u32, Duration),
+    mut op: F,
+) -> Result<(T, u32), (SyncAttemptError, u32)>
+where
+    F: FnMut(u32) -> Fut,
+    Fut: Future<Output = Result<T, SyncAttemptError>>,
+{
+    let max_attempts = policy.max_attempts.max(1);
+    for attempt in 1..=max_attempts {
+        if cancel.is_cancelled() {
+            return Err((
+                SyncAttemptError::Fatal("Sincronização cancelada.".into()),
+                attempt,
+            ));
+        }
+        match op(attempt).await {
+            Ok(val) => return Ok((val, attempt)),
+            Err(SyncAttemptError::Transient {
+                message,
+                retry_after_secs,
+                rate_limited,
+            }) => {
+                if attempt >= max_attempts {
+                    return Err((
+                        SyncAttemptError::Transient {
+                            message,
+                            retry_after_secs,
+                            rate_limited,
+                        },
+                        attempt,
+                    ));
+                }
+                let delay = policy.delay_for_attempt(attempt, retry_after_secs);
+                on_retry(attempt + 1, delay);
+                tokio::select! {
+                    _ = cancel.cancelled() => {
+                        return Err((
+                            SyncAttemptError::Fatal("Sincronização cancelada.".into()),
+                            attempt,
+                        ));
+                    }
+                    _ = tokio::time::sleep(delay) => {}
+                }
+            }
+            Err(non_retryable) => return Err((non_retryable, attempt)),
+        }
+    }
+    Err((
+        SyncAttemptError::Fatal("Número máximo de tentativas excedido.".into()),
+        max_attempts,
+    ))
+}
+
+#[derive(Debug, Deserialize)]
+struct GogOwnedIdsResponse {
+    #[serde(default)]
+    owned: Vec<u64>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GogGameDetailsResponse {
+    title: Option<String>,
+}
+
+/// Coordinates online account synchronization and local refreshes with bounded concurrency,
+/// per-provider locking, exponential backoff, rate limits, cancellation, and persistent `sync_runs`.
+pub struct SyncManager {
+    db: NexusDatabase,
+    auth: AuthService,
+    steam_api: Arc<SteamWebApiService>,
+    discovery: Arc<DiscoveryEngine>,
+    events: Arc<dyn EventSink>,
+    http: Client,
+    global_semaphore: Arc<Semaphore>,
+    provider_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    retry_policy: RetryPolicy,
+}
+
+impl SyncManager {
+    pub fn new(
+        db: NexusDatabase,
+        auth: AuthService,
+        steam_api: Arc<SteamWebApiService>,
+        discovery: Arc<DiscoveryEngine>,
+        events: Arc<dyn EventSink>,
+    ) -> Result<Self, CoreError> {
+        let http = Client::builder()
+            .timeout(Duration::from_secs(20))
+            .user_agent(concat!("NEXUS-Gaming-Hub/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .map_err(|e| {
+                CoreError::Config(format!("falha ao inicializar cliente HTTP Sync: {e}"))
+            })?;
+        Ok(Self {
+            db,
+            auth,
+            steam_api,
+            discovery,
+            events,
+            http,
+            global_semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_SYNCS)),
+            provider_locks: Mutex::new(HashMap::new()),
+            retry_policy: RetryPolicy::default(),
+        })
+    }
+
+    async fn lock_for_provider(&self, provider_id: &str) -> Arc<Mutex<()>> {
+        let mut map = self.provider_locks.lock().await;
+        map.entry(provider_id.to_string())
+            .or_insert_with(|| Arc::new(Mutex::new(())))
+            .clone()
+    }
+
+    pub async fn list_recent_sync_runs(&self, limit: i64) -> Result<Vec<SyncRunView>, CoreError> {
+        Ok(self.db.list_recent_sync_runs(limit).await?)
+    }
+
+    /// Synchronizes a single provider (online API when account is connected, else local discovery).
+    pub async fn sync_provider(
+        &self,
+        provider_id: &str,
+        trigger_kind: &str,
+        cancel: CancellationToken,
+    ) -> Result<SyncProviderResult, CoreError> {
+        let pid = provider_id.trim().to_string();
+        let batch_run_id = Uuid::new_v4().to_string();
+        let result = self
+            .sync_provider_inner(&batch_run_id, &pid, trigger_kind, cancel)
+            .await;
+
+        let summary = SyncSummary {
+            run_id: batch_run_id,
+            status: result.status,
+            total_synced: result.items_synced,
+            total_added: result.items_added,
+            duration_ms: result.duration_ms,
+            providers: vec![result.clone()],
+        };
+        self.events.emit_sync_completed(summary);
+        Ok(result)
+    }
+
+    /// Synchronizes all connected online accounts concurrently (bounded by `MAX_CONCURRENT_SYNCS`).
+    pub async fn sync_all_connected(
+        &self,
+        trigger_kind: &str,
+        cancel: CancellationToken,
+    ) -> Result<SyncSummary, CoreError> {
+        let started = Instant::now();
+        let batch_run_id = Uuid::new_v4().to_string();
+
+        let accounts = self.db.list_accounts().await?;
+        let mut target_providers: Vec<String> = accounts
+            .into_iter()
+            .filter(|a| {
+                matches!(
+                    a.status,
+                    AccountConnectionStatus::Connected | AccountConnectionStatus::Expired
+                )
+            })
+            .map(|a| a.provider_id)
+            .collect();
+
+        // Also include Steam if Web API key is stored even if account row wasn't created yet
+        if !target_providers.iter().any(|p| p == "steam")
+            && self
+                .steam_api
+                .status()
+                .await
+                .is_ok_and(|s| s.configured && s.steam_id.is_some())
+        {
+            target_providers.push("steam".into());
+        }
+
+        if target_providers.is_empty() {
+            let summary = SyncSummary {
+                run_id: batch_run_id,
+                status: SyncRunStatus::Completed,
+                total_synced: 0,
+                total_added: 0,
+                duration_ms: started.elapsed().as_millis() as u64,
+                providers: vec![],
+            };
+            self.events.emit_sync_completed(summary.clone());
+            return Ok(summary);
+        }
+
+        let mut provider_results = Vec::with_capacity(target_providers.len());
+        for pid in target_providers {
+            if cancel.is_cancelled() {
+                provider_results.push(SyncProviderResult {
+                    provider_id: pid,
+                    status: SyncRunStatus::Cancelled,
+                    items_synced: 0,
+                    items_added: 0,
+                    items_updated: 0,
+                    attempts: 0,
+                    duration_ms: 0,
+                    warning: None,
+                    error: Some("Sincronização cancelada.".into()),
+                });
+                continue;
+            }
+            let res = self
+                .sync_provider_inner(&batch_run_id, &pid, trigger_kind, cancel.child_token())
+                .await;
+            provider_results.push(res);
+        }
+
+        let total_synced = provider_results.iter().map(|r| r.items_synced).sum();
+        let total_added = provider_results.iter().map(|r| r.items_added).sum();
+        let any_failed = provider_results
+            .iter()
+            .any(|r| matches!(r.status, SyncRunStatus::Failed | SyncRunStatus::RateLimited));
+        let all_failed = !provider_results.is_empty()
+            && provider_results
+                .iter()
+                .all(|r| matches!(r.status, SyncRunStatus::Failed | SyncRunStatus::RateLimited));
+
+        let overall_status = if cancel.is_cancelled() {
+            SyncRunStatus::Cancelled
+        } else if all_failed {
+            SyncRunStatus::Failed
+        } else if any_failed {
+            SyncRunStatus::Partial
+        } else {
+            SyncRunStatus::Completed
+        };
+
+        let summary = SyncSummary {
+            run_id: batch_run_id,
+            status: overall_status,
+            total_synced,
+            total_added,
+            duration_ms: started.elapsed().as_millis() as u64,
+            providers: provider_results,
+        };
+        self.events.emit_sync_completed(summary.clone());
+        Ok(summary)
+    }
+
+    async fn sync_provider_inner(
+        &self,
+        batch_run_id: &str,
+        provider_id: &str,
+        trigger_kind: &str,
+        cancel: CancellationToken,
+    ) -> SyncProviderResult {
+        let started = Instant::now();
+        let run_uuid = Uuid::new_v4();
+        let account_id = self
+            .db
+            .get_account_for_provider(provider_id)
+            .await
+            .ok()
+            .flatten()
+            .map(|(acc, _)| acc.id);
+
+        let _ = self
+            .db
+            .start_sync_run(run_uuid, provider_id, account_id, trigger_kind)
+            .await;
+
+        let provider_lock = self.lock_for_provider(provider_id).await;
+        let _provider_guard = provider_lock.lock().await;
+        let _global_permit = self.global_semaphore.acquire().await;
+
+        self.events.emit_sync_progress(SyncProgressEvent {
+            run_id: batch_run_id.to_string(),
+            provider_id: provider_id.to_string(),
+            stage: "syncing".into(),
+            attempt: 1,
+            message: format!("Sincronizando biblioteca de {provider_id}..."),
+            done: false,
+        });
+
+        let result = match provider_id {
+            "steam" => {
+                self.sync_steam_with_retry(batch_run_id, &cancel, started)
+                    .await
+            }
+            "gog" => {
+                self.sync_gog_with_retry(batch_run_id, &cancel, started)
+                    .await
+            }
+            _ => {
+                // Delegate to local incremental discovery for offline-only providers
+                match self
+                    .discovery
+                    .run_discovery(trigger_kind, Some(provider_id), cancel.clone())
+                    .await
+                {
+                    Ok(summary) => {
+                        let outcome = summary.providers.into_iter().next();
+                        let count = outcome.as_ref().map_or(0, |o| o.discovered_count);
+                        let err = outcome.and_then(|o| o.error);
+                        SyncProviderResult {
+                            provider_id: provider_id.to_string(),
+                            status: if err.is_some() {
+                                SyncRunStatus::Failed
+                            } else {
+                                SyncRunStatus::Completed
+                            },
+                            items_synced: count,
+                            items_added: 0,
+                            items_updated: count,
+                            attempts: 1,
+                            duration_ms: started.elapsed().as_millis() as u64,
+                            warning: None,
+                            error: err,
+                        }
+                    }
+                    Err(err) => SyncProviderResult {
+                        provider_id: provider_id.to_string(),
+                        status: SyncRunStatus::Failed,
+                        items_synced: 0,
+                        items_added: 0,
+                        items_updated: 0,
+                        attempts: 1,
+                        duration_ms: started.elapsed().as_millis() as u64,
+                        warning: None,
+                        error: Some(redact_sensitive_text(&err.to_string())),
+                    },
+                }
+            }
+        };
+
+        let _ = self.db.finish_sync_run(run_uuid, &result).await;
+
+        self.events.emit_sync_progress(SyncProgressEvent {
+            run_id: batch_run_id.to_string(),
+            provider_id: provider_id.to_string(),
+            stage: "done".into(),
+            attempt: result.attempts,
+            message: result
+                .error
+                .clone()
+                .or_else(|| result.warning.clone())
+                .unwrap_or_else(|| {
+                    format!(
+                        "{} sincronizado ({} jogos).",
+                        provider_id, result.items_synced
+                    )
+                }),
+            done: true,
+        });
+
+        result
+    }
+
+    async fn sync_steam_with_retry(
+        &self,
+        batch_run_id: &str,
+        cancel: &CancellationToken,
+        started: Instant,
+    ) -> SyncProviderResult {
+        // First verify Steam Web API key is configured; if only OpenID is connected, refresh local discovery
+        let web_configured = self.steam_api.status().await.is_ok_and(|s| s.configured);
+        if !web_configured {
+            let local = self
+                .discovery
+                .run_discovery("sync_steam_local", Some("steam"), cancel.clone())
+                .await;
+            let count = local
+                .ok()
+                .and_then(|s| s.providers.into_iter().next())
+                .map_or(0, |o| o.discovered_count);
+            return SyncProviderResult {
+                provider_id: "steam".into(),
+                status: SyncRunStatus::Partial,
+                items_synced: count,
+                items_added: 0,
+                items_updated: count,
+                attempts: 1,
+                duration_ms: started.elapsed().as_millis() as u64,
+                warning: Some(
+                    "Conta Steam conectada via OpenID. Para importar também jogos não instalados, adicione sua Steam Web API Key em Configurações.".into(),
+                ),
+                error: None,
+            };
+        }
+
+        let events = Arc::clone(&self.events);
+        let run_id_owned = batch_run_id.to_string();
+        let steam_api = Arc::clone(&self.steam_api);
+
+        let res = execute_with_retry(
+            self.retry_policy,
+            cancel,
+            |next_attempt, delay| {
+                events.emit_sync_progress(SyncProgressEvent {
+                    run_id: run_id_owned.clone(),
+                    provider_id: "steam".into(),
+                    stage: "retrying".into(),
+                    attempt: next_attempt,
+                    message: format!(
+                        "Limite temporário Steam; nova tentativa {next_attempt} em {}s...",
+                        delay.as_secs().max(1)
+                    ),
+                    done: false,
+                });
+            },
+            |_attempt| {
+                let api = Arc::clone(&steam_api);
+                async move {
+                    match api.sync_owned_games().await {
+                        Ok(summary) => Ok(summary),
+                        Err(err) => {
+                            let msg = redact_sensitive_text(&err.to_string());
+                            if msg.contains("429") {
+                                Err(SyncAttemptError::Transient {
+                                    message: msg,
+                                    retry_after_secs: Some(3),
+                                    rate_limited: true,
+                                })
+                            } else if msg.contains("401") || msg.contains("403") {
+                                Err(SyncAttemptError::AuthExpired(msg))
+                            } else if msg.contains("rede")
+                                || msg.contains("503")
+                                || msg.contains("502")
+                            {
+                                Err(SyncAttemptError::Transient {
+                                    message: msg,
+                                    retry_after_secs: None,
+                                    rate_limited: false,
+                                })
+                            } else {
+                                Err(SyncAttemptError::Fatal(msg))
+                            }
+                        }
+                    }
+                }
+            },
+        )
+        .await;
+
+        match res {
+            Ok((summary, attempts)) => {
+                let _ = self
+                    .db
+                    .update_account_status("steam", AccountConnectionStatus::Connected, None, true)
+                    .await;
+                let _ = self.db.mark_provider_synced("steam", None).await;
+                info!(
+                    total = summary.total_owned,
+                    added = summary.newly_imported,
+                    attempts,
+                    "Biblioteca Steam sincronizada via Sync Manager"
+                );
+                SyncProviderResult {
+                    provider_id: "steam".into(),
+                    status: SyncRunStatus::Completed,
+                    items_synced: summary.total_owned,
+                    items_added: summary.newly_imported,
+                    items_updated: summary.updated,
+                    attempts,
+                    duration_ms: started.elapsed().as_millis() as u64,
+                    warning: summary.warning,
+                    error: None,
+                }
+            }
+            Err((err, attempts)) => {
+                self.handle_sync_error("steam", err, attempts, started)
+                    .await
+            }
+        }
+    }
+
+    async fn sync_gog_with_retry(
+        &self,
+        batch_run_id: &str,
+        cancel: &CancellationToken,
+        started: Instant,
+    ) -> SyncProviderResult {
+        // Ensure valid OAuth token (auto-refreshes via refresh_token if expiring)
+        let access_token = match self.auth.ensure_valid_gog_access_token().await {
+            Ok(tok) => tok,
+            Err(err) => {
+                return SyncProviderResult {
+                    provider_id: "gog".into(),
+                    status: SyncRunStatus::Failed,
+                    items_synced: 0,
+                    items_added: 0,
+                    items_updated: 0,
+                    attempts: 1,
+                    duration_ms: started.elapsed().as_millis() as u64,
+                    warning: None,
+                    error: Some(redact_sensitive_text(&err.to_string())),
+                };
+            }
+        };
+
+        let events = Arc::clone(&self.events);
+        let run_id_owned = batch_run_id.to_string();
+        let http = self.http.clone();
+        let tok_clone = access_token.clone();
+
+        let owned_res = execute_with_retry(
+            self.retry_policy,
+            cancel,
+            |next_attempt, delay| {
+                events.emit_sync_progress(SyncProgressEvent {
+                    run_id: run_id_owned.clone(),
+                    provider_id: "gog".into(),
+                    stage: "retrying".into(),
+                    attempt: next_attempt,
+                    message: format!(
+                        "GOG rate limit/erro transitório; tentativa {next_attempt} em {}s...",
+                        delay.as_secs().max(1)
+                    ),
+                    done: false,
+                });
+            },
+            |_attempt| {
+                let client = http.clone();
+                let bearer = tok_clone.clone();
+                async move {
+                    let resp = client
+                        .get(GOG_OWNED_GAMES_URL)
+                        .bearer_auth(&bearer)
+                        .send()
+                        .await
+                        .map_err(|e| SyncAttemptError::Transient {
+                            message: format!(
+                                "Falha de rede ao consultar GOG: {}",
+                                redact_sensitive_text(&e.to_string())
+                            ),
+                            retry_after_secs: None,
+                            rate_limited: false,
+                        })?;
+                    let status = resp.status();
+                    if status.as_u16() == 401 || status.as_u16() == 403 {
+                        return Err(SyncAttemptError::AuthExpired(
+                            "Sessão GOG expirada ou revogada (401/403). Reconecte sua conta."
+                                .into(),
+                        ));
+                    }
+                    if status.as_u16() == 429 {
+                        let retry_after = resp
+                            .headers()
+                            .get("retry-after")
+                            .and_then(|v| v.to_str().ok())
+                            .and_then(|s| s.parse::<u64>().ok());
+                        return Err(SyncAttemptError::Transient {
+                            message: "Limite de requisições da API GOG atingido (429).".into(),
+                            retry_after_secs: retry_after,
+                            rate_limited: true,
+                        });
+                    }
+                    if status.is_server_error() {
+                        return Err(SyncAttemptError::Transient {
+                            message: format!("API GOG indisponível temporariamente ({status})."),
+                            retry_after_secs: None,
+                            rate_limited: false,
+                        });
+                    }
+                    if !status.is_success() {
+                        return Err(SyncAttemptError::Fatal(format!(
+                            "API GOG retornou status HTTP {status}."
+                        )));
+                    }
+                    let payload: GogOwnedIdsResponse = resp.json().await.map_err(|_| {
+                        SyncAttemptError::Fatal("Resposta JSON inválida da biblioteca GOG.".into())
+                    })?;
+                    Ok(payload.owned)
+                }
+            },
+        )
+        .await;
+
+        let (owned_ids, attempts) = match owned_res {
+            Ok(pair) => pair,
+            Err((err, attempts)) => {
+                return self.handle_sync_error("gog", err, attempts, started).await;
+            }
+        };
+
+        let existing_ids = self
+            .db
+            .list_external_ids_for_provider("gog")
+            .await
+            .unwrap_or_default();
+
+        let mut added = 0usize;
+        let mut updated = 0usize;
+
+        for product_id in &owned_ids {
+            if cancel.is_cancelled() {
+                break;
+            }
+            let ext_id = product_id.to_string();
+            if existing_ids.contains(&ext_id) {
+                updated += 1;
+                continue;
+            }
+
+            // Politely fetch title for newly discovered GOG titles (rate-limited pacing)
+            let title = self
+                .fetch_gog_game_title(&access_token, *product_id)
+                .await
+                .unwrap_or_else(|| format!("GOG Game {ext_id}"));
+            let uri = format!("goggalaxy://openGameView/{ext_id}");
+            let safe_uri = validate_launcher_uri(&uri).unwrap_or_default();
+
+            let item = DiscoveredInstallation {
+                provider_id: "gog".into(),
+                external_id: ext_id.clone(),
+                title,
+                game_kind: GameKind::DrmFree,
+                commercial_origin: Some("gog".into()),
+                entitlement_type: EntitlementType::OwnedPermanent,
+                install_path: String::new(),
+                volume_root: None,
+                size_bytes: None,
+                install_state: InstallState::Uninstalled,
+                discovery_source: "gog_oauth_api:embed.gog.com/user/data/games".into(),
+                cover_local_path: None,
+                banner_local_path: None,
+                icon_local_path: None,
+                description: None,
+                developer: None,
+                publisher: None,
+                release_date: None,
+                genres: vec![],
+                playtime_seconds: None,
+                cross_platform_aliases: vec![],
+                last_played_at: None,
+                launch_target: DiscoveredLaunchTarget {
+                    target_kind: LaunchTargetKind::ProtocolUri,
+                    target_value: safe_uri,
+                    working_dir: None,
+                    allowed_args: vec![],
+                    monitor_process_name: None,
+                },
+                source_metadata_json: serde_json::json!({
+                    "gog_product_id": ext_id,
+                    "source": "gog_oauth_api"
+                })
+                .to_string(),
+            };
+
+            if self.db.upsert_discovered_installation(&item).await.is_ok() {
+                added += 1;
+            }
+            tokio::time::sleep(Duration::from_millis(80)).await;
+        }
+
+        let _ = self
+            .db
+            .update_account_status("gog", AccountConnectionStatus::Connected, None, true)
+            .await;
+        let _ = self.db.mark_provider_synced("gog", None).await;
+
+        info!(
+            total = owned_ids.len(),
+            added, updated, attempts, "Biblioteca GOG sincronizada via OAuth 2.0"
+        );
+
+        SyncProviderResult {
+            provider_id: "gog".into(),
+            status: if cancel.is_cancelled() {
+                SyncRunStatus::Cancelled
+            } else {
+                SyncRunStatus::Completed
+            },
+            items_synced: owned_ids.len(),
+            items_added: added,
+            items_updated: updated,
+            attempts,
+            duration_ms: started.elapsed().as_millis() as u64,
+            warning: None,
+            error: None,
+        }
+    }
+
+    async fn fetch_gog_game_title(&self, access_token: &str, product_id: u64) -> Option<String> {
+        let url = format!("{GOG_GAME_DETAILS_BASE}/{product_id}.json");
+        let resp = self
+            .http
+            .get(&url)
+            .bearer_auth(access_token)
+            .send()
+            .await
+            .ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        let details: GogGameDetailsResponse = resp.json().await.ok()?;
+        details
+            .title
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty())
+    }
+
+    async fn handle_sync_error(
+        &self,
+        provider_id: &str,
+        err: SyncAttemptError,
+        attempts: u32,
+        started: Instant,
+    ) -> SyncProviderResult {
+        let (status, message, acc_status) = match err {
+            SyncAttemptError::AuthExpired(msg) => (
+                SyncRunStatus::Failed,
+                msg,
+                Some(AccountConnectionStatus::Expired),
+            ),
+            SyncAttemptError::Transient {
+                message,
+                rate_limited,
+                ..
+            } => (
+                if rate_limited {
+                    SyncRunStatus::RateLimited
+                } else {
+                    SyncRunStatus::Failed
+                },
+                message,
+                None,
+            ),
+            SyncAttemptError::Fatal(msg) => {
+                let st = if msg.contains("cancelada") {
+                    SyncRunStatus::Cancelled
+                } else {
+                    SyncRunStatus::Failed
+                };
+                (st, msg, None)
+            }
+        };
+
+        if let Some(new_acc_status) = acc_status {
+            let _ = self
+                .db
+                .update_account_status(provider_id, new_acc_status, Some(&message), false)
+                .await;
+        } else if status == SyncRunStatus::Failed {
+            let _ = self
+                .db
+                .update_account_status(
+                    provider_id,
+                    AccountConnectionStatus::Error,
+                    Some(&message),
+                    false,
+                )
+                .await;
+        }
+
+        warn!(provider = %provider_id, attempts, error = %message, "Sincronização falhou");
+
+        SyncProviderResult {
+            provider_id: provider_id.to_string(),
+            status,
+            items_synced: 0,
+            items_added: 0,
+            items_updated: 0,
+            attempts,
+            duration_ms: started.elapsed().as_millis() as u64,
+            warning: None,
+            error: Some(message),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    use super::*;
+
+    #[test]
+    fn retry_policy_computes_bounded_exponential_backoff_and_respects_retry_after() {
+        let policy = RetryPolicy {
+            max_attempts: 4,
+            base_delay_ms: 500,
+            max_delay_ms: 5_000,
+        };
+        let d1 = policy.delay_for_attempt(1, None);
+        assert!(d1 >= Duration::from_millis(500) && d1 <= Duration::from_millis(625));
+
+        let d2 = policy.delay_for_attempt(2, None);
+        assert!(d2 >= Duration::from_millis(1_000) && d2 <= Duration::from_millis(1_250));
+
+        // Respects Retry-After while capping at max_delay_ms
+        assert_eq!(
+            policy.delay_for_attempt(1, Some(3)),
+            Duration::from_millis(3_000)
+        );
+        assert_eq!(
+            policy.delay_for_attempt(1, Some(60)),
+            Duration::from_millis(5_000)
+        );
+    }
+
+    #[tokio::test]
+    async fn execute_with_retry_recovers_after_transient_429_and_stops_immediately_on_401()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let policy = RetryPolicy {
+            max_attempts: 3,
+            base_delay_ms: 10,
+            max_delay_ms: 50,
+        };
+        let cancel = CancellationToken::new();
+
+        // 1. Transient rate-limit twice -> succeeds on attempt 3
+        let calls = Arc::new(AtomicU32::new(0));
+        let calls_ref = Arc::clone(&calls);
+        let (val, attempts) = execute_with_retry(
+            policy,
+            &cancel,
+            |_, _| {},
+            |_| {
+                let c = Arc::clone(&calls_ref);
+                async move {
+                    let n = c.fetch_add(1, Ordering::SeqCst) + 1;
+                    if n < 3 {
+                        Err(SyncAttemptError::Transient {
+                            message: "429 rate limited".into(),
+                            retry_after_secs: None,
+                            rate_limited: true,
+                        })
+                    } else {
+                        Ok(42usize)
+                    }
+                }
+            },
+        )
+        .await
+        .map_err(|(e, _)| format!("unexpected failure: {e:?}"))?;
+        assert_eq!(val, 42);
+        assert_eq!(attempts, 3);
+
+        // 2. Non-retryable 401 AuthExpired stops after 1 attempt
+        let auth_calls = Arc::new(AtomicU32::new(0));
+        let auth_ref = Arc::clone(&auth_calls);
+        let res: Result<(usize, u32), _> = execute_with_retry(
+            policy,
+            &cancel,
+            |_, _| {},
+            |_| {
+                let c = Arc::clone(&auth_ref);
+                async move {
+                    c.fetch_add(1, Ordering::SeqCst);
+                    Err(SyncAttemptError::AuthExpired("401 unauthorized".into()))
+                }
+            },
+        )
+        .await;
+        assert!(res.is_err());
+        assert_eq!(auth_calls.load(Ordering::SeqCst), 1);
+
+        // 3. Cancellation stops backoff immediately
+        let cancel_fast = CancellationToken::new();
+        cancel_fast.cancel();
+        let res_cancelled: Result<(usize, u32), _> =
+            execute_with_retry(policy, &cancel_fast, |_, _| {}, |_| async { Ok(1usize) }).await;
+        assert!(res_cancelled.is_err());
+        Ok(())
+    }
+}

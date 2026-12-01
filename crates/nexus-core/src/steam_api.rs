@@ -3,8 +3,9 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use nexus_database::NexusDatabase;
 use nexus_domain::{
-    DiscoveredInstallation, DiscoveredLaunchTarget, EntitlementType, GameKind, InstallState,
-    LaunchTargetKind, SteamWebApiStatus, SteamWebApiSyncSummary, validate_launcher_uri,
+    AccountConnectionStatus, AuthMethod, DiscoveredInstallation, DiscoveredLaunchTarget,
+    EntitlementType, GameKind, InstallState, LaunchTargetKind, SteamWebApiStatus,
+    SteamWebApiSyncSummary, UpsertAccountRecord, validate_launcher_uri,
 };
 use nexus_providers::SteamProvider;
 use reqwest::Client;
@@ -136,7 +137,33 @@ impl SteamWebApiService {
             }
         }
 
-        self.status().await
+        let st = self.status().await?;
+        if st.configured
+            && let Some(ref sid) = st.steam_id
+        {
+            // Keep `accounts` table synchronized without downgrading an OpenID-verified Steam account
+            let existing = self.db.get_account_for_provider("steam").await?;
+            let is_openid = existing
+                .as_ref()
+                .is_some_and(|(a, _)| a.auth_method == AuthMethod::OpenId);
+            if !is_openid {
+                let _ = self
+                    .db
+                    .upsert_account(&UpsertAccountRecord {
+                        provider_id: "steam".into(),
+                        external_account_id: sid.clone(),
+                        display_name: format!("Steam {sid}"),
+                        avatar_url: None,
+                        auth_method: AuthMethod::ApiKey,
+                        credential_ref: STEAM_KEYRING_ACCOUNT.into(),
+                        status: AccountConnectionStatus::Connected,
+                        scopes: vec!["owned_games:read".into()],
+                        expires_at: None,
+                    })
+                    .await;
+            }
+        }
+        Ok(st)
     }
 
     pub async fn delete_credentials(&self) -> Result<SteamWebApiStatus, CoreError> {
@@ -150,6 +177,12 @@ impl SteamWebApiService {
                     "falha ao remover chave Steam Web API: {err}"
                 )));
             }
+        }
+        // Only remove the `accounts` row if it was backed purely by ApiKey (preserve OpenID if connected)
+        if let Ok(Some((acc, _))) = self.db.get_account_for_provider("steam").await
+            && acc.auth_method == AuthMethod::ApiKey
+        {
+            let _ = self.db.delete_account_for_provider("steam").await;
         }
         self.status().await
     }

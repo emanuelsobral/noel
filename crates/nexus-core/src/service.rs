@@ -2,10 +2,11 @@ use std::sync::Arc;
 
 use nexus_database::NexusDatabase;
 use nexus_domain::{
-    ArtworkKind, BatchArtworkSummary, ConflictResolutionAction, DashboardSummary, DiscoverySummary,
-    GameCardSummary, GameDetail, GameWaveCatalogView, ImportConflictView, LaunchStatusEvent,
-    LibraryFilter, ManualGameInput, ProviderStatusView, SteamGridDbAsset, SteamGridDbGame,
-    SteamGridDbStatus, SteamWebApiStatus, SteamWebApiSyncSummary, StorageOverview,
+    AccountView, ArtworkKind, BatchArtworkSummary, ConflictResolutionAction, DashboardSummary,
+    DiscoverySummary, GameCardSummary, GameDetail, GameWaveCatalogView, ImportConflictView,
+    LaunchStatusEvent, LibraryFilter, ManualGameInput, OAuthStartResult, ProviderStatusView,
+    SteamGridDbAsset, SteamGridDbGame, SteamGridDbStatus, SteamWebApiStatus,
+    SteamWebApiSyncSummary, StorageOverview, SyncProviderResult, SyncRunView, SyncSummary,
     UpdateGameUserData,
 };
 use nexus_providers::{GameWaveProvider, ManualProvider, ProviderRegistry};
@@ -15,23 +16,28 @@ use uuid::Uuid;
 
 use crate::CoreError;
 use crate::artwork::ArtworkService;
+use crate::auth::AuthService;
 use crate::discovery::DiscoveryEngine;
 use crate::events::EventSink;
 use crate::launch::{LaunchEngine, ProcessSpawner, WindowsProcessSpawner};
 use crate::paths::NexusPaths;
 use crate::steam_api::SteamWebApiService;
+use crate::sync::SyncManager;
 
 /// Primary application facade decoupling desktop UI (and future CLI/Console Mode) from internals.
 pub struct NexusCore {
     paths: NexusPaths,
     db: NexusDatabase,
     events: Arc<dyn EventSink>,
-    discovery: DiscoveryEngine,
+    discovery: Arc<DiscoveryEngine>,
     launcher: LaunchEngine,
     artwork: ArtworkService,
-    steam_api: SteamWebApiService,
+    steam_api: Arc<SteamWebApiService>,
+    auth: AuthService,
+    sync_manager: SyncManager,
     active_discovery_cancel: Mutex<Option<CancellationToken>>,
     active_batch_art_cancel: Mutex<Option<CancellationToken>>,
+    active_sync_cancel: Mutex<Option<CancellationToken>>,
 }
 
 impl NexusCore {
@@ -41,13 +47,25 @@ impl NexusCore {
     ) -> Result<Self, CoreError> {
         let db = NexusDatabase::connect_file(paths.db_path()).await?;
         let registry = Arc::new(ProviderRegistry::with_phase2f_defaults());
-        let discovery = DiscoveryEngine::new(db.clone(), registry, Arc::clone(&events));
+        let discovery = Arc::new(DiscoveryEngine::new(
+            db.clone(),
+            registry,
+            Arc::clone(&events),
+        ));
         discovery.sync_provider_descriptors().await?;
 
         let spawner: Arc<dyn ProcessSpawner> = Arc::new(WindowsProcessSpawner);
         let launcher = LaunchEngine::new(db.clone(), Arc::clone(&events), spawner);
         let artwork = ArtworkService::new(db.clone(), paths.clone())?;
-        let steam_api = SteamWebApiService::new(db.clone())?;
+        let steam_api = Arc::new(SteamWebApiService::new(db.clone())?);
+        let auth = AuthService::new(db.clone())?;
+        let sync_manager = SyncManager::new(
+            db.clone(),
+            auth.clone(),
+            Arc::clone(&steam_api),
+            Arc::clone(&discovery),
+            Arc::clone(&events),
+        )?;
 
         Ok(Self {
             paths,
@@ -57,8 +75,11 @@ impl NexusCore {
             launcher,
             artwork,
             steam_api,
+            auth,
+            sync_manager,
             active_discovery_cancel: Mutex::new(None),
             active_batch_art_cancel: Mutex::new(None),
+            active_sync_cancel: Mutex::new(None),
         })
     }
 
@@ -444,6 +465,81 @@ impl NexusCore {
         if let Some(ref token) = *slot {
             token.cancel();
         }
+    }
+
+    // ─── Phase 3: Accounts (OAuth 2.0 + PKCE / Steam OpenID) & Sync Manager ───
+
+    pub async fn list_accounts(&self) -> Result<Vec<AccountView>, CoreError> {
+        self.auth.list_accounts().await
+    }
+
+    pub async fn connect_steam_openid(&self) -> Result<AccountView, CoreError> {
+        self.auth.connect_steam_openid().await
+    }
+
+    pub async fn start_gog_oauth(&self) -> Result<OAuthStartResult, CoreError> {
+        self.auth.start_gog_oauth().await
+    }
+
+    pub async fn complete_gog_oauth(&self, code_or_url: &str) -> Result<AccountView, CoreError> {
+        self.auth.complete_gog_oauth(code_or_url).await
+    }
+
+    pub async fn cancel_pending_auth(&self) {
+        self.auth.cancel_pending_auth().await;
+    }
+
+    pub async fn disconnect_account(&self, provider_id: &str) -> Result<(), CoreError> {
+        self.auth.disconnect_account(provider_id).await
+    }
+
+    pub async fn sync_provider(
+        &self,
+        provider_id: &str,
+        trigger_kind: &str,
+    ) -> Result<SyncProviderResult, CoreError> {
+        let token = CancellationToken::new();
+        {
+            let mut slot = self.active_sync_cancel.lock().await;
+            if let Some(prev) = slot.replace(token.clone()) {
+                prev.cancel();
+            }
+        }
+        let result = self
+            .sync_manager
+            .sync_provider(provider_id, trigger_kind, token)
+            .await;
+        let mut slot = self.active_sync_cancel.lock().await;
+        *slot = None;
+        result
+    }
+
+    pub async fn sync_all_accounts(&self, trigger_kind: &str) -> Result<SyncSummary, CoreError> {
+        let token = CancellationToken::new();
+        {
+            let mut slot = self.active_sync_cancel.lock().await;
+            if let Some(prev) = slot.replace(token.clone()) {
+                prev.cancel();
+            }
+        }
+        let result = self
+            .sync_manager
+            .sync_all_connected(trigger_kind, token)
+            .await;
+        let mut slot = self.active_sync_cancel.lock().await;
+        *slot = None;
+        result
+    }
+
+    pub async fn cancel_sync(&self) {
+        let slot = self.active_sync_cancel.lock().await;
+        if let Some(ref token) = *slot {
+            token.cancel();
+        }
+    }
+
+    pub async fn list_recent_sync_runs(&self, limit: i64) -> Result<Vec<SyncRunView>, CoreError> {
+        self.sync_manager.list_recent_sync_runs(limit).await
     }
 }
 

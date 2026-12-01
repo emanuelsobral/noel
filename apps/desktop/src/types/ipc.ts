@@ -365,6 +365,93 @@ export interface ProviderCapability {
   notes: string | null;
 }
 
+export type AuthStatus =
+  | { state: 'not_required' }
+  | { state: 'disconnected' }
+  | { state: 'connected'; account_label: string }
+  | { state: 'expired' }
+  | { state: 'error'; message: string };
+
+export type AuthMethod = 'oauth2_pkce' | 'openid' | 'api_key';
+export type AccountConnectionStatus = 'connected' | 'expired' | 'error' | 'disconnected';
+export type SyncRunStatus =
+  | 'running'
+  | 'completed'
+  | 'partial'
+  | 'rate_limited'
+  | 'cancelled'
+  | 'failed';
+
+export interface AccountView {
+  id: string;
+  provider_id: string;
+  external_account_id: string;
+  display_name: string;
+  avatar_url: string | null;
+  auth_method: AuthMethod;
+  status: AccountConnectionStatus;
+  scopes: string[];
+  expires_at: string | null;
+  last_synced_at: string | null;
+  last_error: string | null;
+  storage_backend: string;
+}
+
+export interface OAuthStartResult {
+  provider_id: string;
+  authorize_url: string;
+  redirect_hint: string;
+  uses_loopback: boolean;
+  expires_in_seconds: number;
+}
+
+export interface SyncProviderResult {
+  provider_id: string;
+  status: SyncRunStatus;
+  items_synced: number;
+  items_added: number;
+  items_updated: number;
+  attempts: number;
+  duration_ms: number;
+  warning: string | null;
+  error: string | null;
+}
+
+export interface SyncSummary {
+  run_id: string;
+  status: SyncRunStatus;
+  total_synced: number;
+  total_added: number;
+  duration_ms: number;
+  providers: SyncProviderResult[];
+}
+
+export interface SyncRunView {
+  id: string;
+  provider_id: string;
+  account_id: string | null;
+  trigger_kind: string;
+  status: SyncRunStatus;
+  items_synced: number;
+  items_added: number;
+  items_updated: number;
+  attempts: number;
+  duration_ms: number | null;
+  warning: string | null;
+  error_message: string | null;
+  started_at: string;
+  finished_at: string | null;
+}
+
+export interface SyncProgressEvent {
+  run_id: string;
+  provider_id: string;
+  stage: string;
+  attempt: number;
+  message: string;
+  done: boolean;
+}
+
 export interface ProviderStatusView {
   id: string;
   display_name: string;
@@ -377,6 +464,7 @@ export interface ProviderStatusView {
   client_exe_path: string | null;
   client_version: string | null;
   detection_source: string | null;
+  auth_status?: AuthStatus;
   installed_games_count: number;
   total_games_count: number;
   last_detected_at: string | null;

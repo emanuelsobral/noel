@@ -3,6 +3,7 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { open } from '@tauri-apps/plugin-dialog';
 
 import type {
+  AccountView,
   ArtworkKind,
   BatchArtworkProgressEvent,
   BatchArtworkSummary,
@@ -18,6 +19,7 @@ import type {
   LaunchStatusEvent,
   LibraryFilter,
   ManualGameInput,
+  OAuthStartResult,
   ProviderStatusView,
   SteamGridDbAsset,
   SteamGridDbGame,
@@ -25,6 +27,10 @@ import type {
   SteamWebApiStatus,
   SteamWebApiSyncSummary,
   StorageOverview,
+  SyncProgressEvent,
+  SyncProviderResult,
+  SyncRunView,
+  SyncSummary,
   UpdateGameUserData,
 } from '../types/ipc';
 
@@ -193,6 +199,30 @@ export const nexusApi = {
 
   cancelBatchArtwork: (): Promise<void> => invoke<void>('cancel_batch_artwork'),
 
+  listAccounts: (): Promise<AccountView[]> => invoke<AccountView[]>('list_accounts'),
+
+  connectSteamOpenId: (): Promise<AccountView> => invoke<AccountView>('connect_steam_openid'),
+
+  startGogOAuth: (): Promise<OAuthStartResult> => invoke<OAuthStartResult>('start_gog_oauth'),
+
+  completeGogOAuth: (codeOrUrl: string): Promise<AccountView> =>
+    invoke<AccountView>('complete_gog_oauth', { codeOrUrl }),
+
+  cancelPendingAuth: (): Promise<void> => invoke<void>('cancel_pending_auth'),
+
+  disconnectAccount: (providerId: string): Promise<void> =>
+    invoke<void>('disconnect_account', { providerId }),
+
+  syncProvider: (providerId: string): Promise<SyncProviderResult> =>
+    invoke<SyncProviderResult>('sync_provider', { providerId }),
+
+  syncAllAccounts: (): Promise<SyncSummary> => invoke<SyncSummary>('sync_all_accounts'),
+
+  cancelSync: (): Promise<void> => invoke<void>('cancel_sync'),
+
+  listRecentSyncRuns: (limit = 20): Promise<SyncRunView[]> =>
+    invoke<SyncRunView[]>('list_recent_sync_runs', { limit }),
+
   pickExecutableFile: async (): Promise<string | null> => {
     const selected = await open({
       multiple: false,
@@ -229,4 +259,10 @@ export const nexusApi = {
 
   onBatchArtworkProgress: (cb: (event: BatchArtworkProgressEvent) => void): Promise<UnlistenFn> =>
     listen<BatchArtworkProgressEvent>('nexus://batch-artwork-progress', (e) => cb(e.payload)),
+
+  onSyncProgress: (cb: (event: SyncProgressEvent) => void): Promise<UnlistenFn> =>
+    listen<SyncProgressEvent>('nexus://sync-progress', (e) => cb(e.payload)),
+
+  onSyncCompleted: (cb: (summary: SyncSummary) => void): Promise<UnlistenFn> =>
+    listen<SyncSummary>('nexus://sync-completed', (e) => cb(e.payload)),
 };

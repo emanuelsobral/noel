@@ -4,6 +4,22 @@ Todas as alterações relevantes do **NEXUS Gaming Hub** serão registradas nest
 
 ---
 
+## [0.8.0-phase3] — 2026-12-01
+
+### Adicionado (Fase 3 — Contas Conectadas, OAuth 2.0 + PKCE e Sync Manager)
+- **Migration SQLite `0003_phase3_accounts_and_sync.sql` + Domínio (`nexus-domain/src/auth.rs`):** tabelas `accounts` (armazenando apenas `credential_ref` opaco, zero segredos no banco) e `sync_runs` (histórico auditável de execuções do Sync Manager); reflexo dinâmico dos 5 estados ortogonais em `ProviderStatusView.auth_status`.
+- **Motor OAuth 2.0 + PKCE (`S256` RFC 7636), Steam OpenID 2.0 e Cofre Windows Credential Manager (`crates/nexus-core/src/auth.rs`):**
+  - Geração criptográfica PKCE `S256` (validada com vetor oficial RFC 7636 Apêndice B) e `state` CSRF.
+  - Servidor de callback loopback efêmero (`127.0.0.1:0`) com validação estrita de rota `/callback`, `state`, timeout, cancelamento e resposta HTML com CSP `default-src 'none'`.
+  - **Steam OpenID 2.0:** login no navegador padrão + verificação server-to-server (`check_authentication` → `is_valid:true`) + extração de `SteamID64` + resolução de persona/avatar quando Steam Web API estiver configurada.
+  - **GOG OAuth 2.0 + PKCE:** autorização no navegador padrão, troca de `authorization_code`, renovação automática de `refresh_token` e armazenamento exclusivo no Windows Credential Manager (`com.nexus.gaminghub.gog`).
+  - Desconexão segura removendo conta do SQLite e credenciais do Windows Credential Manager sem perder jogos nem notas/favoritos.
+- **Sync Manager (`crates/nexus-core/src/sync.rs`):** orquestrador com concorrência global limitada (`Semaphore(3)`), trava por provedor, backoff exponencial com jitter e respeito a `Retry-After` (HTTP `429`/`5xx`), parada imediata em `401`/`403` (marcando conta como `expired`), cancelamento limpo via `CancellationToken`, sincronização unificada Steam Web API + GOG OAuth + descoberta local e emissão de eventos `nexus://sync-progress` / `nexus://sync-completed`.
+- **Central de Integrações Completa (`apps/desktop/src/pages/IntegrationsPage.tsx` + `src-tauri/src/lib.rs`):** 10 novos comandos IPC tipados, seção dedicada de contas conectadas (Steam OpenID/Web API e GOG OAuth), selos de 5 estados em cada provedor, ação **Sincronizar contas** e tabela de histórico recente do Sync Manager.
+- **Validação (2026-12-01):** `cargo fmt --check`, `cargo clippy -- -D warnings`, `54/54` testes Rust, `biome check` (`28` arquivos, 0 warnings), `tsc --noEmit`, `2/2` Vitest e `vite build` aprovados.
+
+---
+
 ## [0.7.1-phase2f] — 2026-12-01
 
 ### Melhorado (Xbox / Microsoft Store — Separação Adquiridos vs Histórico Game Pass)
