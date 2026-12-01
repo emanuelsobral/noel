@@ -89,19 +89,26 @@ impl NexusCore {
             .await;
 
         // Auto-populate first SteamGridDB artwork for Hydra & GameWave games that lack local covers
+        // and cache official Amazon covers asynchronously in the background
         // (skipped during offline unit/integration test runs via trigger_kind check)
         if result.is_ok()
             && !token.is_cancelled()
             && !trigger_kind.starts_with("real_validation")
             && trigger_kind != "test"
         {
-            for target_provider in ["hydra", "gamewave", "amazon"] {
+            for target_provider in ["hydra", "gamewave"] {
                 if provider_filter.is_none() || provider_filter == Some(target_provider) {
                     let _ = self
                         .artwork
                         .auto_fill_provider_missing_artwork(target_provider, &token)
                         .await;
                 }
+            }
+            if provider_filter.is_none() || provider_filter == Some("amazon") {
+                let art = self.artwork.clone();
+                tokio::spawn(async move {
+                    let _ = art.auto_fill_amazon_official_covers().await;
+                });
             }
         }
 

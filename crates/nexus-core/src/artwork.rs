@@ -6,7 +6,7 @@ use nexus_database::NexusDatabase;
 use nexus_domain::{
     ArtworkKind, BatchArtworkProgressEvent, BatchArtworkSummary, GameDetail, MAX_ARTWORK_BYTES,
     SteamGridDbAsset, SteamGridDbGame, SteamGridDbStatus, detect_valid_image_extension,
-    validate_steamgriddb_asset_url,
+    validate_amazon_artwork_url, validate_steamgriddb_asset_url,
 };
 use reqwest::Client;
 use serde::Deserialize;
@@ -64,6 +64,7 @@ struct RawSgdbAsset {
     author: Option<RawSgdbAuthor>,
 }
 
+#[derive(Clone)]
 pub struct ArtworkService {
     db: NexusDatabase,
     paths: NexusPaths,
@@ -828,6 +829,115 @@ impl ArtworkService {
             tokio::time::sleep(Duration::from_millis(150)).await;
         }
 
+        updated
+    }
+
+    /// Background helper that caches official Amazon Games covers (`m.media-amazon.com`) from
+    /// `source_metadata_json.amazon_icon_url` into `%LOCALAPPDATA%\NEXUS\cache\covers\` without
+    /// requiring any API key and without overwriting existing or user-locked artwork.
+    pub async fn auto_fill_amazon_official_covers(&self) -> usize {
+        let Ok(cards) = self
+            .db
+            .list_games(&nexus_domain::LibraryFilter {
+                provider_id: Some("amazon".into()),
+                include_hidden: true,
+                ..Default::default()
+            })
+            .await
+        else {
+            return 0;
+        };
+
+        let missing_ids: Vec<Uuid> = cards
+            .into_iter()
+            .filter(|c| c.cover_cache_path.is_none())
+            .map(|c| c.id)
+            .collect();
+
+        if missing_ids.is_empty() {
+            return 0;
+        }
+
+        let semaphore = Arc::new(tokio::sync::Semaphore::new(6));
+        let mut handles = Vec::with_capacity(missing_ids.len());
+
+        for game_id in missing_ids {
+            let sem = Arc::clone(&semaphore);
+            let svc = self.clone();
+            handles.push(tokio::spawn(async move {
+                let Ok(_permit) = sem.acquire().await else {
+                    return false;
+                };
+                let Ok(detail) = svc.db.get_game_detail(game_id).await else {
+                    return false;
+                };
+                if detail.cover_cache_path.is_some()
+                    || detail.locked_fields.iter().any(|f| f == "cover_cache_path")
+                {
+                    return false;
+                }
+                let raw_url = svc
+                    .db
+                    .get_provider_metadata_json(game_id, "amazon")
+                    .await
+                    .ok()
+                    .flatten()
+                    .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+                    .and_then(|v| {
+                        v.get("amazon_icon_url")
+                            .and_then(|u| u.as_str())
+                            .map(str::to_string)
+                    });
+                let Some(url) = raw_url else {
+                    return false;
+                };
+                let Ok(validated_url) = validate_amazon_artwork_url(&url) else {
+                    return false;
+                };
+                let Ok(Ok(resp)) = tokio::time::timeout(
+                    Duration::from_secs(12),
+                    svc.http.get(&validated_url).send(),
+                )
+                .await
+                else {
+                    return false;
+                };
+                if !resp.status().is_success() {
+                    return false;
+                }
+                if let Some(len) = resp.content_length()
+                    && len > MAX_ARTWORK_BYTES_U64
+                {
+                    return false;
+                }
+                let Ok(Ok(bytes)) =
+                    tokio::time::timeout(Duration::from_secs(15), resp.bytes()).await
+                else {
+                    return false;
+                };
+                let Ok(dest) = svc.save_validated_bytes(game_id, ArtworkKind::Cover, &bytes) else {
+                    return false;
+                };
+                let dest_str = dest.to_string_lossy().to_string();
+                svc.db
+                    .set_game_artwork(game_id, ArtworkKind::Cover, Some(&dest_str), false)
+                    .await
+                    .is_ok()
+            }));
+        }
+
+        let mut updated = 0usize;
+        for h in handles {
+            if h.await.unwrap_or(false) {
+                updated += 1;
+            }
+        }
+        if updated > 0 {
+            info!(
+                updated,
+                "Capas oficiais da Amazon Games cacheadas localmente em segundo plano"
+            );
+        }
         updated
     }
 

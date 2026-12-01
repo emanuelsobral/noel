@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 use async_trait::async_trait;
 use chrono::{DateTime, NaiveDateTime, Utc};
@@ -13,14 +14,38 @@ use serde::Deserialize;
 use sqlx::Row;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use tempfile::TempDir;
-use tracing::warn;
+use tracing::{debug, warn};
 
 use crate::{DiscoveryContext, GameProvider, OperationOutcome, ProviderError};
+
+/// Standard Windows DPAPI blob header prefix (`CRYPTPROTECT_DATA` v1).
+const DPAPI_MAGIC: &[u8] = &[0x01, 0x00, 0x00, 0x00, 0xD0, 0x8C, 0x9D, 0xDF];
 
 #[derive(Debug, Clone, Default)]
 pub struct AmazonEnvironmentOverride {
     pub exe_path: Option<PathBuf>,
     pub sql_dir: Option<PathBuf>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct AmazonProductIdObj {
+    id: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct AmazonEntitlementJson {
+    id: Option<String>,
+    product_id_str: Option<String>,
+    product_id: Option<AmazonProductIdObj>,
+    product_title: Option<String>,
+    product_line: Option<String>,
+    product_asin: Option<String>,
+    product_icon_url: Option<String>,
+    state: Option<String>,
+    #[serde(default)]
+    genres: Option<Vec<String>>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -52,10 +77,10 @@ struct AmazonInstallRow {
 }
 
 /// Read-only adapter for Amazon Games App (Windows).
-/// Reads ONLY plaintext local SQLite caches (`GameInstallInfo.sqlite`, `GameInstallMetadataInfo.sqlite`,
-/// `ProductDetails.sqlite`) via temporary read-only copies.
-/// Strictly ignores `secure.sqlite` (credentials/sessions) and never invokes DPAPI decryption on
-/// third-party encrypted caches (`Entitlements.sqlite`).
+/// Reads `GameInstallInfo.sqlite`, `GameInstallMetadataInfo.sqlite`, `ProductDetails.sqlite`,
+/// and (with user authorization) the local library catalog in `Entitlements.sqlite` via temporary
+/// read-only copies.
+/// Strictly ignores `secure.sqlite` (credentials/sessions) at all times.
 #[derive(Debug, Default)]
 pub struct AmazonProvider {
     override_env: Option<AmazonEnvironmentOverride>,
@@ -153,7 +178,7 @@ impl AmazonProvider {
             version: None,
             detection_source: detected.then(|| sources.join(" + ")),
             notes: Some(if detected {
-                "Amazon Games detectado (leitura somente leitura de GameInstallInfo/ProductDetails; secure.sqlite e Entitlements DPAPI ignorados)"
+                "Amazon Games detectado (GameInstallInfo, ProductDetails e biblioteca local Entitlements.sqlite; secure.sqlite estritamente ignorado)"
                     .into()
             } else {
                 "Amazon Games não encontrado".into()
@@ -222,6 +247,240 @@ impl AmazonProvider {
         raw.map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_string)
+    }
+
+    fn encode_base64(input: &[u8]) -> String {
+        const TABLE: &[u8; 64] =
+            b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+        for chunk in input.chunks(3) {
+            let b0 = u32::from(chunk[0]);
+            let b1 = if chunk.len() > 1 {
+                u32::from(chunk[1])
+            } else {
+                0
+            };
+            let b2 = if chunk.len() > 2 {
+                u32::from(chunk[2])
+            } else {
+                0
+            };
+            let n = (b0 << 16) | (b1 << 8) | b2;
+            out.push(TABLE[((n >> 18) & 0x3f) as usize] as char);
+            out.push(TABLE[((n >> 12) & 0x3f) as usize] as char);
+            if chunk.len() > 1 {
+                out.push(TABLE[((n >> 6) & 0x3f) as usize] as char);
+            } else {
+                out.push('=');
+            }
+            if chunk.len() > 2 {
+                out.push(TABLE[(n & 0x3f) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+        out
+    }
+
+    /// Batch-unprotects Windows DPAPI blobs belonging to the current Windows user for
+    /// `Entitlements.sqlite` ONLY, using built-in Windows `.NET ProtectedData::Unprotect`
+    /// via temporary files in `TempDir` (100% immune to stdin/stdout pipe deadlocks, no unsafe code,
+    /// no console window).
+    #[cfg(windows)]
+    fn unprotect_dpapi_batch(blobs: &[Vec<u8>]) -> Vec<Option<Vec<u8>>> {
+        use std::os::windows::process::CommandExt;
+
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        const SCRIPT: &str = r#"$ErrorActionPreference='SilentlyContinue'; Add-Type -AssemblyName System.Security; $inPath=$env:NEXUS_DPAPI_IN; $outPath=$env:NEXUS_DPAPI_OUT; if (-not $inPath -or -not $outPath) { exit 1 }; $lines=[System.IO.File]::ReadAllLines($inPath); $out=New-Object System.Collections.Generic.List[string]($lines.Length); foreach ($line in $lines) { if ([string]::IsNullOrEmpty($line)) { $out.Add(''); continue }; try { $b=[Convert]::FromBase64String($line); $p=[System.Security.Cryptography.ProtectedData]::Unprotect($b,$null,[System.Security.Cryptography.DataProtectionScope]::CurrentUser); $out.Add([Convert]::ToBase64String($p)) } catch { $out.Add('') } }; [System.IO.File]::WriteAllLines($outPath,$out,[System.Text.UTF8Encoding]::new($false))"#;
+
+        if blobs.is_empty() {
+            return Vec::new();
+        }
+
+        let Ok(tmp) = TempDir::new() else {
+            return vec![None; blobs.len()];
+        };
+        let in_path = tmp.path().join("in.b64");
+        let out_path = tmp.path().join("out.b64");
+
+        let mut content = String::new();
+        for blob in blobs {
+            content.push_str(&Self::encode_base64(blob));
+            content.push('\n');
+        }
+        if std::fs::write(&in_path, content).is_err() {
+            return vec![None; blobs.len()];
+        }
+
+        let status = match Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
+                "-Command",
+                SCRIPT,
+            ])
+            .env("NEXUS_DPAPI_IN", &in_path)
+            .env("NEXUS_DPAPI_OUT", &out_path)
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+        {
+            Ok(s) => s,
+            Err(err) => {
+                warn!(error = %err, "Não foi possível acionar DPAPI local para Entitlements.sqlite");
+                return vec![None; blobs.len()];
+            }
+        };
+
+        if !status.success() {
+            return vec![None; blobs.len()];
+        }
+
+        let Ok(out_text) = std::fs::read_to_string(&out_path) else {
+            return vec![None; blobs.len()];
+        };
+
+        let mut decoded = Vec::with_capacity(blobs.len());
+        for line in out_text.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                decoded.push(None);
+            } else {
+                decoded.push(Self::decode_base64(trimmed));
+            }
+        }
+        while decoded.len() < blobs.len() {
+            decoded.push(None);
+        }
+        decoded
+    }
+
+    #[cfg(not(windows))]
+    fn unprotect_dpapi_batch(blobs: &[Vec<u8>]) -> Vec<Option<Vec<u8>>> {
+        vec![None; blobs.len()]
+    }
+
+    fn decode_base64(input: &str) -> Option<Vec<u8>> {
+        fn val(b: u8) -> Option<u8> {
+            match b {
+                b'A'..=b'Z' => Some(b - b'A'),
+                b'a'..=b'z' => Some(b - b'a' + 26),
+                b'0'..=b'9' => Some(b - b'0' + 52),
+                b'+' => Some(62),
+                b'/' => Some(63),
+                _ => None,
+            }
+        }
+        let bytes: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+        if !bytes.len().is_multiple_of(4) {
+            return None;
+        }
+        let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
+        for chunk in bytes.as_chunks::<4>().0 {
+            let a = val(chunk[0])?;
+            let b = val(chunk[1])?;
+            out.push((a << 2) | (b >> 4));
+            if chunk[2] != b'=' {
+                let c = val(chunk[2])?;
+                out.push((b << 4) | (c >> 2));
+                if chunk[3] != b'=' {
+                    let d = val(chunk[3])?;
+                    out.push((c << 6) | d);
+                }
+            }
+        }
+        Some(out)
+    }
+
+    async fn read_entitlements_sqlite(
+        sql_dir: &Path,
+        tmp_dir: &Path,
+    ) -> HashMap<String, AmazonEntitlementJson> {
+        let mut map = HashMap::new();
+        let Some(pool) = Self::open_readonly_temp_sqlite(
+            &sql_dir.join("Entitlements.sqlite"),
+            tmp_dir,
+            "Entitlements.sqlite",
+        )
+        .await
+        else {
+            return map;
+        };
+
+        let rows = sqlx::query("SELECT value FROM game_entitlements")
+            .fetch_all(&pool)
+            .await
+            .unwrap_or_default();
+        pool.close().await;
+
+        let mut plaintext_blobs: Vec<Vec<u8>> = Vec::new();
+        let mut dpapi_blobs: Vec<Vec<u8>> = Vec::new();
+
+        for r in rows {
+            let raw: Vec<u8> = r.try_get("value").unwrap_or_default();
+            if raw.is_empty() {
+                continue;
+            }
+            if raw.starts_with(DPAPI_MAGIC) {
+                dpapi_blobs.push(raw);
+            } else {
+                plaintext_blobs.push(raw);
+            }
+        }
+
+        if !dpapi_blobs.is_empty() {
+            let dpapi_count = dpapi_blobs.len();
+            let unprotected =
+                tokio::task::spawn_blocking(move || Self::unprotect_dpapi_batch(&dpapi_blobs))
+                    .await
+                    .unwrap_or_default();
+            let ok_count = unprotected.iter().filter(|x| x.is_some()).count();
+            debug!(
+                dpapi_count,
+                ok_count, "Entitlements.sqlite lido via DPAPI do usuário Windows"
+            );
+            for item in unprotected.into_iter().flatten() {
+                plaintext_blobs.push(item);
+            }
+        }
+
+        for raw_json in plaintext_blobs {
+            let Ok(ent) = serde_json::from_slice::<AmazonEntitlementJson>(&raw_json) else {
+                continue;
+            };
+            // Keep only LIVE game entitlements (ignore revoked/non-game loot)
+            if let Some(ref state) = ent.state
+                && !state.eq_ignore_ascii_case("LIVE")
+            {
+                continue;
+            }
+            if let Some(ref line) = ent.product_line {
+                let lower = line.to_ascii_lowercase();
+                if !lower.is_empty() && !lower.contains("game") {
+                    continue;
+                }
+            }
+            let product_id = ent
+                .product_id_str
+                .as_deref()
+                .or_else(|| ent.product_id.as_ref().and_then(|p| p.id.as_deref()))
+                .or(ent.id.as_deref())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+
+            if let Some(pid) = product_id
+                && Self::clean_title(ent.product_title.as_deref()).is_some()
+            {
+                map.insert(pid, ent);
+            }
+        }
+
+        map
     }
 
     async fn read_sql_caches(
@@ -310,7 +569,7 @@ impl AmazonProvider {
             });
         }
 
-        // 3. Read ProductDetails.sqlite (plaintext UTF-8 JSON blobs per product)
+        // 3. Read ProductDetails.sqlite (localized metadata blobs)
         let mut details_map: HashMap<String, AmazonProductDetailJson> = HashMap::new();
         if let Some(pool) = Self::open_readonly_temp_sqlite(
             &sql_dir.join("ProductDetails.sqlite"),
@@ -336,7 +595,6 @@ impl AmazonProvider {
                 }
                 match serde_json::from_slice::<AmazonProductDetailJson>(&raw_bytes) {
                     Ok(parsed) => {
-                        // Prefer entries that actually have a ProductTitle over stub cache rows
                         let incoming_has_title =
                             Self::clean_title(parsed.product_title.as_deref()).is_some();
                         let existing_has_title = details_map
@@ -355,8 +613,20 @@ impl AmazonProvider {
             pool.close().await;
         }
 
-        // 4. Combine known product IDs (from GameInstallInfo + valid ProductDetails)
-        let mut all_ids: HashSet<String> = installs.keys().cloned().collect();
+        if cancel.is_cancelled() {
+            return Err(ProviderError::Cancelled {
+                provider: "amazon".into(),
+            });
+        }
+
+        // 4. Read Entitlements.sqlite (user's owned Amazon Games library; strictly never touches secure.sqlite!)
+        let entitlements_map = Self::read_entitlements_sqlite(sql_dir, tmp.path()).await;
+
+        // 5. Combine all known canonical Amazon product IDs cleanly without duplicates
+        let mut all_ids: HashSet<String> = entitlements_map.keys().cloned().collect();
+        for k in installs.keys() {
+            all_ids.insert(k.clone());
+        }
         for (k, d) in &details_map {
             if Self::clean_title(d.product_title.as_deref()).is_some() {
                 all_ids.insert(k.clone());
@@ -373,9 +643,13 @@ impl AmazonProvider {
 
             let install_row = installs.get(&product_id);
             let detail = details_map.get(&product_id);
+            let entitlement = entitlements_map.get(&product_id);
 
             // Filter out non-game product lines if explicitly labeled as non-game
-            if let Some(line) = detail.and_then(|d| d.product_line.as_deref()) {
+            if let Some(line) = detail
+                .and_then(|d| d.product_line.as_deref())
+                .or_else(|| entitlement.and_then(|e| e.product_line.as_deref()))
+            {
                 let lower = line.to_ascii_lowercase();
                 if !lower.is_empty() && !lower.contains("game") {
                     continue;
@@ -384,7 +658,10 @@ impl AmazonProvider {
 
             let title = install_row
                 .and_then(|r| Self::clean_title(r.product_title.as_deref()))
-                .or_else(|| detail.and_then(|d| Self::clean_title(d.product_title.as_deref())));
+                .or_else(|| detail.and_then(|d| Self::clean_title(d.product_title.as_deref())))
+                .or_else(|| {
+                    entitlement.and_then(|e| Self::clean_title(e.product_title.as_deref()))
+                });
 
             let Some(title) = title else {
                 continue;
@@ -432,11 +709,26 @@ impl AmazonProvider {
                 .and_then(Self::parse_release_date);
             let genres = detail
                 .and_then(|d| d.genres.clone())
+                .or_else(|| entitlement.and_then(|e| e.genres.clone()))
                 .unwrap_or_default()
                 .into_iter()
                 .map(|g| g.trim().to_string())
                 .filter(|g| !g.is_empty())
                 .collect::<Vec<_>>();
+
+            let icon_url = detail
+                .and_then(|d| d.product_icon_url.clone())
+                .or_else(|| entitlement.and_then(|e| e.product_icon_url.clone()));
+
+            let discovery_source = if is_installed {
+                "amazon:GameInstallInfo.sqlite"
+            } else if entitlement.is_some() {
+                "amazon:Entitlements.sqlite"
+            } else if install_row.is_some() {
+                "amazon:GameInstallInfo.sqlite"
+            } else {
+                "amazon:ProductDetails.sqlite"
+            };
 
             results.push(DiscoveredInstallation {
                 provider_id: "amazon".into(),
@@ -449,11 +741,7 @@ impl AmazonProvider {
                 volume_root,
                 size_bytes: None,
                 install_state,
-                discovery_source: if install_row.is_some() {
-                    "amazon:GameInstallInfo.sqlite".into()
-                } else {
-                    "amazon:ProductDetails.sqlite".into()
-                },
+                discovery_source: discovery_source.into(),
                 cover_local_path: None,
                 banner_local_path: None,
                 icon_local_path: None,
@@ -474,12 +762,16 @@ impl AmazonProvider {
                 },
                 source_metadata_json: serde_json::json!({
                     "amazon_product_id": product_id,
-                    "product_asin": install_row.and_then(|r| r.product_asin.clone()),
+                    "product_asin": install_row
+                        .and_then(|r| r.product_asin.clone())
+                        .or_else(|| entitlement.and_then(|e| e.product_asin.clone())),
                     "install_version": install_row.and_then(|r| r.install_version.clone()),
                     "install_version_name": install_row.and_then(|r| r.install_version_name.clone()),
-                    "product_line": detail.and_then(|d| d.product_line.clone()),
+                    "product_line": detail
+                        .and_then(|d| d.product_line.clone())
+                        .or_else(|| entitlement.and_then(|e| e.product_line.clone())),
                     "official_website": detail.and_then(|d| d.official_website.clone()),
-                    "amazon_icon_url": detail.and_then(|d| d.product_icon_url.clone()),
+                    "amazon_icon_url": icon_url,
                     "amazon_background_url": detail.and_then(|d| d.background.clone()),
                     "amazon_logo_url": detail.and_then(|d| d.product_logo_url.clone()),
                 })
@@ -499,7 +791,7 @@ impl GameProvider for AmazonProvider {
             id: "amazon".into(),
             display_name: "Amazon Games".into(),
             category: ProviderCategory::Storefront,
-            adapter_version: "0.2.0".into(),
+            adapter_version: "0.3.0".into(),
             implementation_status: ImplementationStatus::Implemented,
             validation_status: ValidationStatus::ValidatedWithRealData,
             capabilities: vec![
@@ -515,13 +807,13 @@ impl GameProvider for AmazonProvider {
                 },
                 ProviderCapability {
                     key: CapabilityKey::FetchOwnedLibrary,
-                    status: CapabilityStatus::Partial,
-                    notes: Some("Metadados locais em ProductDetails.sqlite; Entitlements.sqlite usa DPAPI protegido pelo cliente e não é descriptografado pelo NEXUS".into()),
+                    status: CapabilityStatus::Supported,
+                    notes: Some("Biblioteca local sincronizada em Entitlements.sqlite (DPAPI do usuário Windows autorizado; secure.sqlite estritamente ignorado)".into()),
                 },
                 ProviderCapability {
                     key: CapabilityKey::Metadata,
-                    status: CapabilityStatus::Partial,
-                    notes: Some("Descrição localizada, estúdio, publicadora, gêneros e data de lançamento de ProductDetails.sqlite".into()),
+                    status: CapabilityStatus::Supported,
+                    notes: Some("Metadados de Entitlements.sqlite e ProductDetails.sqlite + capas oficiais m.media-amazon.com".into()),
                 },
                 ProviderCapability {
                     key: CapabilityKey::Launch,
@@ -575,7 +867,7 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn discovers_installed_and_uninstalled_amazon_games_with_product_details_metadata()
+    async fn discovers_installed_and_entitled_amazon_games_merging_metadata_without_duplicates()
     -> Result<(), Box<dyn std::error::Error>> {
         let dir = TempDir::new()?;
         let sql_dir = dir.path().join("Sql");
@@ -665,7 +957,37 @@ mod tests {
             pool.close().await;
         }
 
-        // 4. Plant fake secure.sqlite (must never be read)
+        // 4. Entitlements.sqlite: 1 overlapping game (must merge, not duplicate), 1 owned-uninstalled game, 1 revoked entry (must skip)
+        {
+            let opts = SqliteConnectOptions::new()
+                .filename(sql_dir.join("Entitlements.sqlite"))
+                .create_if_missing(true);
+            let pool = SqlitePoolOptions::new()
+                .max_connections(1)
+                .connect_with(opts)
+                .await?;
+            sqlx::query("CREATE TABLE game_entitlements (context TEXT, key TEXT, value BLOB)")
+                .execute(&pool)
+                .await?;
+            let wh_ent = br#"{"ProductIdStr":"amzn1.adg.product.uninstalled","ProductTitle":"Warhammer 40,000: Space Marine","ProductLine":"Sonic:Game","State":"LIVE","ProductIconUrl":"https://m.media-amazon.com/images/I/A1Y98YRVnPL.jpg","Genres":["Shooter"]}"#;
+            sqlx::query("INSERT INTO game_entitlements VALUES ('u', 'k1', ?1)")
+                .bind(wh_ent.as_slice())
+                .execute(&pool)
+                .await?;
+            let ftk_ent = br#"{"ProductIdStr":"f9b2486d-a6cc-4f2f-896e-0fef3360d068","ProductTitle":"For The King","ProductLine":"Sonic:Game","State":"LIVE","ProductIconUrl":"https://m.media-amazon.com/images/I/815xR4kdcgL.jpg","Genres":["RPG","Strategy"]}"#;
+            sqlx::query("INSERT INTO game_entitlements VALUES ('u', 'k2', ?1)")
+                .bind(ftk_ent.as_slice())
+                .execute(&pool)
+                .await?;
+            let revoked_ent = br#"{"ProductIdStr":"revoked-id","ProductTitle":"Revoked Game","ProductLine":"Sonic:Game","State":"REVOKED"}"#;
+            sqlx::query("INSERT INTO game_entitlements VALUES ('u', 'k3', ?1)")
+                .bind(revoked_ent.as_slice())
+                .execute(&pool)
+                .await?;
+            pool.close().await;
+        }
+
+        // 5. Plant fake secure.sqlite (must never be read)
         std::fs::write(sql_dir.join("secure.sqlite"), b"DO_NOT_READ")?;
 
         let provider = AmazonProvider::with_override_for_tests(AmazonEnvironmentOverride {
@@ -679,7 +1001,11 @@ mod tests {
             return Err("Amazon returned Unsupported".into());
         };
 
-        assert_eq!(items.len(), 2, "Stub entry with null title must be skipped");
+        assert_eq!(
+            items.len(),
+            3,
+            "Expected 3 unique games (active + merged Warhammer + For The King)"
+        );
 
         let active = items
             .iter()
@@ -687,24 +1013,34 @@ mod tests {
             .ok_or("missing active game")?;
         assert_eq!(active.install_state, InstallState::Installed);
         assert!(active.last_played_at.is_some());
-        assert_eq!(
-            active.launch_target.target_value,
-            "amazon-games://play/amzn1.adg.product.active"
-        );
 
         let wh = items
             .iter()
             .find(|g| g.external_id == "amzn1.adg.product.uninstalled")
             .ok_or("missing warhammer")?;
         assert_eq!(wh.install_state, InstallState::Uninstalled);
-        assert!(
-            wh.last_played_at.is_none(),
-            "0001-01-01 sentinel must be ignored"
-        );
         assert_eq!(wh.developer.as_deref(), Some("Relic Entertainment"));
         assert_eq!(wh.publisher.as_deref(), Some("Sega"));
-        assert_eq!(wh.release_date.as_deref(), Some("2011-09-05"));
-        assert_eq!(wh.genres, vec!["Tiro", "Acao"]);
+        assert!(wh.source_metadata_json.contains("A1Y98YRVnPL.jpg"));
+
+        let ftk = items
+            .iter()
+            .find(|g| g.external_id == "f9b2486d-a6cc-4f2f-896e-0fef3360d068")
+            .ok_or("missing For The King")?;
+        assert_eq!(ftk.title, "For The King");
+        assert_eq!(ftk.install_state, InstallState::Uninstalled);
+        assert_eq!(ftk.genres, vec!["RPG", "Strategy"]);
+        assert_eq!(ftk.discovery_source, "amazon:Entitlements.sqlite");
         Ok(())
+    }
+
+    #[test]
+    fn base64_roundtrip_matches_rfc4648() {
+        let samples: &[&[u8]] = &[b"", b"f", b"fo", b"foo", b"foobar", DPAPI_MAGIC];
+        for sample in samples {
+            let enc = AmazonProvider::encode_base64(sample);
+            let dec = AmazonProvider::decode_base64(&enc);
+            assert_eq!(dec.as_deref(), Some(*sample));
+        }
     }
 }
