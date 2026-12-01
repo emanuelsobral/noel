@@ -996,10 +996,11 @@ async fn sync_emulator_local_trophies(
 async fn scan_local_games_folder(
     state: State<'_, AppState>,
     folder_path: String,
+    include_scripts: Option<bool>,
 ) -> Result<Vec<ScannedLocalGameCandidate>, String> {
     state
         .core
-        .scan_local_games_folder(&folder_path)
+        .scan_local_games_folder(&folder_path, include_scripts.unwrap_or(false))
         .await
         .map_err(|e| e.to_string())
 }

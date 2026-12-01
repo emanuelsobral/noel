@@ -323,8 +323,14 @@ export const nexusApi = {
   syncEmulatorLocalTrophies: (): Promise<AchievementSyncSummary> =>
     invoke<AchievementSyncSummary>('sync_emulator_local_trophies'),
 
-  scanLocalGamesFolder: (folderPath: string): Promise<ScannedLocalGameCandidate[]> =>
-    invoke<ScannedLocalGameCandidate[]>('scan_local_games_folder', { folderPath }),
+  scanLocalGamesFolder: (
+    folderPath: string,
+    includeScripts = false,
+  ): Promise<ScannedLocalGameCandidate[]> =>
+    invoke<ScannedLocalGameCandidate[]>('scan_local_games_folder', {
+      folderPath,
+      includeScripts,
+    }),
 
   importScannedLocalGames: (
     providerId: string,
@@ -356,6 +362,21 @@ export const nexusApi = {
       directory: false,
       title: 'Selecionar executável do jogo',
       filters: [{ name: 'Executáveis Windows', extensions: ['exe', 'lnk'] }],
+    });
+    return typeof selected === 'string' ? selected : null;
+  },
+
+  pickRecompExecutableFile: async (): Promise<string | null> => {
+    const selected = await open({
+      multiple: false,
+      directory: false,
+      title: 'Selecionar executável ou script do Recomp (.exe, .bat, .cmd, .py)',
+      filters: [
+        {
+          name: 'Executáveis e Scripts (.exe, .bat, .cmd, .py, .pyw, .lnk)',
+          extensions: ['exe', 'bat', 'cmd', 'py', 'pyw', 'lnk'],
+        },
+      ],
     });
     return typeof selected === 'string' ? selected : null;
   },

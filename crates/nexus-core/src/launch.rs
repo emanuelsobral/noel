@@ -6,7 +6,8 @@ use chrono::Utc;
 use nexus_database::NexusDatabase;
 use nexus_domain::{
     InstallState, LaunchState, LaunchStatusEvent, LaunchTargetKind, validate_executable_path,
-    validate_external_https_url, validate_launch_args, validate_launcher_uri, validate_winrt_aumid,
+    validate_external_https_url, validate_launch_args, validate_launcher_uri,
+    validate_recomp_launch_path, validate_script_safe_args, validate_winrt_aumid,
 };
 use tracing::info;
 use uuid::Uuid;
@@ -72,15 +73,62 @@ impl ProcessSpawner for WindowsProcessSpawner {
         working_dir: Option<&Path>,
         args: &[String],
     ) -> Result<u32, CoreError> {
-        let mut cmd = Command::new(exe_path);
-        if let Some(wd) = working_dir {
-            cmd.current_dir(wd);
+        let ext = exe_path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_default();
+        let effective_wd = working_dir.or_else(|| exe_path.parent());
+
+        match ext.as_str() {
+            "py" => spawn_with_fallback(
+                &["python", "py"],
+                exe_path,
+                effective_wd,
+                args,
+                "Python não encontrado no PATH do Windows (instale Python 3 para iniciar scripts .py)",
+            ),
+            "pyw" => spawn_with_fallback(
+                &["pythonw", "pyw", "python", "py"],
+                exe_path,
+                effective_wd,
+                args,
+                "Python não encontrado no PATH do Windows (instale Python 3 para iniciar scripts .pyw)",
+            ),
+            "bat" | "cmd" => {
+                let mut cmd = Command::new("cmd.exe");
+                cmd.arg("/C").arg(exe_path).args(args);
+                if let Some(wd) = effective_wd {
+                    cmd.current_dir(wd);
+                }
+                let child = cmd.spawn().map_err(|e| {
+                    CoreError::Launch(format!("falha ao iniciar script .{ext}: {e}"))
+                })?;
+                Ok(child.id())
+            }
+            "lnk" => {
+                let mut cmd = Command::new("explorer.exe");
+                cmd.arg(exe_path);
+                if let Some(wd) = effective_wd {
+                    cmd.current_dir(wd);
+                }
+                let child = cmd
+                    .spawn()
+                    .map_err(|e| CoreError::Launch(format!("falha ao abrir atalho .lnk: {e}")))?;
+                Ok(child.id())
+            }
+            _ => {
+                let mut cmd = Command::new(exe_path);
+                if let Some(wd) = effective_wd {
+                    cmd.current_dir(wd);
+                }
+                cmd.args(args);
+                let child = cmd
+                    .spawn()
+                    .map_err(|e| CoreError::Launch(format!("falha ao iniciar executável: {e}")))?;
+                Ok(child.id())
+            }
         }
-        cmd.args(args);
-        let child = cmd
-            .spawn()
-            .map_err(|e| CoreError::Launch(format!("falha ao iniciar executável: {e}")))?;
-        Ok(child.id())
     }
 
     fn open_folder(&self, dir_path: &Path) -> Result<(), CoreError> {
@@ -90,6 +138,32 @@ impl ProcessSpawner for WindowsProcessSpawner {
             .map_err(|e| CoreError::Launch(format!("falha ao abrir pasta no Explorer: {e}")))?;
         Ok(())
     }
+}
+
+fn spawn_with_fallback(
+    interpreters: &[&str],
+    script_path: &Path,
+    working_dir: Option<&Path>,
+    args: &[String],
+    not_found_msg: &str,
+) -> Result<u32, CoreError> {
+    for bin in interpreters {
+        let mut cmd = Command::new(bin);
+        cmd.arg(script_path).args(args);
+        if let Some(wd) = working_dir {
+            cmd.current_dir(wd);
+        }
+        match cmd.spawn() {
+            Ok(child) => return Ok(child.id()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => {
+                return Err(CoreError::Launch(format!(
+                    "falha ao iniciar script com {bin}: {err}"
+                )));
+            }
+        }
+    }
+    Err(CoreError::Launch(not_found_msg.to_string()))
 }
 
 /// Resolves the user's configured default HTTPS browser executable on Windows via
@@ -293,17 +367,32 @@ impl LaunchEngine {
                 )
             }
             LaunchTargetKind::ValidatedExecutable => {
-                let exe = validate_executable_path(&target.target_value)?;
+                let is_recomp = matches!(installation.provider_id.as_str(), "recomps" | "gamewave");
+                let exe = if is_recomp {
+                    validate_recomp_launch_path(&target.target_value)?
+                } else {
+                    validate_executable_path(&target.target_value)?
+                };
                 if !exe.is_file() {
-                    let msg = format!("Executável não encontrado no disco: {}", exe.display());
+                    let msg = format!(
+                        "Arquivo de inicialização não encontrado no disco: {}",
+                        exe.display()
+                    );
                     self.emit(game_id, inst_id, LaunchState::Failed, &msg, None);
                     return Err(CoreError::Launch(msg));
                 }
-                let args = validate_launch_args(&target.allowed_args)?;
+                let is_shell_script = exe.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+                    e.eq_ignore_ascii_case("bat") || e.eq_ignore_ascii_case("cmd")
+                });
+                let args = if is_shell_script {
+                    validate_script_safe_args(&target.allowed_args)?
+                } else {
+                    validate_launch_args(&target.allowed_args)?
+                };
                 let wd = target.working_dir.as_deref().map(Path::new);
                 let pid = self.spawner.spawn_executable(&exe, wd, &args)?;
                 self.db.mark_game_launched(game_id).await?;
-                info!(game_id = %game_id, pid, "Executável local iniciado com sucesso");
+                info!(game_id = %game_id, pid, "Executável ou script local iniciado com sucesso");
                 self.emit(
                     game_id,
                     inst_id,
@@ -519,6 +608,7 @@ mod tests {
     #[derive(Default)]
     struct MockSpawner {
         uris: Mutex<Vec<String>>,
+        exes: Mutex<Vec<String>>,
     }
 
     impl ProcessSpawner for MockSpawner {
@@ -531,10 +621,13 @@ mod tests {
 
         fn spawn_executable(
             &self,
-            _exe_path: &Path,
+            exe_path: &Path,
             _working_dir: Option<&Path>,
             _args: &[String],
         ) -> Result<u32, CoreError> {
+            if let Ok(mut guard) = self.exes.lock() {
+                guard.push(exe_path.to_string_lossy().to_string());
+            }
             Ok(4242)
         }
 
@@ -628,5 +721,106 @@ mod tests {
             Some("C:\\Browser\\firefox.exe")
         );
         assert_eq!(parse_command_executable("   "), None);
+    }
+
+    #[tokio::test]
+    async fn launches_recomp_py_and_bat_scripts_safely() -> Result<(), Box<dyn std::error::Error>> {
+        let tmp = tempfile::TempDir::new()?;
+        let py_path = tmp.path().join("play.py");
+        let bat_path = tmp.path().join("launch.bat");
+        std::fs::write(&py_path, b"print('recomp')")?;
+        std::fs::write(&bat_path, b"@echo off\r\necho recomp\r\n")?;
+
+        let db = NexusDatabase::connect_in_memory().await?;
+        db.ensure_recomps_provider().await?;
+
+        let py_game_id = db
+            .upsert_discovered_installation(&DiscoveredInstallation {
+                provider_id: "recomps".into(),
+                external_id: "recomp:py-test".into(),
+                title: "Python Recomp".into(),
+                game_kind: GameKind::Portable,
+                commercial_origin: Some("PlayStation 4".into()),
+                entitlement_type: EntitlementType::LocalUnmanaged,
+                install_path: tmp.path().to_string_lossy().to_string(),
+                volume_root: None,
+                size_bytes: None,
+                install_state: InstallState::Installed,
+                discovery_source: "recomps_manual_add".into(),
+                cover_local_path: None,
+                banner_local_path: None,
+                icon_local_path: None,
+                description: None,
+                developer: None,
+                publisher: None,
+                release_date: None,
+                genres: vec!["Recomp".into()],
+                playtime_seconds: None,
+                cross_platform_aliases: vec![],
+                last_played_at: None,
+                launch_target: DiscoveredLaunchTarget {
+                    target_kind: LaunchTargetKind::ValidatedExecutable,
+                    target_value: py_path.to_string_lossy().to_string(),
+                    working_dir: Some(tmp.path().to_string_lossy().to_string()),
+                    allowed_args: vec!["--fullscreen".into()],
+                    monitor_process_name: None,
+                },
+                source_metadata_json: "{}".into(),
+            })
+            .await?;
+
+        let bat_game_id = db
+            .upsert_discovered_installation(&DiscoveredInstallation {
+                provider_id: "recomps".into(),
+                external_id: "recomp:bat-test".into(),
+                title: "Batch Recomp".into(),
+                game_kind: GameKind::Portable,
+                commercial_origin: Some("PlayStation 5".into()),
+                entitlement_type: EntitlementType::LocalUnmanaged,
+                install_path: tmp.path().to_string_lossy().to_string(),
+                volume_root: None,
+                size_bytes: None,
+                install_state: InstallState::Installed,
+                discovery_source: "recomps_manual_add".into(),
+                cover_local_path: None,
+                banner_local_path: None,
+                icon_local_path: None,
+                description: None,
+                developer: None,
+                publisher: None,
+                release_date: None,
+                genres: vec!["Recomp".into()],
+                playtime_seconds: None,
+                cross_platform_aliases: vec![],
+                last_played_at: None,
+                launch_target: DiscoveredLaunchTarget {
+                    target_kind: LaunchTargetKind::ValidatedExecutable,
+                    target_value: bat_path.to_string_lossy().to_string(),
+                    working_dir: Some(tmp.path().to_string_lossy().to_string()),
+                    allowed_args: vec!["--60fps".into()],
+                    monitor_process_name: None,
+                },
+                source_metadata_json: "{}".into(),
+            })
+            .await?;
+
+        let spawner = Arc::new(MockSpawner::default());
+        let engine = LaunchEngine::new(
+            db,
+            Arc::new(NoopEventSink),
+            Arc::clone(&spawner) as Arc<dyn ProcessSpawner>,
+        );
+
+        let py_status = engine.launch_game(py_game_id, None).await?;
+        assert_eq!(py_status.state, LaunchState::Running);
+
+        let bat_status = engine.launch_game(bat_game_id, None).await?;
+        assert_eq!(bat_status.state, LaunchState::Running);
+
+        let spawned = spawner.exes.lock().map_err(|_| "lock poisoned")?;
+        assert_eq!(spawned.len(), 2);
+        assert!(spawned[0].ends_with("play.py"));
+        assert!(spawned[1].ends_with("launch.bat"));
+        Ok(())
     }
 }

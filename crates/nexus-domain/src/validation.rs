@@ -17,6 +17,8 @@ const ALLOWED_LAUNCHER_SCHEMES: &[&str] = &[
 ];
 
 const ALLOWED_EXECUTABLE_EXTENSIONS: &[&str] = &["exe", "lnk"];
+const ALLOWED_RECOMP_LAUNCH_EXTENSIONS: &[&str] = &["exe", "lnk", "bat", "cmd", "py", "pyw"];
+const SHELL_METACHARS: &[char] = &['&', '|', ';', '`', '$', '>', '<', '^', '%'];
 
 /// Validates a launcher protocol URI against the strict NEXUS allowlist.
 pub fn validate_launcher_uri(raw: &str) -> Result<String, DomainError> {
@@ -154,6 +156,53 @@ pub fn validate_executable_path(raw: &str) -> Result<PathBuf, DomainError> {
     Ok(path.to_path_buf())
 }
 
+/// Validates a launch file path for Recomps / Native Ports, permitting `.exe`, `.lnk`,
+/// `.bat`, `.cmd`, `.py`, and `.pyw` while strictly blocking path traversal and shell metacharacters.
+pub fn validate_recomp_launch_path(raw: &str) -> Result<PathBuf, DomainError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.chars().any(|c| c.is_control()) {
+        return Err(DomainError::InvalidPath(
+            "caminho do arquivo de inicialização vazio ou inválido".into(),
+        ));
+    }
+
+    let path = Path::new(trimmed);
+    if !path.is_absolute() {
+        return Err(DomainError::InvalidPath(
+            "o caminho do executável ou script deve ser absoluto".into(),
+        ));
+    }
+
+    if path.components().any(|c| matches!(c, Component::ParentDir)) {
+        return Err(DomainError::InvalidPath(
+            "caminho não pode conter segmentos '..'".into(),
+        ));
+    }
+
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+
+    if !ALLOWED_RECOMP_LAUNCH_EXTENSIONS.contains(&ext.as_str()) {
+        return Err(DomainError::InvalidPath(format!(
+            "extensão não permitida para Recomp/Port (.exe, .bat, .cmd, .py, .pyw, .lnk): .{ext}"
+        )));
+    }
+
+    if matches!(ext.as_str(), "bat" | "cmd" | "py" | "pyw")
+        && trimmed.chars().any(|c| SHELL_METACHARS.contains(&c))
+    {
+        return Err(DomainError::InvalidPath(
+            "caminho de script contém caracteres de shell não permitidos (&, |, ;, `, $, >, <, ^, %)"
+                .into(),
+        ));
+    }
+
+    Ok(path.to_path_buf())
+}
+
 /// Validates individual command-line arguments (never joined into a shell command string).
 pub fn validate_launch_args(args: &[String]) -> Result<Vec<String>, DomainError> {
     let mut clean = Vec::with_capacity(args.len());
@@ -166,6 +215,20 @@ pub fn validate_launch_args(args: &[String]) -> Result<Vec<String>, DomainError>
         let trimmed = arg.trim();
         if !trimmed.is_empty() {
             clean.push(trimmed.to_string());
+        }
+    }
+    Ok(clean)
+}
+
+/// Validates arguments passed to `.bat` / `.cmd` scripts, rejecting shell metacharacters.
+pub fn validate_script_safe_args(args: &[String]) -> Result<Vec<String>, DomainError> {
+    let clean = validate_launch_args(args)?;
+    for arg in &clean {
+        if arg.chars().any(|c| SHELL_METACHARS.contains(&c)) {
+            return Err(DomainError::Validation(
+                "argumento de script contém caracteres de shell não permitidos (&, |, ;, `, $, >, <, ^, %)"
+                    .into(),
+            ));
         }
     }
     Ok(clean)
@@ -436,6 +499,26 @@ mod tests {
         assert!(validate_executable_path("H:\\Games\\Indie\\game.bat").is_err());
         assert!(validate_executable_path("H:\\Games\\..\\Windows\\cmd.exe").is_err());
         assert!(validate_executable_path("relative\\game.exe").is_err());
+    }
+
+    #[test]
+    fn validates_recomp_script_paths_and_blocks_shell_injection() {
+        assert!(validate_recomp_launch_path("D:\\Recomps\\Port\\game.exe").is_ok());
+        assert!(validate_recomp_launch_path("D:\\Recomps\\Port\\run.bat").is_ok());
+        assert!(validate_recomp_launch_path("D:\\Recomps\\Port\\launch.cmd").is_ok());
+        assert!(validate_recomp_launch_path("D:\\Recomps\\Port\\main.py").is_ok());
+        assert!(validate_recomp_launch_path("D:\\Recomps\\Port\\launcher.pyw").is_ok());
+        assert!(validate_recomp_launch_path("D:\\Recomps\\Port\\shortcut.lnk").is_ok());
+
+        assert!(validate_recomp_launch_path("D:\\Recomps\\Port\\script.ps1").is_err());
+        assert!(validate_recomp_launch_path("D:\\Recomps\\Port\\script.vbs").is_err());
+        assert!(validate_recomp_launch_path("D:\\Recomps\\..\\evil.bat").is_err());
+        assert!(validate_recomp_launch_path("D:\\Recomps\\a&calc.bat").is_err());
+        assert!(validate_recomp_launch_path("D:\\Recomps\\a|whoami.py").is_err());
+        assert!(validate_recomp_launch_path("relative\\run.py").is_err());
+
+        assert!(validate_script_safe_args(&["--fullscreen".into(), "60".into()]).is_ok());
+        assert!(validate_script_safe_args(&["--ok & calc.exe".into()]).is_err());
     }
 
     #[test]

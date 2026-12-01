@@ -870,8 +870,11 @@ impl NexusCore {
     pub async fn scan_local_games_folder(
         &self,
         folder_path: &str,
+        include_scripts: bool,
     ) -> Result<Vec<ScannedLocalGameCandidate>, CoreError> {
-        self.classics.scan_local_games_folder(folder_path).await
+        self.classics
+            .scan_local_games_folder(folder_path, include_scripts)
+            .await
     }
 
     pub async fn import_scanned_local_games(

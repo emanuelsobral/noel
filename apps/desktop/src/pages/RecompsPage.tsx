@@ -35,11 +35,16 @@ import type {
 type OriginFilter = 'all' | 'recomps' | 'gamewave';
 
 const CONSOLE_ORIGINS = [
-  'Nintendo 64',
-  'Xbox 360',
+  'PlayStation 5',
+  'PlayStation 4',
+  'PlayStation 3',
   'PlayStation 2',
   'PlayStation 1',
+  'Nintendo 64',
   'GameCube / Wii',
+  'Nintendo Switch',
+  'Xbox 360',
+  'Xbox / Xbox One',
   'Dreamcast',
   'SNES / NES',
   'GBA / DS',
@@ -279,14 +284,14 @@ export function RecompsPage() {
   };
 
   const handlePickAddExe = async () => {
-    const picked = await nexusApi.pickExecutableFile();
+    const picked = await nexusApi.pickRecompExecutableFile();
     if (!picked) return;
     setNewExe(picked);
     if (!newTitle.trim()) {
       const parts = picked.split(/[\\/]/);
       const file = parts[parts.length - 1] ?? '';
       const parent = parts[parts.length - 2] ?? '';
-      const guessed = parent || file.replace(/\.exe$/i, '');
+      const guessed = parent || file.replace(/\.(exe|bat|cmd|py|pyw|lnk)$/i, '');
       setNewTitle(guessed.replace(/[_-]+/g, ' ').trim());
     }
   };
@@ -299,7 +304,7 @@ export function RecompsPage() {
     setBatchScanning(true);
     setBatchCandidates([]);
     try {
-      const found = await nexusApi.scanLocalGamesFolder(dir);
+      const found = await nexusApi.scanLocalGamesFolder(dir, true);
       setBatchCandidates(
         found.map((c) => ({
           ...c,
@@ -611,7 +616,7 @@ export function RecompsPage() {
             <div className="mt-4 space-y-3 text-xs">
               <div>
                 <label htmlFor="recomp-exe" className="block text-[#94A0B8]">
-                  Executável (.exe) *
+                  Executável ou script (.exe, .bat, .cmd, .py, .pyw) *
                 </label>
                 <div className="mt-1 flex gap-1.5">
                   <input
@@ -619,14 +624,14 @@ export function RecompsPage() {
                     type="text"
                     value={newExe}
                     onChange={(e) => setNewExe(e.target.value)}
-                    placeholder="Ex.: D:\Recomps\Zelda64Recomp\Zelda64Recompiled.exe"
+                    placeholder="Ex.: D:\Recomps\Port\game.exe, run.bat ou launch.py"
                     className="min-w-0 flex-1 rounded-lg border border-[#232B3D] bg-[#090B10] px-3 py-2 font-mono text-[#EEF2FA]"
                   />
                   <button
                     type="button"
                     onClick={() => void handlePickAddExe()}
                     className="rounded-lg border border-[#232B3D] bg-[#181E2B] px-2.5 py-2 text-[#EEF2FA] hover:border-[#4C82FF]"
-                    title="Selecionar executável"
+                    title="Selecionar executável ou script (.exe, .bat, .cmd, .py, .pyw)"
                   >
                     <FolderOpen className="h-3.5 w-3.5" />
                   </button>
@@ -681,7 +686,7 @@ export function RecompsPage() {
 
               <div>
                 <label htmlFor="recomp-wd" className="block text-[#94A0B8]">
-                  Diretório de trabalho (opcional — usa pasta do .exe por padrão)
+                  Diretório de trabalho (opcional — usa a pasta do arquivo por padrão)
                 </label>
                 <input
                   id="recomp-wd"
@@ -761,7 +766,8 @@ export function RecompsPage() {
                 </div>
               ) : batchCandidates.length === 0 ? (
                 <div className="py-12 text-center text-xs text-[#94A0B8]">
-                  Nenhum executável de jogo encontrado nas subpastas diretas de {batchFolder}.
+                  Nenhum executável ou script (.exe, .bat, .cmd, .py) encontrado nas subpastas
+                  diretas de {batchFolder}.
                 </div>
               ) : (
                 <div className="space-y-2.5">
@@ -868,7 +874,7 @@ export function RecompsPage() {
             <div className="mt-4 space-y-3 text-xs">
               <div>
                 <label htmlFor="rqe-exe" className="block text-[#94A0B8]">
-                  Executável (.exe)
+                  Executável ou script (.exe, .bat, .cmd, .py, .pyw)
                 </label>
                 <div className="mt-1 flex gap-1.5">
                   <input
@@ -881,10 +887,11 @@ export function RecompsPage() {
                   <button
                     type="button"
                     onClick={async () => {
-                      const picked = await nexusApi.pickExecutableFile();
+                      const picked = await nexusApi.pickRecompExecutableFile();
                       if (picked) setEditExe(picked);
                     }}
                     className="rounded-lg border border-[#232B3D] bg-[#181E2B] px-2.5 py-2 text-[#EEF2FA] hover:border-[#4C82FF]"
+                    title="Selecionar executável ou script (.exe, .bat, .cmd, .py, .pyw)"
                   >
                     <FolderOpen className="h-3.5 w-3.5" />
                   </button>

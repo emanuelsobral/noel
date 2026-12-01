@@ -13,6 +13,7 @@ use nexus_domain::{
     LaunchTargetKind, RetroAchievementsStatus, RomFolderView, RomScanSummary, SaveBackupRecord,
     SaveBackupTarget, ScannedLocalGameCandidate, UpdateLocalLaunchInput, UpsertAchievementRecord,
     extract_volume_root, normalize_windows_path, validate_executable_path, validate_launch_args,
+    validate_recomp_launch_path, validate_script_safe_args,
 };
 use reqwest::Client;
 use serde::Deserialize;
@@ -55,6 +56,23 @@ const IGNORED_SCAN_EXE_SUBSTRINGS: &[&str] = &[
     "updater",
     "patcher",
 ];
+
+const IGNORED_SCAN_SCRIPT_SUBSTRINGS: &[&str] = &[
+    "setup",
+    "install",
+    "uninstall",
+    "build",
+    "compile",
+    "update",
+    "pip",
+    "requirements",
+    "clean",
+    "test",
+    "config",
+    "__init__",
+];
+
+const PREFERRED_SCRIPT_LAUNCH_KEYWORDS: &[&str] = &["run", "play", "launch", "start", "main"];
 
 struct EmulatorSpec {
     id: &'static str,
@@ -1102,10 +1120,12 @@ impl ClassicsService {
     // ─── Hydra Usability: Batch Local Folder Scanner & Quick Launch Edit ───
 
     /// Scans a user-chosen directory (bounded depth 3) for pre-installed local games,
-    /// returning candidate executables for interactive preview before importing.
+    /// returning candidate executables (and optionally `.bat`/`.cmd`/`.py`/`.pyw` launch scripts
+    /// for Recomps) for interactive preview before importing.
     pub async fn scan_local_games_folder(
         &self,
         folder_path: &str,
+        include_scripts: bool,
     ) -> Result<Vec<ScannedLocalGameCandidate>, CoreError> {
         let trimmed = folder_path.trim();
         if trimmed.is_empty() || trimmed.contains("..") {
@@ -1134,7 +1154,8 @@ impl ClassicsService {
                 continue;
             }
 
-            let Some(best_exe) = pick_best_game_executable(&path, &dir_name) else {
+            let Some(best_exe) = pick_best_game_executable(&path, &dir_name, include_scripts)
+            else {
                 continue;
             };
             let exe_str = best_exe.to_string_lossy().to_string();
@@ -1176,14 +1197,22 @@ impl ClassicsService {
         for item in items {
             let title = item.title.trim();
             let exe = item.executable_path.trim();
-            if title.is_empty()
-                || validate_executable_path(exe).is_err()
-                || !Path::new(exe).is_file()
-            {
+            let path_valid = if provider_id == "recomps" {
+                validate_recomp_launch_path(exe).is_ok()
+            } else {
+                validate_executable_path(exe).is_ok()
+            };
+            if title.is_empty() || !path_valid || !Path::new(exe).is_file() {
                 skipped += 1;
                 continue;
             }
-            if validate_launch_args(&item.args).is_err() {
+            let is_shell_script = is_batch_script_path(Path::new(exe));
+            let args_valid = if is_shell_script {
+                validate_script_safe_args(&item.args).is_ok()
+            } else {
+                validate_launch_args(&item.args).is_ok()
+            };
+            if !args_valid {
                 skipped += 1;
                 continue;
             }
@@ -1285,13 +1314,17 @@ impl ClassicsService {
             return Err(CoreError::Config("Informe o nome do Recomp / Port.".into()));
         }
         let exe = input.executable_path.trim();
-        validate_executable_path(exe)?;
-        if !Path::new(exe).is_file() {
+        let validated_path = validate_recomp_launch_path(exe)?;
+        if !validated_path.is_file() {
             return Err(CoreError::Config(format!(
-                "Executável não encontrado no disco: {exe}"
+                "Arquivo de inicialização não encontrado no disco: {exe}"
             )));
         }
-        validate_launch_args(&input.args)?;
+        if is_batch_script_path(&validated_path) {
+            validate_script_safe_args(&input.args)?;
+        } else {
+            validate_launch_args(&input.args)?;
+        }
 
         self.db.ensure_recomps_provider().await?;
 
@@ -1386,12 +1419,26 @@ impl ClassicsService {
         game_id: Uuid,
         input: &UpdateLocalLaunchInput,
     ) -> Result<GameDetail, CoreError> {
-        validate_executable_path(input.executable_path.trim())?;
-        validate_launch_args(&input.args)?;
-        if !Path::new(input.executable_path.trim()).is_file() {
+        let detail = self.db.get_game_detail(game_id).await?;
+        let allow_recomp_scripts = detail
+            .installations
+            .iter()
+            .any(|i| matches!(i.provider_id.as_str(), "recomps" | "gamewave"));
+
+        let trimmed_exe = input.executable_path.trim();
+        let validated_path = if allow_recomp_scripts {
+            validate_recomp_launch_path(trimmed_exe)?
+        } else {
+            validate_executable_path(trimmed_exe)?
+        };
+        if is_batch_script_path(&validated_path) {
+            validate_script_safe_args(&input.args)?;
+        } else {
+            validate_launch_args(&input.args)?;
+        }
+        if !validated_path.is_file() {
             return Err(CoreError::Config(format!(
-                "Executável não encontrado: {}",
-                input.executable_path.trim()
+                "Arquivo de inicialização não encontrado: {trimmed_exe}"
             )));
         }
         Ok(self.db.update_local_game_launch(game_id, input).await?)
@@ -1652,10 +1699,20 @@ pub fn clean_rom_title(raw: &str) -> String {
     }
 }
 
-fn pick_best_game_executable(game_dir: &Path, folder_name: &str) -> Option<PathBuf> {
-    let mut exes = Vec::new();
-    collect_candidate_exes(game_dir, 0, &mut exes);
-    if exes.is_empty() {
+fn is_batch_script_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("bat") || e.eq_ignore_ascii_case("cmd"))
+}
+
+fn pick_best_game_executable(
+    game_dir: &Path,
+    folder_name: &str,
+    include_scripts: bool,
+) -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    collect_candidate_exes(game_dir, 0, include_scripts, &mut candidates);
+    if candidates.is_empty() {
         return None;
     }
 
@@ -1665,12 +1722,16 @@ fn pick_best_game_executable(game_dir: &Path, folder_name: &str) -> Option<PathB
         .filter(|c| c.is_alphanumeric())
         .collect::<String>();
 
-    exes.sort_by(|a, b| {
-        let score = |p: &Path| -> (u8, u64) {
+    candidates.sort_by(|a, b| {
+        let score = |p: &Path| -> (u8, u8, u64) {
             let depth = p
                 .strip_prefix(game_dir)
                 .map(|r| r.components().count())
                 .unwrap_or(9);
+            let is_exe = p
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("exe"));
             let stem = p
                 .file_stem()
                 .and_then(|s| s.to_str())
@@ -1679,25 +1740,40 @@ fn pick_best_game_executable(game_dir: &Path, folder_name: &str) -> Option<PathB
                 .chars()
                 .filter(|c| c.is_alphanumeric())
                 .collect::<String>();
-            let name_match = if !folder_norm.is_empty()
-                && (folder_norm.contains(&stem) || stem.contains(&folder_norm))
-            {
+            let matches_folder = !folder_norm.is_empty()
+                && !stem.is_empty()
+                && (folder_norm.contains(&stem) || stem.contains(&folder_norm));
+            let matches_launch_kw = PREFERRED_SCRIPT_LAUNCH_KEYWORDS
+                .iter()
+                .any(|kw| stem == *kw || stem.starts_with(kw) || stem.ends_with(kw));
+
+            let tier = if is_exe && depth <= 1 {
+                3u8
+            } else if is_exe || (depth <= 1 && (matches_folder || matches_launch_kw)) {
                 2u8
             } else if depth <= 1 {
                 1u8
             } else {
                 0u8
             };
+
+            let name_match = if matches_folder {
+                2u8
+            } else if matches_launch_kw || depth <= 1 {
+                1u8
+            } else {
+                0u8
+            };
             let size = std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
-            (name_match, size)
+            (tier, name_match, size)
         };
         score(b).cmp(&score(a))
     });
 
-    exes.into_iter().next()
+    candidates.into_iter().next()
 }
 
-fn collect_candidate_exes(dir: &Path, depth: u8, out: &mut Vec<PathBuf>) {
+fn collect_candidate_exes(dir: &Path, depth: u8, include_scripts: bool, out: &mut Vec<PathBuf>) {
     if depth > 2 {
         return;
     }
@@ -1714,24 +1790,44 @@ fn collect_candidate_exes(dir: &Path, depth: u8, out: &mut Vec<PathBuf>) {
         let path = entry.path();
         if ft.is_dir() {
             let dname = entry.file_name().to_string_lossy().to_ascii_lowercase();
-            if dname.contains("redist") || dname.contains("directx") || dname.contains("crash") {
-                continue;
-            }
-            collect_candidate_exes(&path, depth + 1, out);
-        } else if ft.is_file()
-            && path
-                .extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
-        {
-            let lower = entry.file_name().to_string_lossy().to_ascii_lowercase();
-            if IGNORED_SCAN_EXE_SUBSTRINGS
-                .iter()
-                .any(|bad| lower.contains(bad))
+            if dname.contains("redist")
+                || dname.contains("directx")
+                || dname.contains("crash")
+                || matches!(
+                    dname.as_str(),
+                    "venv" | ".venv" | "__pycache__" | "node_modules" | ".git" | "site-packages"
+                )
             {
                 continue;
             }
-            out.push(path);
+            collect_candidate_exes(&path, depth + 1, include_scripts, out);
+        } else if ft.is_file() {
+            let ext = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(str::to_ascii_lowercase)
+                .unwrap_or_default();
+            let lower = entry.file_name().to_string_lossy().to_ascii_lowercase();
+
+            if ext == "exe" {
+                if IGNORED_SCAN_EXE_SUBSTRINGS
+                    .iter()
+                    .any(|bad| lower.contains(bad))
+                {
+                    continue;
+                }
+                out.push(path);
+            } else if include_scripts && matches!(ext.as_str(), "bat" | "cmd" | "py" | "pyw") {
+                if IGNORED_SCAN_SCRIPT_SUBSTRINGS
+                    .iter()
+                    .any(|bad| lower.contains(bad))
+                {
+                    continue;
+                }
+                if validate_recomp_launch_path(&path.to_string_lossy()).is_ok() {
+                    out.push(path);
+                }
+            }
         }
     }
 }
@@ -2024,7 +2120,7 @@ mod tests {
 
         let svc = ClassicsService::new(db.clone(), paths)?;
         let scanned = svc
-            .scan_local_games_folder(&games_root.to_string_lossy())
+            .scan_local_games_folder(&games_root.to_string_lossy(), false)
             .await?;
         assert_eq!(scanned.len(), 1);
         assert_eq!(scanned[0].title, "Hollow Knight");
@@ -2120,6 +2216,102 @@ mod tests {
             })
             .await?;
         assert!(after.is_empty());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn supports_py_and_bat_recomps_in_manual_add_edit_and_batch_scan()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let tmp = TempDir::new()?;
+        let db = NexusDatabase::connect_in_memory().await?;
+        let paths = NexusPaths::from_root(tmp.path().join("nexus_data"))?;
+
+        let recomps_root = tmp.path().join("Recomps");
+        let py_dir = recomps_root.join("Bloodborne PS4 Tool");
+        let bat_dir = recomps_root.join("Astro PS5 Port");
+        std::fs::create_dir_all(py_dir.join("venv"))?;
+        std::fs::create_dir_all(&bat_dir)?;
+        std::fs::write(py_dir.join("setup.py"), b"# setup ignored")?;
+        std::fs::write(py_dir.join("venv").join("activate.py"), b"# venv ignored")?;
+        let py_main = py_dir.join("run_recomp.py");
+        std::fs::write(&py_main, b"print('ok')")?;
+        std::fs::write(bat_dir.join("install.bat"), b"@echo off")?;
+        let bat_launch = bat_dir.join("play.bat");
+        std::fs::write(&bat_launch, b"@echo off\r\necho play\r\n")?;
+
+        let svc = ClassicsService::new(db.clone(), paths)?;
+
+        // Without include_scripts (Hydra mode), scripts are ignored.
+        let without_scripts = svc
+            .scan_local_games_folder(&recomps_root.to_string_lossy(), false)
+            .await?;
+        assert!(without_scripts.is_empty());
+
+        // With include_scripts (Recomps mode), both .py and .bat entrypoints are discovered.
+        let with_scripts = svc
+            .scan_local_games_folder(&recomps_root.to_string_lossy(), true)
+            .await?;
+        assert_eq!(with_scripts.len(), 2);
+        assert!(
+            with_scripts
+                .iter()
+                .any(|c| c.executable_path.ends_with("run_recomp.py"))
+        );
+        assert!(
+            with_scripts
+                .iter()
+                .any(|c| c.executable_path.ends_with("play.bat"))
+        );
+
+        // Manual add with .py and PS4 origin
+        let added = svc
+            .add_recomp_game(&AddRecompInput {
+                title: "Bloodborne PC Launcher".into(),
+                executable_path: py_main.to_string_lossy().to_string(),
+                source_platform: Some("PlayStation 4".into()),
+                working_dir: None,
+                args: vec!["--fps".into(), "60".into()],
+                project_url: None,
+                monitor_process_name: None,
+            })
+            .await?;
+        assert_eq!(
+            added.installations[0].launch_targets[0].target_value,
+            py_main.to_string_lossy()
+        );
+
+        // Quick launch edit swapping to .bat
+        let edited = svc
+            .update_local_game_launch(
+                added.id,
+                &UpdateLocalLaunchInput {
+                    executable_path: bat_launch.to_string_lossy().to_string(),
+                    working_dir: Some(bat_dir.to_string_lossy().to_string()),
+                    args: vec!["--windowed".into()],
+                    monitor_process_name: None,
+                },
+            )
+            .await?;
+        assert_eq!(
+            edited.installations[0].launch_targets[0].target_value,
+            bat_launch.to_string_lossy()
+        );
+
+        // Batch import of .bat into recomps succeeds
+        let imported = svc
+            .import_scanned_local_games(
+                "recomps",
+                &[BatchImportLocalGameItem {
+                    title: "Astro PS5 Port".into(),
+                    executable_path: bat_launch.to_string_lossy().to_string(),
+                    working_dir: Some(bat_dir.to_string_lossy().to_string()),
+                    args: vec![],
+                    monitor_process_name: None,
+                }],
+            )
+            .await?;
+        assert_eq!(imported.imported, 1);
+        assert_eq!(imported.skipped, 0);
         Ok(())
     }
 }
