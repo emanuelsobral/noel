@@ -135,7 +135,7 @@ export function IntegrationsPage() {
 
       <section className="mt-8">
         <h2 className="text-sm font-semibold text-[#EEF2FA]">
-          Ecossistemas planejados para as Fases 2C–2F ({planned.length})
+          Ecossistemas planejados para as Fases 2D–2F ({planned.length})
         </h2>
         <p className="mt-1 text-xs text-[#94A0B8]">
           Estes adaptadores já tiveram seus caminhos investigados na Fase 0 e entrarão

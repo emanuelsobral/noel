@@ -54,12 +54,12 @@
 ### Evidências Locais Verificadas (2026-11-30)
 - **Executável:** `%LOCALAPPDATA%\Amazon Games\App\Amazon Games.exe` (v`3.0.9778.3-OFFICIAL-ed2583a1`)
 - **Protocolo:** `amazon-games://` → `"C:\Users\gamer\AppData\Local\Amazon Games\App\Amazon Games.exe" "%1"`
-- **Dados locais:** `%LOCALAPPDATA%\Amazon Games\Data\` (`Games`, `Global.settings`, `User.settings`, `OfflineCache`). Os bancos SQLite `Data\Games\Sql\GameInstallInfo.sqlite` e `GameProductInfo.sqlite` ainda não foram gerados/populados localmente nesta máquina.
-
-### Estratégia Técnica
-- Detecção via protocolo `amazon-games://` + `%LOCALAPPDATA%\Amazon Games\App\Amazon Games.exe`.
-- Quando `GameInstallInfo.sqlite` / `GameProductInfo.sqlite` existirem, ler em modo somente leitura para importar instalações e títulos nativos Amazon (diferenciando-os de chaves resgatadas para GOG/Epic/EA).
-- Lançamento via protocolo `amazon-games://play/<product_id>`.
+- **Schemas reais verificados em `%LOCALAPPDATA%\Amazon Games\Data\Games\Sql\` (2026-12-01 — Fase 2C):**
+  - `GameInstallInfo.sqlite` (tabela `DbSet`, texto claro): `Id`, `InstallDirectory`, `InstallVersion`, `InstallVersionName`, `Installed` (`0`/`1`), `ProductAsin`, `ProductTitle`. Registro real validado: `Warhammer 40,000: Space Marine` (`Installed = 0`, importado honestamente como não instalado).
+  - `GameInstallMetadataInfo.sqlite` (tabela `DbSet`, texto claro): `Id`, `LastPlayed` (sentinela `"0001-01-01 00:00:00"` filtrada corretamente).
+  - `ProductDetails.sqlite` (tabela `game_product_info`, BLOB UTF-8 JSON): `ProductTitle`, `ProductDescription` (`pt-BR`), `ProductPublisher`, `Developers`, `Genres`, `ReleaseDate`, `ProductLine` (`"Sonic:Game"`), filtrando entradas stub com `ProductTitle = null`.
+  - **Restrições éticas e de segurança:** `secure.sqlite` (credenciais) e `Entitlements.sqlite` (`483` linhas cifradas via Windows DPAPI `01 00 00 00 D0 8C 9D DF`) são **estritamente ignorados** (sem descriptografia DPAPI de armazenamento protegido de terceiros).
+- **Implementação validada (`crates/nexus-providers/src/amazon/mod.rs`):** cópia temporária somente leitura dos 3 bancos SQLite em texto claro, lançamento via `amazon-games://play/<product_id>`, preenchimento automático de capa SteamGridDB e validação real em **`46 ms`**.
 
 ---
 

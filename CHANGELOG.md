@@ -4,6 +4,16 @@ Todas as alterações relevantes do **NEXUS Gaming Hub** serão registradas nest
 
 ---
 
+## [0.4.0-phase2c] — 2026-12-01
+
+### Adicionado (Fase 2C — Amazon Games + Melhorias pós-2B)
+- **Amazon Games Provider (`crates/nexus-providers/src/amazon/mod.rs`):** detecção via protocolo `amazon-games://`, `Amazon Games.exe` e `%LOCALAPPDATA%\Amazon Games\Data\Games\Sql`. Leitura em cópia temporária somente leitura de `GameInstallInfo.sqlite` (`Installed` + validação de pasta existente), `GameInstallMetadataInfo.sqlite` (`LastPlayed` filtrando sentinela `0001-01-01`) e `ProductDetails.sqlite` (descrição localizada `pt-BR`, estúdio, publicadora, gêneros, data e filtro de `ProductLine` nativo `Sonic:Game`). Estritamente ignora `secure.sqlite` e o cache cifrado DPAPI `Entitlements.sqlite`. Lançamento oficial via `amazon-games://play/<product_id>` + preenchimento automático de capa SteamGridDB.
+- **Protocolo `nexusart://` 100 MB + HTTP `Range`/`206` (`apps/desktop/src-tauri/src/lib.rs`):** unificado o limite de arte em `MAX_ARTWORK_BYTES` (`100 MB`) entre `nexus-domain`, `nexus-core` e o protocolo `nexusart://`, com suporte a `Accept-Ranges: bytes` e `206 Partial Content` para reprodução fluida de artes animadas `.webm` acima de 25 MB.
+- **Melhorias entregues pós-2B (`79b3929`, `8d55ac7`, `5610e3e`, `a37532a`):** leitor LevelDB/Snappy em Rust puro para **Hydra 4.2** (`%APPDATA%\hydralauncher\hydra-db`) + limpeza de registros obsoletos, descoberta de ports instalados do **GameWave** via `library.json` (pastas hash) + capas `2:3` no catálogo, e preenchimento automático dos primeiros resultados do SteamGridDB para Hydra, GameWave e Amazon.
+- **Validação Real (2026-12-01):** `34/34` testes Rust + `2/2` Vitest + `integration_phase2c` confirmando Amazon Games detectado em `46 ms` com `Warhammer 40,000: Space Marine` (`Uninstalled`, metadados `pt-BR` completos, `err=None`).
+
+---
+
 ## [0.3.0-phase2b] — 2026-11-30
 
 ### Adicionado (Fase 2B — Descoberta Local Especializada + Abas Dedicadas Hydra & GameWave)

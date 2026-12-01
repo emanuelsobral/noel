@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use nexus_domain::ProviderDescriptor;
 
+use crate::amazon::AmazonProvider;
 use crate::epic::EpicProvider;
 use crate::gamewave::GameWaveProvider;
 use crate::gog::GogProvider;
@@ -26,13 +27,14 @@ impl ProviderRegistry {
         Self::default()
     }
 
-    /// Builds the Phase 2B default registry: Steam, Epic, GOG, Hydra, Hytale, GameWave, Horizon,
-    /// and Manual (implemented), plus transparent planned descriptors for the remaining 6 ecosystems.
-    pub fn with_phase2b_defaults() -> Self {
+    /// Builds the Phase 2C default registry: Steam, Epic, GOG, Amazon, Hydra, Hytale, GameWave,
+    /// Horizon, and Manual (implemented), plus transparent planned descriptors for the remaining 5 ecosystems.
+    pub fn with_phase2c_defaults() -> Self {
         let mut registry = Self::new();
         registry.register(Arc::new(SteamProvider::new()));
         registry.register(Arc::new(EpicProvider::new()));
         registry.register(Arc::new(GogProvider::new()));
+        registry.register(Arc::new(AmazonProvider::new()));
         registry.register(Arc::new(HydraProvider::new()));
         registry.register(Arc::new(HytaleProvider::new()));
         registry.register(Arc::new(GameWaveProvider::new()));
@@ -45,12 +47,16 @@ impl ProviderRegistry {
     }
 
     /// Backwards-compatible aliases kept for existing callers/tests.
+    pub fn with_phase2b_defaults() -> Self {
+        Self::with_phase2c_defaults()
+    }
+
     pub fn with_phase2a_defaults() -> Self {
-        Self::with_phase2b_defaults()
+        Self::with_phase2c_defaults()
     }
 
     pub fn with_phase1_defaults() -> Self {
-        Self::with_phase2b_defaults()
+        Self::with_phase2c_defaults()
     }
 
     pub fn register(&mut self, provider: Arc<dyn GameProvider>) {

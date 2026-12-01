@@ -1,3 +1,4 @@
+pub mod amazon;
 pub mod epic;
 pub mod error;
 pub mod gamewave;
@@ -11,6 +12,7 @@ pub mod registry;
 pub mod steam;
 pub mod traits;
 
+pub use amazon::AmazonProvider;
 pub use epic::EpicProvider;
 pub use error::ProviderError;
 pub use gamewave::GameWaveProvider;

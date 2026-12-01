@@ -40,7 +40,7 @@ impl NexusCore {
         events: Arc<dyn EventSink>,
     ) -> Result<Self, CoreError> {
         let db = NexusDatabase::connect_file(paths.db_path()).await?;
-        let registry = Arc::new(ProviderRegistry::with_phase2a_defaults());
+        let registry = Arc::new(ProviderRegistry::with_phase2c_defaults());
         let discovery = DiscoveryEngine::new(db.clone(), registry, Arc::clone(&events));
         discovery.sync_provider_descriptors().await?;
 
@@ -95,7 +95,7 @@ impl NexusCore {
             && !trigger_kind.starts_with("real_validation")
             && trigger_kind != "test"
         {
-            for target_provider in ["hydra", "gamewave"] {
+            for target_provider in ["hydra", "gamewave", "amazon"] {
                 if provider_filter.is_none() || provider_filter == Some(target_provider) {
                     let _ = self
                         .artwork

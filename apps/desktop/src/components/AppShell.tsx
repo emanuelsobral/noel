@@ -198,7 +198,7 @@ export function AppShell({ children }: AppShellProps) {
 
         {!sidebarCollapsed && (
           <div className="border-t border-[#232B3D] p-3 text-[11px] text-[#6E7C99]">
-            NEXUS Gaming Hub · Fase 2B
+            NEXUS Gaming Hub · Fase 2C
           </div>
         )}
       </aside>

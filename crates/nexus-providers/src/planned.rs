@@ -73,12 +73,6 @@ impl GameProvider for PlannedProvider {
 
 pub fn planned_providers() -> Vec<Arc<dyn GameProvider>> {
     let entries: &[(&str, &str, ProviderCategory, &str)] = &[
-        (
-            "amazon",
-            "Amazon Games",
-            ProviderCategory::Storefront,
-            "Fase 2C",
-        ),
         ("ea", "EA App", ProviderCategory::Publisher, "Fase 2D"),
         (
             "ubisoft",

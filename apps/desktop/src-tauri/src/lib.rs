@@ -7,8 +7,8 @@ use nexus_core::{NexusCore, NexusPaths};
 use nexus_domain::{
     ArtworkKind, BatchArtworkProgressEvent, BatchArtworkSummary, ConflictResolutionAction,
     DashboardSummary, DiscoverySummary, GameCardSummary, GameDetail, GameWaveCatalogView,
-    ImportConflictView, LaunchStatusEvent, LibraryFilter, ManualGameInput, ProviderStatusView,
-    SteamGridDbAsset, SteamGridDbGame, SteamGridDbStatus, SteamWebApiStatus,
+    ImportConflictView, LaunchStatusEvent, LibraryFilter, MAX_ARTWORK_BYTES, ManualGameInput,
+    ProviderStatusView, SteamGridDbAsset, SteamGridDbGame, SteamGridDbStatus, SteamWebApiStatus,
     SteamWebApiSyncSummary, StorageOverview, UpdateGameUserData,
 };
 use serde::Serialize;
@@ -597,6 +597,11 @@ pub fn run() {
         .register_asynchronous_uri_scheme_protocol("nexusart", |ctx, request, responder| {
             let app = ctx.app_handle().clone();
             let uri_path = request.uri().path().trim_matches('/').to_string();
+            let range_header = request
+                .headers()
+                .get("range")
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string);
 
             tauri::async_runtime::spawn(async move {
                 let mut parts = uri_path.split('/');
@@ -642,21 +647,60 @@ pub fn run() {
                     return;
                 };
 
-                const MAX_IMAGE_BYTES: u64 = 25 * 1024 * 1024;
                 let Ok(meta) = tokio::fs::metadata(path).await else {
                     responder.respond(empty_response(StatusCode::NOT_FOUND));
                     return;
                 };
-                if !meta.is_file() || meta.len() > MAX_IMAGE_BYTES {
+                let max_bytes = MAX_ARTWORK_BYTES as u64;
+                if !meta.is_file() || meta.len() > max_bytes {
                     responder.respond(empty_response(StatusCode::PAYLOAD_TOO_LARGE));
                     return;
                 }
 
                 match tokio::fs::read(path).await {
                     Ok(bytes) => {
+                        let total_len = bytes.len();
+                        if let Some(ref rh) = range_header
+                            && let Some(spec) = rh.strip_prefix("bytes=")
+                            && total_len > 0
+                        {
+                            let mut range_parts = spec.split('-');
+                            let start = range_parts
+                                .next()
+                                .and_then(|s| s.trim().parse::<usize>().ok())
+                                .unwrap_or(0);
+                            let end = range_parts
+                                .next()
+                                .and_then(|s| s.trim().parse::<usize>().ok())
+                                .map(|e| e.min(total_len - 1))
+                                .unwrap_or(total_len - 1);
+
+                            if start <= end && start < total_len {
+                                let slice = bytes[start..=end].to_vec();
+                                let response = Response::builder()
+                                    .status(StatusCode::PARTIAL_CONTENT)
+                                    .header("Content-Type", mime)
+                                    .header("Accept-Ranges", "bytes")
+                                    .header(
+                                        "Content-Range",
+                                        format!("bytes {start}-{end}/{total_len}"),
+                                    )
+                                    .header("Content-Length", slice.len().to_string())
+                                    .header("Cache-Control", "no-cache")
+                                    .body(slice)
+                                    .unwrap_or_else(|_| {
+                                        empty_response(StatusCode::INTERNAL_SERVER_ERROR)
+                                    });
+                                responder.respond(response);
+                                return;
+                            }
+                        }
+
                         let response = Response::builder()
                             .status(StatusCode::OK)
                             .header("Content-Type", mime)
+                            .header("Accept-Ranges", "bytes")
+                            .header("Content-Length", total_len.to_string())
                             .header("Cache-Control", "no-cache")
                             .body(bytes)
                             .unwrap_or_else(|_| empty_response(StatusCode::INTERNAL_SERVER_ERROR));
