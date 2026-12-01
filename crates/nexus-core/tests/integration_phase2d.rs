@@ -40,8 +40,14 @@ async fn validates_real_phase2d_providers_and_cross_launcher_dependencies()
             .find(|v| v.id == id)
             .ok_or("missing provider status")?;
         println!(
-            "PROVIDER_STATUS id={} detected={} version={:?} exe={:?} source={:?}",
-            p.id, p.client_detected, p.client_version, p.client_exe_path, p.detection_source
+            "PROVIDER_STATUS id={} detected={} version={:?} exe={:?} total={} installed={} source={:?}",
+            p.id,
+            p.client_detected,
+            p.client_version,
+            p.client_exe_path,
+            p.total_games_count,
+            p.installed_games_count,
+            p.detection_source
         );
         assert!(
             p.client_detected,
@@ -49,6 +55,25 @@ async fn validates_real_phase2d_providers_and_cross_launcher_dependencies()
         );
         assert!(p.client_exe_path.is_some(), "expected {id} exe_path");
     }
+
+    let ea_status = providers
+        .iter()
+        .find(|v| v.id == "ea")
+        .ok_or("missing ea")?;
+    let ubi_status = providers
+        .iter()
+        .find(|v| v.id == "ubisoft")
+        .ok_or("missing ubisoft")?;
+    assert!(
+        ea_status.total_games_count >= 30,
+        "expected EA owned library from local cache (>= 30), got {}",
+        ea_status.total_games_count
+    );
+    assert!(
+        ubi_status.total_games_count >= 35,
+        "expected Ubisoft owned library from native configurations (>= 35), got {}",
+        ubi_status.total_games_count
+    );
 
     // Verify cross-launcher dependencies were detected and persisted without duplicating Steam games
     let all_games = core.list_games(&LibraryFilter::default()).await?;

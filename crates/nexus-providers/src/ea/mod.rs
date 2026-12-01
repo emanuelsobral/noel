@@ -6,9 +6,11 @@ use nexus_domain::{
     CapabilityKey, CapabilityStatus, ClientDetection, DiscoveredInstallation,
     DiscoveredLaunchTarget, EntitlementType, GameKind, ImplementationStatus, InstallState,
     LaunchTargetKind, ProviderCapability, ProviderCategory, ProviderDescriptor, ValidationStatus,
-    extract_volume_root, normalize_windows_path, validate_executable_path, validate_launcher_uri,
+    extract_volume_root, normalize_dedup_title, normalize_windows_path, validate_executable_path,
+    validate_launcher_uri,
 };
 
+use crate::galaxy_cache::{default_galaxy_db_paths, read_galaxy_platform_entries};
 use crate::pe_version::read_pe_version_info;
 use crate::{DiscoveryContext, GameProvider, OperationOutcome, ProviderError};
 
@@ -19,6 +21,8 @@ pub struct EaEnvironmentOverride {
     pub version: Option<String>,
     pub local_content_dir: Option<PathBuf>,
     pub registry_games: Vec<EaRegistryGameHint>,
+    pub galaxy_db_path: Option<PathBuf>,
+    pub galaxy_webcache_root: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone)]
@@ -333,8 +337,8 @@ impl GameProvider for EaProvider {
                 },
                 ProviderCapability {
                     key: CapabilityKey::FetchOwnedLibrary,
-                    status: CapabilityStatus::Unsupported,
-                    notes: Some("EA não oferece API pública oficial de terceiros para biblioteca completa ou EA Play".into()),
+                    status: CapabilityStatus::Partial,
+                    notes: Some("Biblioteca adquirida EA lida localmente via cache offline sincronizado (galaxy-2.0.db origin_*, quando presente), com capas locais WebCache e horas jogadas".into()),
                 },
                 ProviderCapability {
                     key: CapabilityKey::Launch,
@@ -444,6 +448,128 @@ impl GameProvider for EaProvider {
                 &mut seen_ids,
             ) {
                 results.push(item);
+            }
+        }
+
+        // 3. Owned EA library cached locally (origin_* in galaxy-2.0.db when present on machine)
+        //    Enriches installed games with playtime/covers/metadata and adds owned-uninstalled games without duplicates.
+        let galaxy_paths = if let Some(ref ov) = self.override_env {
+            ov.galaxy_db_path
+                .as_ref()
+                .map(|db| (db.clone(), ov.galaxy_webcache_root.clone()))
+        } else {
+            default_galaxy_db_paths()
+        };
+
+        if let Some((db_path, wc_root)) = galaxy_paths
+            && let Ok(cached_games) =
+                read_galaxy_platform_entries("origin", &db_path, wc_root.as_deref(), &ctx.cancel)
+                    .await
+        {
+            let mut seen_norm_titles: HashSet<String> = results
+                .iter()
+                .map(|r| normalize_dedup_title(&r.title))
+                .collect();
+
+            for cg in cached_games {
+                if ctx.cancel.is_cancelled() {
+                    return Err(ProviderError::Cancelled {
+                        provider: "ea".into(),
+                    });
+                }
+                // Skip Steam-linked origin mirrors (e.g. `OFB-EAST:109552299@steam`) to avoid duplicating Steam titles
+                if cg.external_id.to_ascii_lowercase().ends_with("@steam") {
+                    continue;
+                }
+
+                let norm_title = normalize_dedup_title(&cg.title);
+                // If this game is already discovered as installed on disk, enrich it in-place
+                if let Some(existing) = results.iter_mut().find(|r| {
+                    r.external_id.eq_ignore_ascii_case(&cg.external_id)
+                        || normalize_dedup_title(&r.title) == norm_title
+                }) {
+                    if existing.cover_local_path.is_none() {
+                        existing.cover_local_path = cg.cover_local_path;
+                    }
+                    if existing.banner_local_path.is_none() {
+                        existing.banner_local_path = cg.banner_local_path;
+                    }
+                    if existing.icon_local_path.is_none() {
+                        existing.icon_local_path = cg.icon_local_path;
+                    }
+                    if existing.description.is_none() {
+                        existing.description = cg.description;
+                    }
+                    if existing.developer.is_none() {
+                        existing.developer = cg.developer;
+                    }
+                    if existing.release_date.is_none() {
+                        existing.release_date = cg.release_date;
+                    }
+                    if existing.genres.is_empty() {
+                        existing.genres = cg.genres;
+                    }
+                    if existing.playtime_seconds.is_none() {
+                        existing.playtime_seconds = cg.playtime_seconds;
+                    }
+                    if existing.last_played_at.is_none() {
+                        existing.last_played_at = cg.last_played_at;
+                    }
+                    existing
+                        .cross_platform_aliases
+                        .extend(cg.cross_platform_aliases);
+                    continue;
+                }
+
+                if !seen_ids.insert(cg.external_id.to_ascii_lowercase())
+                    || !seen_norm_titles.insert(norm_title)
+                {
+                    continue;
+                }
+
+                let protocol_uri = format!("origin2://game/launch?offerIds={}", cg.external_id);
+                let target_value = if validate_launcher_uri(&protocol_uri).is_ok() {
+                    protocol_uri
+                } else {
+                    String::new()
+                };
+
+                results.push(DiscoveredInstallation {
+                    provider_id: "ea".into(),
+                    external_id: cg.external_id.clone(),
+                    title: cg.title,
+                    game_kind: GameKind::LauncherDependent,
+                    commercial_origin: Some("ea".into()),
+                    entitlement_type: EntitlementType::OwnedPermanent,
+                    install_path: String::new(),
+                    volume_root: None,
+                    size_bytes: None,
+                    install_state: InstallState::Uninstalled,
+                    discovery_source: "ea_galaxy_cache:origin".into(),
+                    cover_local_path: cg.cover_local_path,
+                    banner_local_path: cg.banner_local_path,
+                    icon_local_path: cg.icon_local_path,
+                    description: cg.description,
+                    developer: cg.developer,
+                    publisher: cg.publisher.or_else(|| Some("Electronic Arts".into())),
+                    release_date: cg.release_date,
+                    genres: cg.genres,
+                    playtime_seconds: cg.playtime_seconds,
+                    cross_platform_aliases: cg.cross_platform_aliases,
+                    last_played_at: cg.last_played_at,
+                    launch_target: DiscoveredLaunchTarget {
+                        target_kind: LaunchTargetKind::ProtocolUri,
+                        target_value,
+                        working_dir: None,
+                        allowed_args: vec![],
+                        monitor_process_name: None,
+                    },
+                    source_metadata_json: serde_json::json!({
+                        "content_id": cg.external_id,
+                        "library_source": "galaxy_local_cache_origin",
+                    })
+                    .to_string(),
+                });
             }
         }
 
@@ -817,6 +943,8 @@ mod tests {
                     install_dir: steam_ea_dir,
                 },
             ],
+            galaxy_db_path: None,
+            galaxy_webcache_root: None,
         });
 
         let ctx = DiscoveryContext::new(CancellationToken::new());

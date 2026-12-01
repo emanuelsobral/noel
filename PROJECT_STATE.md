@@ -21,8 +21,8 @@
   2. **Epic Games Launcher:** registro 64-bit + `Win64\EpicGamesLauncher.exe`, EOS isolado, parser `.item` + `catcache.bin` offline (`507` jogos base + capas/banners `cdn1.epicgames.com`).
   3. **GOG GALAXY:** cópia temporária somente leitura de `galaxy-2.0.db` filtrada para `gog_*`, metadados ricos, `GameTimes`, `WebCache` local e aliases multiplataforma.
   4. **Amazon Games (Fase 2C):** `client_detected = true`, `485` jogos únicos (`Entitlements.sqlite` DPAPI autorizado + `GameInstallInfo`/`ProductDetails`), capas oficiais `m.media-amazon.com`, `amazon-games://play/<id>`, `secure.sqlite` 100% ignorado.
-  5. **EA App (Fase 2D):** `client_detected = true` (`v13.735.2.6250`, `EADesktop.exe`, `origin2://`, `15 ms`), `0` falsos positivos em chaves históricas sem `InstallDir`, parser `.mfst` + `__Installer\installerdata.xml` validado em fixtures.
-  6. **Ubisoft Connect (Fase 2D):** `client_detected = true` (`v172.0.13225`, `UbisoftConnect.exe`, `uplay://`, `2 ms`), `0` instalações diretas hoje, dependência cruzada validada em `Tom Clancy's The Division 2` (`uplay_r2_loader64.dll`) sem duplicação.
+  5. **EA App (Fase 2D):** `client_detected = true` (`v13.735.2.6250`, `EADesktop.exe`, `origin2://`, `419 ms`), **`34` jogos únicos da biblioteca adquirida** (cache local `origin_*` em `galaxy-2.0.db` com capas/banners `WebCache` offline e horas jogadas, `@steam` filtrados) + parser `.mfst` / `__Installer\installerdata.xml` para instalados no disco (`0` falsos positivos em chaves históricas sem `InstallDir`).
+  6. **Ubisoft Connect (Fase 2D):** `client_detected = true` (`v172.0.13225`, `UbisoftConnect.exe`, `uplay://`, `415 ms`), **`46` jogos únicos da biblioteca adquirida** via parser protobuf/YAML nativo em Rust puro de `%LOCALAPPDATA%\Ubisoft Game Launcher\cache\configuration\configurations` + enriquecimento local `WebCache`/horas + cache automático em segundo plano de capas/banners oficiais `ubistatic3-a.akamaihd.net`, agrupado sem duplicatas com a instalação Steam de `Tom Clancy's The Division 2` (`uplay_r2_loader64.dll`).
   7. **Rockstar Games Launcher (Fase 2D):** `client_detected = true` (`v1.0.106.2879`, `Launcher.exe`, `1 ms`) via identificação multifatorial (`PE VersionInfo` em Rust puro + `rockstar://` + Uninstall + `%PROGRAMDATA%\Rockstar Games\Launcher`; `Launcher.exe` falso rejeitado em teste unitário), `titles.dat` cifrado ignorado, dependência cruzada validada em `Grand Theft Auto: San Andreas - The Definitive Edition` (`title.rgl`, `Rockstar-Games-Launcher.exe`, `Social-Club-Setup.exe`) sem duplicação.
   8. **Hydra Launcher (Aba `/hydra`):** leitor LevelDB/Snappy em Rust puro (`1` ativo instalado: `Cities: Skylines II`).
   9. **Hytale Launcher:** `patchline.json` + `HytaleClient.exe` + card somente leitura de mundos (`Chap1`), `45` mods filtráveis e tamanho real no `C:`.
@@ -48,7 +48,7 @@
 - `cargo fmt --all -- --check`: **PASSOU** (0 diffs)
 - `cargo clippy --workspace --exclude nexus-desktop --all-targets -- -D warnings`: **PASSOU** (0 warnings, 0 erros)
 - `cargo test --workspace --exclude nexus-desktop`: **PASSOU** (`42/42` testes unitários, regressão e integração aprovados)
-- `integration_phase2d --ignored --nocapture` (dados reais): **PASSOU** (`ea` `13.735.2.6250`, `ubisoft` `172.0.13225`, `rockstar` `1.0.106.2879` via PE `VersionInfo`, `The Division 2 → ubisoft`, `GTA San Andreas DE → rockstar`, 0 duplicatas, `1,85 s`)
+- `integration_phase2d --ignored --nocapture` (dados reais): **PASSOU** (`ea` `13.735.2.6250` com `34` jogos, `ubisoft` `172.0.13225` com `46` jogos, `rockstar` `1.0.106.2879` via PE `VersionInfo`, `The Division 2 → ubisoft`, `GTA San Andreas DE → rockstar`, 0 duplicatas, `2,60 s`)
 - `pnpm --filter @nexus/desktop typecheck`: **PASSOU** (0 erros)
 - `pnpm --filter @nexus/desktop exec biome check .`: **PASSOU** (`28` arquivos, 0 erros)
 - `pnpm --filter @nexus/desktop test -- --run` (Vitest): **PASSOU** (`2/2` testes)

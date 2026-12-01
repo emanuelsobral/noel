@@ -306,6 +306,8 @@ impl LaunchEngine {
                 "com.epicgames.launcher://apps/{}?action=install",
                 pg.external_id
             ),
+            "ubisoft" => format!("uplay://install/{}", pg.external_id),
+            "ea" => format!("origin2://game/launch?offerIds={}", pg.external_id),
             _ => {
                 return Err(CoreError::Launch(format!(
                     "instalação remota não suportada pelo provedor '{provider_id}'"

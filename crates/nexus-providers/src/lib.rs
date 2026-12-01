@@ -3,6 +3,7 @@ pub mod dependencies;
 pub mod ea;
 pub mod epic;
 pub mod error;
+pub mod galaxy_cache;
 pub mod gamewave;
 pub mod gog;
 pub mod horizon;

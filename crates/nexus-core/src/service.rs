@@ -96,9 +96,7 @@ impl NexusCore {
             && !trigger_kind.starts_with("real_validation")
             && trigger_kind != "test"
         {
-            for target_provider in [
-                "hydra", "gamewave", "hytale", "horizon", "ea", "ubisoft", "rockstar",
-            ] {
+            for target_provider in ["hydra", "gamewave", "hytale", "horizon", "rockstar"] {
                 if provider_filter.is_none() || provider_filter == Some(target_provider) {
                     let _ = self
                         .artwork
@@ -116,6 +114,12 @@ impl NexusCore {
                 let art = self.artwork.clone();
                 tokio::spawn(async move {
                     let _ = art.auto_fill_epic_official_covers().await;
+                });
+            }
+            if provider_filter.is_none() || provider_filter == Some("ubisoft") {
+                let art = self.artwork.clone();
+                tokio::spawn(async move {
+                    let _ = art.auto_fill_ubisoft_official_covers().await;
                 });
             }
         }

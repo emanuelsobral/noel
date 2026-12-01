@@ -70,7 +70,7 @@
 - **Executável:** `C:\Program Files (x86)\Ubisoft\Ubisoft Game Launcher\UbisoftConnect.exe` (v`172.0.13225` via `Uninstall\Uplay`)
 - **Registro:** `HKLM\SOFTWARE\WOW6432Node\Ubisoft\Launcher` (`InstallDir`, `Version = 13225`), subchave `Installs` (`0` instalações diretas atualmente).
 - **Protocolo:** `uplay://` → `"C:\Program Files (x86)\Ubisoft\Ubisoft Game Launcher\UbisoftConnect.exe" "%1"`
-- **Implementação validada (`crates/nexus-providers/src/ubisoft/mod.rs` + `dependencies.rs`):** detectado em `2 ms`, ignora `user.dat`/tokens/spool, evita duplicação de caminhos `steamapps\common`, lança instalações diretas via `uplay://launch/<id>/0` e persiste dependência cruzada validada em `Tom Clancy's The Division 2` (`uplay_r2_loader64.dll`).
+- **Implementação validada (`crates/nexus-providers/src/ubisoft/mod.rs` + `galaxy_cache.rs` + `dependencies.rs`):** **`46` jogos únicos descobertos em `415 ms`** via parser protobuf/YAML nativo em Rust puro de `%LOCALAPPDATA%\Ubisoft Game Launcher\cache\configuration\configurations` (filtrando DLCs sem `start_game:`, servidores PTS/PPS e duplicatas Steam) enriquecido com `WebCache`/horas locais e cache em segundo plano de capas/banners oficiais `ubistatic3-a.akamaihd.net`; ignora `user.dat`/tokens/spool, lança via `uplay://launch/<id>/0`, instala via `uplay://install/<id>` e persiste dependência cruzada validada em `Tom Clancy's The Division 2` (`uplay_r2_loader64.dll`) sem duplicar.
 
 ---
 
@@ -128,7 +128,7 @@
 - **Executáveis:** `C:\Program Files\Electronic Arts\EA Desktop\EA Desktop\EADesktop.exe` e `EALauncher.exe` (v`13.735.2.6250`).
 - **Registro:** `HKLM\SOFTWARE\Electronic Arts\EA Desktop` e `WOW6432Node` (`DesktopAppPath`, `ClientPath`, `LauncherAppPath`, `DestagerLoopCheck\UpdateTargetVersion`). Chaves históricas em `WOW6432Node\Origin Games\*` sem `InstallDir` são descartadas (zero falsos positivos).
 - **Protocolo:** `origin2://` → `C:\Program Files\Electronic Arts\EA Desktop\EA Desktop\EALauncher.exe "%1"`
-- **Implementação validada (`crates/nexus-providers/src/ea/mod.rs`):** detectado em `15 ms`, parser de `%PROGRAMDATA%\Origin\LocalContent\*\*.mfst` e `__Installer\installerdata.xml` validado em fixtures, ignora caminhos `steamapps\common` (tratados via `launcher_dependencies = ea`) e ignora caches/sessões cifradas em `ProgramData\EA Desktop\<hash>`.
+- **Implementação validada (`crates/nexus-providers/src/ea/mod.rs` + `galaxy_cache.rs`):** **`34` jogos únicos descobertos em `419 ms`** mesclando instalações locais (`.mfst` + `__Installer\installerdata.xml` + registro validado) com a biblioteca adquirida offline `origin_*` de `galaxy-2.0.db` (quando presente, com capas/banners/ícones `WebCache` offline, horas jogadas e aliases multiplataforma; `@steam` e chaves obsoletas sem `InstallDir` filtrados); ignora caches cifrados em `ProgramData\EA Desktop\<hash>`.
 
 ---
 

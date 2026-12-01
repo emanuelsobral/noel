@@ -251,6 +251,37 @@ pub fn validate_epic_artwork_url(raw: &str) -> Result<String, DomainError> {
     Ok(parsed.to_string())
 }
 
+/// Validates an official Ubisoft Connect CDN artwork URL (`ubistatic3-a.akamaihd.net`, `ubistatic-a.akamaihd.net`).
+pub fn validate_ubisoft_artwork_url(raw: &str) -> Result<String, DomainError> {
+    let trimmed = raw.trim();
+    if trimmed.chars().any(|c| c.is_control()) {
+        return Err(DomainError::Validation(
+            "URL de arte Ubisoft contém caracteres de controle inválidos".into(),
+        ));
+    }
+    let parsed = Url::parse(trimmed)
+        .map_err(|e| DomainError::Validation(format!("URL de arte Ubisoft malformada: {e}")))?;
+    if parsed.scheme() != "https" {
+        return Err(DomainError::DisallowedUriScheme(
+            parsed.scheme().to_string(),
+        ));
+    }
+    let host = parsed
+        .host_str()
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    let allowed = matches!(
+        host.as_str(),
+        "ubistatic3-a.akamaihd.net" | "ubistatic2-a.akamaihd.net" | "ubistatic-a.akamaihd.net"
+    );
+    if !allowed {
+        return Err(DomainError::Validation(format!(
+            "host remoto não autorizado para arte Ubisoft: {host}"
+        )));
+    }
+    Ok(parsed.to_string())
+}
+
 /// Maximum allowed size in bytes for downloaded or user-uploaded artwork (including animated WebM/APNG).
 pub const MAX_ARTWORK_BYTES: usize = 100 * 1024 * 1024;
 
