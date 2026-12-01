@@ -1,4 +1,5 @@
 pub mod amazon;
+pub mod battlenet;
 pub mod dependencies;
 pub mod ea;
 pub mod epic;
@@ -19,6 +20,7 @@ pub mod traits;
 pub mod ubisoft;
 
 pub use amazon::AmazonProvider;
+pub use battlenet::BattlenetProvider;
 pub use dependencies::{DetectedLauncherDependency, detect_installation_dependencies};
 pub use ea::EaProvider;
 pub use epic::EpicProvider;

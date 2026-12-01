@@ -4,6 +4,15 @@ Todas as alterações relevantes do **NEXUS Gaming Hub** serão registradas nest
 
 ---
 
+## [0.6.0-phase2e] — 2026-12-01
+
+### Adicionado (Fase 2E — Battle.net e Edições/Flavors)
+- **Battle.net Provider (`crates/nexus-providers/src/battlenet/mod.rs`):** detecção via `Uninstall\Battle.net`, protocolo `battlenet://` e `product.db` (`v2.53.8.17986`); decodificador Protobuf em Rust puro (`#![forbid(unsafe_code)]`) para `C:\ProgramData\Battle.net\Agent\product.db`; leitura defensiva de `Battle.net.config` (exclusivamente `Games`, ignorando `SavedAccountNames`/tokens); parser de `.build.info` e `<flavor>\.flavor.info`; cálculo limitado do tamanho real em disco; agrupamento de múltiplos flavors (ex.: `wowf` + `wow`) sob um único jogo canônico sem duplicatas; lançamento via `battlenet://<product_code>`.
+- **Edições/Flavors (`game_editions` + `BattleNetDetailsCard`):** persistência idempotente de `game_editions` em `NexusDatabase`, exposição de `GameEditionView` em `GameDetail` (Rust e TypeScript), badges de edição no cabeçalho e card dedicado `BattleNetDetailsCard` em `GameDetailPage.tsx` exibindo flavor, versão, branch, idioma e executável.
+- **Validação Real (2026-12-01):** `43/43` testes Rust + `2/2` Vitest + `integration_phase2e` real confirmando Battle.net `v2.53.8.17986` em `15 ms`, `World of Warcraft` (`H:\Games\World of Warcraft`, `48,1 GB`), edição `wowf` (`Classic Era / Forever (_forever_)`) em `game_editions`, último acesso `2026-11-09` e `battlenet://WoW` com idempotência total (`0` duplicatas).
+
+---
+
 ## [0.5.0-phase2d] — 2026-12-01
 
 ### Adicionado (Fase 2D — EA App, Ubisoft Connect, Rockstar Games Launcher e Dependências Cruzadas)

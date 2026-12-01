@@ -265,6 +265,13 @@ pub struct InstallationView {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GameEditionView {
+    pub id: Uuid,
+    pub edition_code: String,
+    pub edition_name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GameDetail {
     pub id: Uuid,
     pub canonical_title: String,
@@ -294,6 +301,8 @@ pub struct GameDetail {
     pub data_source: String,
     pub provider_games: Vec<ProviderGameView>,
     pub installations: Vec<InstallationView>,
+    #[serde(default)]
+    pub editions: Vec<GameEditionView>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]

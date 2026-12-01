@@ -72,20 +72,12 @@ impl GameProvider for PlannedProvider {
 }
 
 pub fn planned_providers() -> Vec<Arc<dyn GameProvider>> {
-    let entries: &[(&str, &str, ProviderCategory, &str)] = &[
-        (
-            "battlenet",
-            "Battle.net",
-            ProviderCategory::Publisher,
-            "Fase 2E",
-        ),
-        (
-            "xbox",
-            "Xbox / Microsoft Store",
-            ProviderCategory::Storefront,
-            "Fase 2F",
-        ),
-    ];
+    let entries: &[(&str, &str, ProviderCategory, &str)] = &[(
+        "xbox",
+        "Xbox / Microsoft Store",
+        ProviderCategory::Storefront,
+        "Fase 2F",
+    )];
 
     entries
         .iter()

@@ -35,6 +35,80 @@ import { nexusApi } from '../lib/ipc';
 import { useUiStore } from '../store/uiStore';
 import type { BacklogStatus } from '../types/ipc';
 
+interface BattleNetFlavorItem {
+  code: string;
+  edition_name: string;
+  folder?: string | null;
+  version?: string | null;
+  branch?: string | null;
+  region?: string | null;
+  language?: string | null;
+  executable?: string | null;
+}
+
+interface BattleNetMetadata {
+  family?: string;
+  launch_code?: string;
+  flavors?: BattleNetFlavorItem[];
+}
+
+function BattleNetDetailsCard({ meta }: { meta: BattleNetMetadata }) {
+  const flavors = meta.flavors ?? [];
+  if (flavors.length === 0) return null;
+
+  return (
+    <div className="rounded-xl border border-[#232B3D] bg-[#11151E] p-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <h2 className="text-sm font-semibold text-[#EEF2FA]">
+            Edições e Flavors Battle.net ({flavors.length})
+          </h2>
+          {meta.launch_code && (
+            <span className="rounded border border-[#4C82FF]/40 bg-[#4C82FF]/10 px-2 py-0.5 text-[10px] font-medium text-[#CFE0FF]">
+              battlenet://{meta.launch_code}
+            </span>
+          )}
+        </div>
+        <span className="text-[11px] text-[#6E7C99]">product.db · .build.info · .flavor.info</span>
+      </div>
+
+      <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
+        {flavors.map((fl) => (
+          <div
+            key={fl.code}
+            className="rounded-lg border border-[#232B3D] bg-[#0D1017] p-3.5 text-xs"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold text-[#EEF2FA]">{fl.edition_name}</span>
+              <span className="rounded border border-[#4C82FF]/35 bg-[#4C82FF]/10 px-1.5 py-0.5 font-mono text-[10px] text-[#CFE0FF]">
+                {fl.code}
+              </span>
+            </div>
+            <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-[#94A0B8]">
+              {fl.version && (
+                <span className="tabular-nums">
+                  Versão: <strong className="text-[#CBD5E8]">{fl.version}</strong>
+                </span>
+              )}
+              {fl.branch && (
+                <span>
+                  Branch: <strong className="text-[#CBD5E8]">{fl.branch.toUpperCase()}</strong>
+                </span>
+              )}
+              {fl.language && (
+                <span>
+                  Idioma: <strong className="text-[#CBD5E8]">{fl.language}</strong>
+                </span>
+              )}
+              {fl.executable && <span className="font-mono text-[#6E7C99]">{fl.executable}</span>}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 interface HytaleMetadata {
   patchline?: string;
   saves_count?: number;
@@ -696,6 +770,14 @@ export function GameDetailPage() {
                     Unidade {primaryInstall.volume_root.replace(/\\+$/, '')}
                   </span>
                 )}
+                {game.editions?.map((ed) => (
+                  <span
+                    key={ed.id}
+                    className="rounded border border-[#4C82FF]/40 bg-[#4C82FF]/10 px-2 py-0.5 text-[11px] font-medium text-[#CFE0FF]"
+                  >
+                    {ed.edition_name}
+                  </span>
+                ))}
                 {primaryInstall?.launcher_dependencies?.map((dep) => (
                   <span
                     key={dep.required_provider_id}
@@ -905,6 +987,19 @@ export function GameDetailPage() {
             try {
               const parsed = JSON.parse(horizonPg.source_metadata_json) as HorizonMetadata;
               return <HorizonDetailsCard meta={parsed} />;
+            } catch {
+              return null;
+            }
+          })()}
+
+          {(() => {
+            const bnetPg = game.provider_games.find(
+              (pg) => pg.provider_id === 'battlenet' && pg.source_metadata_json,
+            );
+            if (!bnetPg?.source_metadata_json) return null;
+            try {
+              const parsed = JSON.parse(bnetPg.source_metadata_json) as BattleNetMetadata;
+              return <BattleNetDetailsCard meta={parsed} />;
             } catch {
               return null;
             }

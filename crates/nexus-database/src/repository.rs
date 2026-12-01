@@ -430,6 +430,57 @@ impl NexusDatabase {
             }
         }
 
+        // 3b. Upsert declared editions/flavors (e.g. Battle.net `wowf`, `_retail_`) into `game_editions`
+        if let Ok(meta_val) = serde_json::from_str::<serde_json::Value>(&item.source_metadata_json)
+            && let Some(editions) = meta_val.get("editions").and_then(|v| v.as_array())
+        {
+            let mut first_edition_id: Option<String> = None;
+            for ed in editions {
+                let Some(code) = ed.get("code").and_then(|v| v.as_str()).map(str::trim) else {
+                    continue;
+                };
+                let Some(name) = ed.get("name").and_then(|v| v.as_str()).map(str::trim) else {
+                    continue;
+                };
+                if code.is_empty() || name.is_empty() {
+                    continue;
+                }
+                let new_ed_id = Uuid::new_v4().to_string();
+                sqlx::query(
+                    r#"
+                    INSERT INTO game_editions (id, game_id, edition_code, edition_name, created_at)
+                    VALUES (?1, ?2, ?3, ?4, ?5)
+                    ON CONFLICT(game_id, edition_code) DO UPDATE SET
+                        edition_name = excluded.edition_name
+                    "#,
+                )
+                .bind(&new_ed_id)
+                .bind(&game_id_str)
+                .bind(code)
+                .bind(name)
+                .bind(&now)
+                .execute(&mut *tx)
+                .await?;
+
+                if first_edition_id.is_none() {
+                    first_edition_id = sqlx::query_scalar(
+                        "SELECT id FROM game_editions WHERE game_id = ?1 AND edition_code = ?2",
+                    )
+                    .bind(&game_id_str)
+                    .bind(code)
+                    .fetch_optional(&mut *tx)
+                    .await?;
+                }
+            }
+            if let Some(ref ed_id) = first_edition_id {
+                sqlx::query("UPDATE provider_games SET edition_id = ?1 WHERE id = ?2")
+                    .bind(ed_id)
+                    .bind(&pg_id_str)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+        }
+
         // 4. Refresh FTS5 row for this game
         Self::refresh_fts_tx(&mut tx, &game_id_str).await?;
 
@@ -2092,6 +2143,22 @@ impl NexusDatabase {
             .as_deref()
             .and_then(|s| Uuid::parse_str(s).ok());
 
+        let edition_rows = sqlx::query(
+            "SELECT id, edition_code, edition_name FROM game_editions WHERE game_id = ?1 ORDER BY edition_name ASC",
+        )
+        .bind(&id_str)
+        .fetch_all(&self.pool)
+        .await?;
+
+        let mut editions = Vec::with_capacity(edition_rows.len());
+        for er in edition_rows {
+            editions.push(nexus_domain::GameEditionView {
+                id: Uuid::parse_str(&er.try_get::<String, _>("id")?)?,
+                edition_code: er.try_get("edition_code")?,
+                edition_name: er.try_get("edition_name")?,
+            });
+        }
+
         Ok(GameDetail {
             id: game_id,
             canonical_title: row.try_get("canonical_title")?,
@@ -2121,6 +2188,7 @@ impl NexusDatabase {
             data_source: row.try_get("data_source")?,
             provider_games,
             installations,
+            editions,
         })
     }
 

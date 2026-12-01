@@ -288,6 +288,12 @@ export interface InstallationView {
   launcher_dependencies?: LauncherDependencyView[];
 }
 
+export interface GameEditionView {
+  id: string;
+  edition_code: string;
+  edition_name: string;
+}
+
 export interface GameDetail {
   id: string;
   canonical_title: string;
@@ -317,6 +323,7 @@ export interface GameDetail {
   data_source: string;
   provider_games: ProviderGameView[];
   installations: InstallationView[];
+  editions?: GameEditionView[];
 }
 
 export interface LibraryFilter {

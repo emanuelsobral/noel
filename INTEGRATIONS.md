@@ -74,24 +74,15 @@
 
 ---
 
-## 5. Battle.net (`provider_id = "battlenet"`)
+## 5. Battle.net (`provider_id = "battlenet"`) — **Implementada e Validada (Fase 2E)**
 
-### Evidências Locais Verificadas (2026-11-30)
-- **Executável:** `C:\Program Files (x86)\Battle.net\Battle.net.exe` (v`2.53.8.17986`)
-- **Registro:** `HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Battle.net` (`InstallLocation`) + `Capabilities`.
-- **Protocolo:** `battlenet://` → `"C:\Program Files (x86)\Battle.net\Battle.net.exe" --uri="%1"`
+### Evidências Locais Verificadas (2026-12-01)
+- **Executável:** `C:\Program Files (x86)\Battle.net\Battle.net.exe` (v`2.53.8.17986` lida de `product.db`)
+- **Registro:** `HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Battle.net` (`InstallLocation`, `DisplayIcon`) + protocolo `battlenet://`.
 - **Dados locais:**
-  - `C:\ProgramData\Battle.net\Agent\product.db` (formato binário Protobuf).
-  - `%APPDATA%\Battle.net\Battle.net.config` (JSON contendo `Games: { battle_net, wowf }`).
-- **Jogo real verificado:** `H:\Games\World of Warcraft`
-  - `.build.info` (tabela delimitada por `|`): branch `us`, ativo `1`, versão `1.60.1.70862`, produto `wowf`.
-  - `_forever_\.flavor.info`: `Product Flavor = wowf` (World of Warcraft Classic Era / Forever), executável `_forever_\Wow.exe`.
-
-### Estratégia Técnica
-- Combinar parser resiliente de `product.db` (Protobuf) + `Battle.net.config` (JSON) + validação de `.build.info` e `.flavor.info` na pasta de instalação.
-- Modelar **flavors/edições** explicitamente (ex.: WoW Retail `wow`, Classic Era `wowf`, Classic Progression, PTR) como `game_editions` vinculadas ao jogo canônico sem gerar duplicatas confusas.
-- Lançamento autorizado: `battlenet://<product_code>` (ex.: `battlenet://WoW`).
-- Fase 4 (opcional): API oficial Blizzard OAuth 2.0 (`oauth.battle.net`) por jogo específico (WoW/D3/SC2), sem presumir sistema universal de conquistas Battle.net.
+  - `C:\ProgramData\Battle.net\Agent\product.db` (Protobuf decodificado em Rust puro sem `unsafe`: `uid`, `product_code`, `install_path`, `play_region`, `language`, `flavor_dir`, `version`, `family`).
+  - `%APPDATA%\Battle.net\Battle.net.config` (somente chave `Games.<uid>.LastPlayed`/`LastActioned`; `SavedAccountNames` e `Client` estritamente ignorados).
+- **Implementação validada (`crates/nexus-providers/src/battlenet/mod.rs`):** detectado em `15 ms`, importa `World of Warcraft` em `H:\Games\World of Warcraft` (`48,1 GB`), persiste edição/flavor `wowf` (`Classic Era / Forever (_forever_)`) em `game_editions` (agrupando múltiplos flavors WoW sem duplicatas), exibe card `BattleNetDetailsCard` na página de detalhes e lança via `battlenet://WoW`.
 
 ---
 
