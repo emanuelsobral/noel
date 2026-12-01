@@ -190,17 +190,20 @@ pub fn validate_steamgriddb_asset_url(raw: &str) -> Result<String, DomainError> 
     Ok(parsed.to_string())
 }
 
+/// Maximum allowed size in bytes for downloaded or user-uploaded artwork (including animated WebM/APNG).
+pub const MAX_ARTWORK_BYTES: usize = 100 * 1024 * 1024;
+
 /// Validates image/animated artwork bytes by magic header and returns the safe canonical extension.
 /// Supports static and animated formats: PNG/APNG, JPEG, WebP (static/animated), GIF, ICO, WebM.
 pub fn detect_valid_image_extension(bytes: &[u8]) -> Result<&'static str, DomainError> {
-    const MAX_IMAGE_BYTES: usize = 25 * 1024 * 1024;
     if bytes.is_empty() {
         return Err(DomainError::Validation("arquivo de imagem vazio".into()));
     }
-    if bytes.len() > MAX_IMAGE_BYTES {
-        return Err(DomainError::Validation(
-            "arte excede o limite máximo permitido de 25 MB".into(),
-        ));
+    if bytes.len() > MAX_ARTWORK_BYTES {
+        let mb = bytes.len() as f64 / (1024.0 * 1024.0);
+        return Err(DomainError::Validation(format!(
+            "arte ({mb:.1} MB) excede o limite máximo permitido de 100 MB"
+        )));
     }
 
     // PNG / APNG: 89 50 4E 47 0D 0A 1A 0A

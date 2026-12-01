@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use nexus_database::NexusDatabase;
 use nexus_domain::{
-    ArtworkKind, BatchArtworkProgressEvent, BatchArtworkSummary, GameDetail, SteamGridDbAsset,
-    SteamGridDbGame, SteamGridDbStatus, detect_valid_image_extension,
+    ArtworkKind, BatchArtworkProgressEvent, BatchArtworkSummary, GameDetail, MAX_ARTWORK_BYTES,
+    SteamGridDbAsset, SteamGridDbGame, SteamGridDbStatus, detect_valid_image_extension,
     validate_steamgriddb_asset_url,
 };
 use reqwest::Client;
@@ -21,7 +21,7 @@ use crate::paths::NexusPaths;
 const SGDB_SERVICE_NAME: &str = "com.nexus.gaminghub.steamgriddb";
 const SGDB_ACCOUNT_NAME: &str = "api_key";
 const SGDB_BASE_URL: &str = "https://www.steamgriddb.com/api/v2";
-const MAX_ARTWORK_BYTES: u64 = 100 * 1024 * 1024;
+const MAX_ARTWORK_BYTES_U64: u64 = MAX_ARTWORK_BYTES as u64;
 const CACHE_EXTENSIONS: &[&str] = &["png", "jpg", "webp", "gif", "ico", "webm"];
 
 #[derive(Debug, Deserialize)]
@@ -417,7 +417,7 @@ impl ArtworkService {
             )));
         }
         if let Some(len) = resp.content_length()
-            && len > MAX_ARTWORK_BYTES
+            && len > MAX_ARTWORK_BYTES_U64
         {
             let mb = len as f64 / (1024.0 * 1024.0);
             return Err(CoreError::Artwork(format!(
@@ -429,7 +429,7 @@ impl ArtworkService {
             .bytes()
             .await
             .map_err(|e| CoreError::Artwork(format!("falha ao ler bytes da arte: {e}")))?;
-        if bytes.len() as u64 > MAX_ARTWORK_BYTES {
+        if bytes.len() > MAX_ARTWORK_BYTES {
             let mb = bytes.len() as f64 / (1024.0 * 1024.0);
             return Err(CoreError::Artwork(format!(
                 "arte remota ({mb:.1} MB) excede o limite seguro de 100 MB"
@@ -463,7 +463,7 @@ impl ArtworkService {
         }
 
         let meta = std::fs::metadata(src)?;
-        if meta.len() > MAX_ARTWORK_BYTES {
+        if meta.len() > MAX_ARTWORK_BYTES_U64 {
             let mb = meta.len() as f64 / (1024.0 * 1024.0);
             return Err(CoreError::Artwork(format!(
                 "arquivo de arte ({mb:.1} MB) excede o limite máximo de 100 MB"
@@ -664,11 +664,12 @@ impl ArtworkService {
             )));
         }
         if let Some(len) = resp.content_length()
-            && len > MAX_ARTWORK_BYTES
+            && len > MAX_ARTWORK_BYTES_U64
         {
-            return Err(CoreError::Artwork(
-                "arte remota excede limite de 25 MB".into(),
-            ));
+            let mb = len as f64 / (1024.0 * 1024.0);
+            return Err(CoreError::Artwork(format!(
+                "arte remota ({mb:.1} MB) excede o limite de 100 MB"
+            )));
         }
         let bytes = resp
             .bytes()
