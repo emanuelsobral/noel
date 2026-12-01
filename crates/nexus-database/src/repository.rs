@@ -1465,6 +1465,22 @@ impl NexusDatabase {
         Ok(removed)
     }
 
+    /// Returns the raw `source_metadata_json` stored for a canonical game under a provider.
+    pub async fn get_provider_metadata_json(
+        &self,
+        game_id: Uuid,
+        provider_id: &str,
+    ) -> Result<Option<String>, DatabaseError> {
+        let raw: Option<String> = sqlx::query_scalar(
+            "SELECT source_metadata_json FROM provider_games WHERE game_id = ?1 AND provider_id = ?2 LIMIT 1",
+        )
+        .bind(game_id.to_string())
+        .bind(provider_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(raw)
+    }
+
     /// Queries the library using FTS5 search, combined filters, and deterministic sorting.
     pub async fn list_games(
         &self,

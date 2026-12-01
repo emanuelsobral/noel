@@ -117,9 +117,11 @@ export function GameWavePage() {
   const rescanMutation = useMutation({
     mutationFn: () => nexusApi.runDiscovery('gamewave'),
     onSuccess: () => {
+      useUiStore.getState().bumpArtworkRevision();
       void queryClient.invalidateQueries({ queryKey: ['gamewave-catalog'] });
       void queryClient.invalidateQueries({ queryKey: ['games'] });
       void queryClient.invalidateQueries({ queryKey: ['providers'] });
+      void queryClient.invalidateQueries({ queryKey: ['storage'] });
     },
   });
 

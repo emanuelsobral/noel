@@ -266,10 +266,13 @@ async fn discover_single_provider(
                     }
                 }
             }
-            // Keep Hydra tab strictly synchronized with active Hydra library entries
-            if provider_id == "hydra" && !cancel.is_cancelled() && last_persist_err.is_none() {
+            // Keep Hydra & GameWave tabs strictly synchronized with active local library entries
+            if (provider_id == "hydra" || provider_id == "gamewave")
+                && !cancel.is_cancelled()
+                && last_persist_err.is_none()
+            {
                 let _ = db
-                    .prune_stale_provider_games("hydra", &active_external_ids)
+                    .prune_stale_provider_games(&provider_id, &active_external_ids)
                     .await;
             }
             let _ = db

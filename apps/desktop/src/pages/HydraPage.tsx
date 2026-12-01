@@ -50,6 +50,7 @@ export function HydraPage() {
   const rescanMutation = useMutation({
     mutationFn: () => nexusApi.runDiscovery('hydra'),
     onSuccess: () => {
+      useUiStore.getState().bumpArtworkRevision();
       void queryClient.invalidateQueries({ queryKey: ['games'] });
       void queryClient.invalidateQueries({ queryKey: ['providers'] });
       void queryClient.invalidateQueries({ queryKey: ['storage'] });

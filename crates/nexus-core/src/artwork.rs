@@ -234,10 +234,22 @@ impl ArtworkService {
         let key = self.require_api_key()?;
 
         let mut results = Vec::new();
-        if let Some(steam_pg) = detail.provider_games.iter().find(|pg| {
-            pg.provider_id == "steam" && pg.external_id.chars().all(|c| c.is_ascii_digit())
-        }) {
-            let url = format!("{SGDB_BASE_URL}/games/steam/{}", steam_pg.external_id);
+        let steam_app_id = detail.provider_games.iter().find_map(|pg| {
+            if pg.provider_id == "steam" && pg.external_id.chars().all(|c| c.is_ascii_digit()) {
+                return Some(pg.external_id.as_str());
+            }
+            if pg.provider_id == "hydra"
+                && let Some(appid) = pg.external_id.strip_prefix("hydra4-steam:")
+                && !appid.is_empty()
+                && appid.chars().all(|c| c.is_ascii_digit())
+            {
+                return Some(appid);
+            }
+            None
+        });
+
+        if let Some(appid) = steam_app_id {
+            let url = format!("{SGDB_BASE_URL}/games/steam/{appid}");
             if let Ok(resp) = self.http.get(&url).bearer_auth(&key).send().await
                 && resp.status().is_success()
                 && let Ok(env) = resp.json::<SgdbEnvelope<RawSgdbGame>>().await
@@ -641,6 +653,182 @@ impl ArtworkService {
             failed,
             cancelled: false,
         })
+    }
+
+    /// Automatically populates the first SteamGridDB artwork (cover, banner, logo) for games of
+    /// specialized local providers (e.g., `hydra`, `gamewave`) that don't ship local covers.
+    /// - Uses verified `cover_url` from `source_metadata_json` directly if available (no API key needed).
+    /// - When a SteamGridDB API key is configured in Windows Credential Manager, resolves the game
+    ///   (by exact Steam AppID first, then title search) and caches the first Grid, Hero, and Logo.
+    /// - Never overwrites existing or user-locked artwork; silently no-ops when offline or unconfigured.
+    pub async fn auto_fill_provider_missing_artwork(
+        &self,
+        provider_id: &str,
+        cancel: &CancellationToken,
+    ) -> usize {
+        let Ok(cards) = self
+            .db
+            .list_games(&nexus_domain::LibraryFilter {
+                provider_id: Some(provider_id.to_string()),
+                include_hidden: true,
+                ..Default::default()
+            })
+            .await
+        else {
+            return 0;
+        };
+
+        let has_api_key = self.load_api_key().ok().flatten().is_some();
+        let mut updated = 0usize;
+
+        for card in cards.into_iter().take(25) {
+            if cancel.is_cancelled() {
+                break;
+            }
+            let Ok(detail) = self.db.get_game_detail(card.id).await else {
+                continue;
+            };
+
+            let mut needs_cover = detail.cover_cache_path.is_none()
+                && !detail.locked_fields.iter().any(|f| f == "cover_cache_path");
+            let needs_banner = detail.banner_cache_path.is_none()
+                && !detail
+                    .locked_fields
+                    .iter()
+                    .any(|f| f == "banner_cache_path");
+            let needs_logo = detail.logo_cache_path.is_none()
+                && !detail.locked_fields.iter().any(|f| f == "logo_cache_path");
+
+            if !needs_cover && !needs_banner && !needs_logo {
+                continue;
+            }
+
+            let mut any_updated = false;
+
+            // 1. Direct verified SteamGridDB CDN cover_url embedded in provider metadata (e.g., GameWave library.json)
+            if needs_cover {
+                let meta_cover = self
+                    .db
+                    .get_provider_metadata_json(card.id, provider_id)
+                    .await
+                    .ok()
+                    .flatten()
+                    .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+                    .and_then(|v| {
+                        v.get("cover_url")
+                            .and_then(|c| c.as_str())
+                            .map(str::to_string)
+                    });
+                if let Some(url) = meta_cover
+                    && validate_steamgriddb_asset_url(&url).is_ok()
+                    && tokio::time::timeout(
+                        Duration::from_secs(10),
+                        self.apply_remote_artwork_inner(card.id, ArtworkKind::Cover, &url, false),
+                    )
+                    .await
+                    .is_ok_and(|r| r.is_ok())
+                {
+                    needs_cover = false;
+                    any_updated = true;
+                }
+            }
+
+            // 2. SteamGridDB API automatic first-result fill when key is configured
+            if has_api_key && (needs_cover || needs_banner || needs_logo) && !cancel.is_cancelled()
+            {
+                let sgdb_games = tokio::time::timeout(
+                    Duration::from_secs(10),
+                    self.resolve_steamgriddb_games_for_game(card.id),
+                )
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .unwrap_or_default();
+
+                if let Some(best) = sgdb_games.first() {
+                    if needs_cover
+                        && !cancel.is_cancelled()
+                        && let Ok(Ok(assets)) = tokio::time::timeout(
+                            Duration::from_secs(10),
+                            self.list_steamgriddb_assets(best.id, ArtworkKind::Cover, None),
+                        )
+                        .await
+                        && let Some(first) = assets.first()
+                        && tokio::time::timeout(
+                            Duration::from_secs(15),
+                            self.apply_remote_artwork_inner(
+                                card.id,
+                                ArtworkKind::Cover,
+                                &first.url,
+                                false,
+                            ),
+                        )
+                        .await
+                        .is_ok_and(|r| r.is_ok())
+                    {
+                        any_updated = true;
+                    }
+
+                    if needs_banner
+                        && !cancel.is_cancelled()
+                        && let Ok(Ok(assets)) = tokio::time::timeout(
+                            Duration::from_secs(10),
+                            self.list_steamgriddb_assets(best.id, ArtworkKind::Banner, None),
+                        )
+                        .await
+                        && let Some(first) = assets.first()
+                        && tokio::time::timeout(
+                            Duration::from_secs(15),
+                            self.apply_remote_artwork_inner(
+                                card.id,
+                                ArtworkKind::Banner,
+                                &first.url,
+                                false,
+                            ),
+                        )
+                        .await
+                        .is_ok_and(|r| r.is_ok())
+                    {
+                        any_updated = true;
+                    }
+
+                    if needs_logo
+                        && !cancel.is_cancelled()
+                        && let Ok(Ok(assets)) = tokio::time::timeout(
+                            Duration::from_secs(10),
+                            self.list_steamgriddb_assets(best.id, ArtworkKind::Logo, None),
+                        )
+                        .await
+                        && let Some(first) = assets.first()
+                        && tokio::time::timeout(
+                            Duration::from_secs(15),
+                            self.apply_remote_artwork_inner(
+                                card.id,
+                                ArtworkKind::Logo,
+                                &first.url,
+                                false,
+                            ),
+                        )
+                        .await
+                        .is_ok_and(|r| r.is_ok())
+                    {
+                        any_updated = true;
+                    }
+                }
+            }
+
+            if any_updated {
+                updated += 1;
+                info!(
+                    provider = provider_id,
+                    game = %card.canonical_title,
+                    "Arte inicial do SteamGridDB preenchida automaticamente"
+                );
+            }
+            tokio::time::sleep(Duration::from_millis(150)).await;
+        }
+
+        updated
     }
 
     async fn apply_remote_artwork_inner(

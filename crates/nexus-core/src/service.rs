@@ -85,8 +85,25 @@ impl NexusCore {
 
         let result = self
             .discovery
-            .run_discovery(trigger_kind, provider_filter, token)
+            .run_discovery(trigger_kind, provider_filter, token.clone())
             .await;
+
+        // Auto-populate first SteamGridDB artwork for Hydra & GameWave games that lack local covers
+        // (skipped during offline unit/integration test runs via trigger_kind check)
+        if result.is_ok()
+            && !token.is_cancelled()
+            && !trigger_kind.starts_with("real_validation")
+            && trigger_kind != "test"
+        {
+            for target_provider in ["hydra", "gamewave"] {
+                if provider_filter.is_none() || provider_filter == Some(target_provider) {
+                    let _ = self
+                        .artwork
+                        .auto_fill_provider_missing_artwork(target_provider, &token)
+                        .await;
+                }
+            }
+        }
 
         let mut slot = self.active_discovery_cancel.lock().await;
         *slot = None;
