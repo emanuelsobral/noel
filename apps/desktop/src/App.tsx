@@ -4,6 +4,7 @@ import { HashRouter, Route, Routes } from 'react-router-dom';
 
 import { AppShell } from './components/AppShell';
 import { isTauriRuntime, nexusApi } from './lib/ipc';
+import { AchievementsPage } from './pages/AchievementsPage';
 import { GameDetailPage } from './pages/GameDetailPage';
 import { GameWavePage } from './pages/GameWavePage';
 import { HomePage } from './pages/HomePage';
@@ -11,6 +12,7 @@ import { HydraPage } from './pages/HydraPage';
 import { IntegrationsPage } from './pages/IntegrationsPage';
 import { LibraryPage } from './pages/LibraryPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { StatisticsPage } from './pages/StatisticsPage';
 import { StoragePage } from './pages/StoragePage';
 import { useUiStore } from './store/uiStore';
 
@@ -29,6 +31,7 @@ function TauriEventBridge() {
   const setDiscovering = useUiStore((s) => s.setDiscovering);
   const setBatchArtworkProgress = useUiStore((s) => s.setBatchArtworkProgress);
   const setLaunchStatus = useUiStore((s) => s.setLaunchStatus);
+  const setActiveSession = useUiStore((s) => s.setActiveSession);
   const setArtworkAnimationMode = useUiStore((s) => s.setArtworkAnimationMode);
   const bumpArtworkRevision = useUiStore((s) => s.bumpArtworkRevision);
 
@@ -46,6 +49,20 @@ function TauriEventBridge() {
       } catch {
         // ignore invalid preference JSON
       }
+    });
+
+    // Hydrate currently active passive session (if any) on boot
+    void nexusApi.getActiveSession().then((sess) => {
+      if (!sess) return;
+      setActiveSession({
+        session_id: sess.id,
+        game_id: sess.game_id,
+        game_title: sess.game_title,
+        provider_id: sess.provider_id,
+        exe_name: sess.exe_name,
+        duration_seconds: sess.duration_seconds,
+        active: sess.status === 'active',
+      });
     });
 
     const cleanups: Array<() => void> = [];
@@ -79,6 +96,16 @@ function TauriEventBridge() {
         void qc.invalidateQueries({ queryKey: ['providers'] });
         void qc.invalidateQueries({ queryKey: ['games'] });
         void qc.invalidateQueries({ queryKey: ['dashboard'] });
+        void qc.invalidateQueries({ queryKey: ['gamer-statistics'] });
+      }),
+      nexusApi.onSessionUpdated((ev) => {
+        setActiveSession(ev.active ? ev : null);
+        void qc.invalidateQueries({ queryKey: ['gamer-statistics'] });
+        void qc.invalidateQueries({ queryKey: ['dashboard'] });
+        if (!ev.active) {
+          void qc.invalidateQueries({ queryKey: ['games'] });
+          void qc.invalidateQueries({ queryKey: ['game-detail', ev.game_id] });
+        }
       }),
     ]).then((unlisteners) => {
       if (cancelled) {
@@ -98,6 +125,7 @@ function TauriEventBridge() {
     setDiscoveryProgress,
     setBatchArtworkProgress,
     setLaunchStatus,
+    setActiveSession,
     setArtworkAnimationMode,
     bumpArtworkRevision,
   ]);
@@ -115,6 +143,8 @@ export function App() {
             <Route path="/" element={<HomePage />} />
             <Route path="/library" element={<LibraryPage />} />
             <Route path="/installed" element={<LibraryPage installedOnly />} />
+            <Route path="/achievements" element={<AchievementsPage />} />
+            <Route path="/statistics" element={<StatisticsPage />} />
             <Route path="/storage" element={<StoragePage />} />
             <Route path="/hydra" element={<HydraPage />} />
             <Route path="/gamewave" element={<GameWavePage />} />

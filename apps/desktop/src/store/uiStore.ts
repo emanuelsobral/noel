@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 
 import type {
+  ActiveSessionEvent,
   BacklogStatus,
   BatchArtworkProgressEvent,
   DiscoveryProgressEvent,
@@ -42,6 +43,7 @@ interface UiState {
   discoveryMessage: string | null;
   batchArtworkProgress: BatchArtworkProgressEvent | null;
   lastLaunchStatus: LaunchStatusEvent | null;
+  activeSession: ActiveSessionEvent | null;
   artworkRevision: number;
 
   toggleSidebar: () => void;
@@ -63,6 +65,7 @@ interface UiState {
   setDiscovering: (running: boolean) => void;
   setBatchArtworkProgress: (event: BatchArtworkProgressEvent | null) => void;
   setLaunchStatus: (event: LaunchStatusEvent | null) => void;
+  setActiveSession: (event: ActiveSessionEvent | null) => void;
   bumpArtworkRevision: () => void;
 }
 
@@ -85,6 +88,7 @@ export const useUiStore = create<UiState>((set) => ({
   discoveryMessage: null,
   batchArtworkProgress: null,
   lastLaunchStatus: null,
+  activeSession: null,
   artworkRevision: 1,
 
   toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
@@ -139,5 +143,6 @@ export const useUiStore = create<UiState>((set) => ({
     })),
   setBatchArtworkProgress: (batchArtworkProgress) => set({ batchArtworkProgress }),
   setLaunchStatus: (lastLaunchStatus) => set({ lastLaunchStatus }),
+  setActiveSession: (activeSession) => set({ activeSession }),
   bumpArtworkRevision: () => set((s) => ({ artworkRevision: s.artworkRevision + 1 })),
 }));

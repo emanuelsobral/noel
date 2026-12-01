@@ -4,6 +4,9 @@ import { open } from '@tauri-apps/plugin-dialog';
 
 import type {
   AccountView,
+  AchievementSyncSummary,
+  AchievementsOverview,
+  ActiveSessionEvent,
   ArtworkKind,
   BatchArtworkProgressEvent,
   BatchArtworkSummary,
@@ -12,14 +15,17 @@ import type {
   DiagnosticsSnapshot,
   DiscoveryProgressEvent,
   DiscoverySummary,
+  GameAchievementSummary,
   GameCardSummary,
   GameDetail,
+  GamerStatisticsOverview,
   GameWaveCatalogView,
   ImportConflictView,
   LaunchStatusEvent,
   LibraryFilter,
   ManualGameInput,
   OAuthStartResult,
+  PlaySessionView,
   ProviderStatusView,
   SteamGridDbAsset,
   SteamGridDbGame,
@@ -229,6 +235,32 @@ export const nexusApi = {
   importBattleNetJson: (rawJson: string): Promise<SyncProviderResult> =>
     invoke<SyncProviderResult>('import_battlenet_json', { rawJson }),
 
+  getGameAchievements: (gameId: string): Promise<GameAchievementSummary> =>
+    invoke<GameAchievementSummary>('get_game_achievements', { gameId }),
+
+  getAchievementsOverview: (providerId?: string | null): Promise<AchievementsOverview> =>
+    invoke<AchievementsOverview>('get_achievements_overview', {
+      providerId: providerId ?? null,
+    }),
+
+  syncLocalAchievements: (): Promise<AchievementSyncSummary> =>
+    invoke<AchievementSyncSummary>('sync_local_achievements'),
+
+  syncSteamGameAchievements: (gameId: string): Promise<AchievementSyncSummary> =>
+    invoke<AchievementSyncSummary>('sync_steam_game_achievements', { gameId }),
+
+  syncAllAchievements: (): Promise<AchievementSyncSummary> =>
+    invoke<AchievementSyncSummary>('sync_all_achievements'),
+
+  getGamerStatistics: (): Promise<GamerStatisticsOverview> =>
+    invoke<GamerStatisticsOverview>('get_gamer_statistics'),
+
+  listRecentSessions: (limit = 25): Promise<PlaySessionView[]> =>
+    invoke<PlaySessionView[]>('list_recent_sessions', { limit }),
+
+  getActiveSession: (): Promise<PlaySessionView | null> =>
+    invoke<PlaySessionView | null>('get_active_session'),
+
   pickExecutableFile: async (): Promise<string | null> => {
     const selected = await open({
       multiple: false,
@@ -271,4 +303,7 @@ export const nexusApi = {
 
   onSyncCompleted: (cb: (summary: SyncSummary) => void): Promise<UnlistenFn> =>
     listen<SyncSummary>('nexus://sync-completed', (e) => cb(e.payload)),
+
+  onSessionUpdated: (cb: (event: ActiveSessionEvent) => void): Promise<UnlistenFn> =>
+    listen<ActiveSessionEvent>('nexus://session-updated', (e) => cb(e.payload)),
 };

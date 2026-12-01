@@ -513,3 +513,130 @@ export interface DiagnosticsSnapshot {
   installed_games: number;
   providers_count: number;
 }
+
+export type AchievementSource = 'official_steam' | 'official_galaxy_cache' | 'third_party_hydra';
+
+export interface AchievementView {
+  id: string;
+  game_id: string;
+  provider_id: string;
+  api_key: string;
+  name: string;
+  description: string | null;
+  icon_unlocked_url: string | null;
+  icon_locked_url: string | null;
+  is_hidden: boolean;
+  is_unlocked: boolean;
+  unlocked_at: string | null;
+  rarity_percent: number | null;
+  source: AchievementSource;
+}
+
+export interface GameAchievementSummary {
+  game_id: string;
+  total_count: number;
+  unlocked_count: number;
+  completion_percent: number | null;
+  primary_source: AchievementSource | null;
+  achievements: AchievementView[];
+}
+
+export interface RecentAchievementItem {
+  game_id: string;
+  game_title: string;
+  provider_id: string;
+  cover_cache_path: string | null;
+  achievement: AchievementView;
+}
+
+export interface GameAchievementRollup {
+  game_id: string;
+  canonical_title: string;
+  provider_id: string;
+  cover_cache_path: string | null;
+  unlocked_count: number;
+  total_count: number;
+  completion_percent: number;
+  source: AchievementSource;
+}
+
+export interface AchievementsOverview {
+  games_with_achievements: number;
+  total_achievements: number;
+  unlocked_achievements: number;
+  perfect_games_count: number;
+  rare_unlocked_count: number;
+  recent_unlocked: RecentAchievementItem[];
+  by_game: GameAchievementRollup[];
+}
+
+export interface AchievementSyncSummary {
+  games_synced: number;
+  achievements_upserted: number;
+  unlocked_found: number;
+  warning: string | null;
+}
+
+export type PlaySessionStatus = 'active' | 'completed' | 'recovered';
+
+export interface PlaySessionView {
+  id: string;
+  game_id: string;
+  game_title: string;
+  provider_id: string;
+  exe_name: string | null;
+  started_at: string;
+  ended_at: string | null;
+  duration_seconds: number;
+  status: PlaySessionStatus;
+}
+
+export interface ActiveSessionEvent {
+  session_id: string;
+  game_id: string;
+  game_title: string;
+  provider_id: string;
+  exe_name: string | null;
+  duration_seconds: number;
+  active: boolean;
+}
+
+export interface PlatformStatItem {
+  provider_id: string;
+  games_count: number;
+  installed_count: number;
+  playtime_seconds: number;
+}
+
+export interface BacklogStatItem {
+  status: BacklogStatus;
+  count: number;
+}
+
+export interface TopPlayedGameItem {
+  game_id: string;
+  canonical_title: string;
+  primary_provider_id: string | null;
+  total_playtime_seconds: number;
+  nexus_tracked_seconds: number;
+  official_playtime_seconds: number;
+  cover_cache_path: string | null;
+}
+
+export interface GamerStatisticsOverview {
+  total_owned_games: number;
+  installed_games: number;
+  played_games_count: number;
+  completed_games_count: number;
+  perfect_games_count: number;
+  total_playtime_seconds: number;
+  nexus_tracked_seconds: number;
+  total_sessions_count: number;
+  unlocked_achievements: number;
+  total_achievements: number;
+  top_played_games: TopPlayedGameItem[];
+  platform_breakdown: PlatformStatItem[];
+  backlog_breakdown: BacklogStatItem[];
+  recent_sessions: PlaySessionView[];
+  active_session: PlaySessionView | null;
+}

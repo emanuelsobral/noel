@@ -5,6 +5,7 @@ pub mod error;
 pub mod game;
 pub mod launch;
 pub mod provider;
+pub mod stats;
 pub mod validation;
 
 pub use artwork::*;
@@ -14,4 +15,5 @@ pub use error::*;
 pub use game::*;
 pub use launch::*;
 pub use provider::*;
+pub use stats::*;
 pub use validation::*;

@@ -2,10 +2,11 @@ use std::sync::Arc;
 
 use nexus_database::NexusDatabase;
 use nexus_domain::{
-    AccountView, ArtworkKind, BatchArtworkSummary, ConflictResolutionAction, DashboardSummary,
-    DiscoverySummary, GameCardSummary, GameDetail, GameWaveCatalogView, ImportConflictView,
-    LaunchStatusEvent, LibraryFilter, ManualGameInput, OAuthStartResult, ProviderStatusView,
-    SteamGridDbAsset, SteamGridDbGame, SteamGridDbStatus, SteamWebApiStatus,
+    AccountView, AchievementSyncSummary, AchievementsOverview, ArtworkKind, BatchArtworkSummary,
+    ConflictResolutionAction, DashboardSummary, DiscoverySummary, GameAchievementSummary,
+    GameCardSummary, GameDetail, GameWaveCatalogView, GamerStatisticsOverview, ImportConflictView,
+    LaunchStatusEvent, LibraryFilter, ManualGameInput, OAuthStartResult, PlaySessionView,
+    ProviderStatusView, SteamGridDbAsset, SteamGridDbGame, SteamGridDbStatus, SteamWebApiStatus,
     SteamWebApiSyncSummary, StorageOverview, SyncProviderResult, SyncRunView, SyncSummary,
     UpdateGameUserData,
 };
@@ -15,12 +16,14 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::CoreError;
+use crate::achievements::AchievementService;
 use crate::artwork::ArtworkService;
 use crate::auth::AuthService;
 use crate::discovery::DiscoveryEngine;
 use crate::events::EventSink;
 use crate::launch::{LaunchEngine, ProcessSpawner, WindowsProcessSpawner};
 use crate::paths::NexusPaths;
+use crate::sessions::SessionMonitor;
 use crate::steam_api::SteamWebApiService;
 use crate::sync::SyncManager;
 
@@ -35,6 +38,8 @@ pub struct NexusCore {
     steam_api: Arc<SteamWebApiService>,
     auth: AuthService,
     sync_manager: Arc<SyncManager>,
+    achievements: Arc<AchievementService>,
+    session_monitor: Mutex<Option<SessionMonitor>>,
     active_discovery_cancel: Mutex<Option<CancellationToken>>,
     active_batch_art_cancel: Mutex<Option<CancellationToken>>,
     active_sync_cancel: Mutex<Option<CancellationToken>>,
@@ -66,6 +71,7 @@ impl NexusCore {
             Arc::clone(&discovery),
             Arc::clone(&events),
         )?);
+        let achievements = Arc::new(AchievementService::new(db.clone())?);
 
         Ok(Self {
             paths,
@@ -77,6 +83,8 @@ impl NexusCore {
             steam_api,
             auth,
             sync_manager,
+            achievements,
+            session_monitor: Mutex::new(None),
             active_discovery_cancel: Mutex::new(None),
             active_batch_art_cancel: Mutex::new(None),
             active_sync_cancel: Mutex::new(None),
@@ -652,6 +660,70 @@ impl NexusCore {
         });
 
         Ok(result)
+    }
+
+    // ─── Phase 4: Universal Achievements, Passive Session Monitor & Statistics ───
+
+    pub async fn start_session_monitor(&self) {
+        let mut slot = self.session_monitor.lock().await;
+        if slot.is_some() {
+            return;
+        }
+        let monitor = SessionMonitor::start(self.db.clone(), Arc::clone(&self.events)).await;
+        *slot = Some(monitor);
+    }
+
+    pub async fn stop_session_monitor(&self) {
+        let mut slot = self.session_monitor.lock().await;
+        if let Some(monitor) = slot.take() {
+            monitor.stop();
+        }
+    }
+
+    pub async fn get_game_achievements(
+        &self,
+        game_id: Uuid,
+    ) -> Result<GameAchievementSummary, CoreError> {
+        Ok(self.db.list_game_achievements(game_id).await?)
+    }
+
+    pub async fn get_achievements_overview(
+        &self,
+        provider_id: Option<&str>,
+    ) -> Result<AchievementsOverview, CoreError> {
+        Ok(self.db.get_achievements_overview(provider_id).await?)
+    }
+
+    pub async fn sync_local_achievements(&self) -> Result<AchievementSyncSummary, CoreError> {
+        self.achievements.sync_galaxy_local_achievements().await
+    }
+
+    pub async fn sync_steam_game_achievements(
+        &self,
+        game_id: Uuid,
+    ) -> Result<AchievementSyncSummary, CoreError> {
+        self.achievements
+            .sync_steam_game_achievements(game_id)
+            .await
+    }
+
+    pub async fn sync_all_achievements(&self) -> Result<AchievementSyncSummary, CoreError> {
+        self.achievements.sync_all_achievements().await
+    }
+
+    pub async fn get_gamer_statistics(&self) -> Result<GamerStatisticsOverview, CoreError> {
+        Ok(self.db.get_gamer_statistics_overview().await?)
+    }
+
+    pub async fn list_recent_sessions(
+        &self,
+        limit: i64,
+    ) -> Result<Vec<PlaySessionView>, CoreError> {
+        Ok(self.db.list_recent_play_sessions(limit).await?)
+    }
+
+    pub async fn get_active_session(&self) -> Result<Option<PlaySessionView>, CoreError> {
+        Ok(self.db.get_active_play_session().await?)
     }
 }
 

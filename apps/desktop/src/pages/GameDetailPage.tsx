@@ -22,6 +22,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 
 import { ArtworkPickerModal } from '../components/ArtworkPickerModal';
+import { GameAchievementsCard } from '../components/GameAchievementsCard';
 import { GameArtwork } from '../components/GameArtwork';
 import {
   BACKLOG_LABELS,
@@ -1180,6 +1181,11 @@ export function GameDetailPage() {
               })}
             </div>
           </div>
+
+          <GameAchievementsCard
+            gameId={game.id}
+            hasSteamLink={game.provider_games.some((pg) => pg.provider_id === 'steam')}
+          />
 
           <div className="rounded-xl border border-[#232B3D] bg-[#11151E] p-5">
             <div className="flex items-center justify-between">

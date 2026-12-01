@@ -43,8 +43,9 @@ tracing-appender = "0.2"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 keyring = { version = "3", features = ["windows-native"] }
 
-# Windows Native
+# Windows Native & Passive Process Monitoring
 winreg = "0.55"
+sysinfo = "0.33"
 
 # Testing
 tempfile = "3"

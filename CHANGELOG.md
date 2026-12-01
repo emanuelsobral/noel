@@ -4,6 +4,23 @@ Todas as alterações relevantes do **NEXUS Gaming Hub** serão registradas nest
 
 ---
 
+## [0.9.0-phase4] — 2026-12-01
+
+### Adicionado (Fase 4 — Conquistas Universais, Monitor Passivo de Sessões e Estatísticas Apache ECharts)
+- **Migration SQLite `0004_phase4_achievements_and_sessions.sql` + Domínio (`crates/nexus-domain/src/stats.rs`):** tabelas `achievements` (com chave única `(game_id, provider_id, api_key)`, raridade global, ícone bloqueado/desbloqueado e origem explícita `official_steam` / `official_galaxy_cache` / `third_party_hydra`) e `play_sessions` (com checkpoints periódicos e estados `active` / `completed` / `recovered`).
+- **Central Universal de Conquistas (`crates/nexus-core/src/achievements.rs` + `AchievementsPage.tsx` + `GameAchievementsCard.tsx`):**
+  - Importador offline seguro (cópia temporária somente leitura) de `%PROGRAMDATA%\GOG.com\Galaxy\storage\galaxy-2.0.db` (`Achievements`, `UserAchievements`, `LocalizedAchievements`) cobrindo GOG, Xbox, EA, Steam e Ubisoft sem travar nem modificar o banco do cliente.
+  - Sincronização oficial via **Steam Web API** (`ISteamUserStats/GetPlayerAchievements/v1`, `GetSchemaForGame/v2`, `GetGlobalAchievementPercentagesForApp/v2`) utilizando a chave armazenada no Windows Credential Manager, tanto globalmente quanto sob demanda na página do jogo.
+  - Regra estrita de honestidade: `completion_percent` é `None` quando `total_count == 0` (**nunca exibe 0% falso** para jogos sem suporte ou não sincronizados).
+- **Monitor Passivo de Sessões em Rust (`crates/nexus-core/src/sessions.rs`):**
+  - 100% passivo via `sysinfo` (`#![forbid(unsafe_code)]`, zero injeção de DLL, zero hooks, zero leitura de memória, zero modificação de prioridade/afinidade — 100% compatível com anticheats).
+  - Correlação por `monitor_process_name` e prefixo mais longo do diretório de instalação normalizado, ignorando bootstrappers de launchers (`steam.exe`, `EADesktop.exe`, `UbisoftConnect.exe`, `Battle.net.exe`, `GalaxyClient.exe`, `EpicGamesLauncher.exe`, crash handlers e anticheats), com proteção contra reuso de PID (`start_time`), guarda contra suspensão/hibernação do Windows (`compute_safe_tick_delta`), checkpoints a cada 60s, recuperação automática de sessões órfãs no boot e badge ao vivo **"Jogando: <Jogo>"** no cabeçalho via `nexus://session-updated`.
+- **Reconciliação Honesta de Horas Jogadas (`repository.rs`):** `recalculate_game_playtime_tx` combina `playtime_snapshots` oficiais e `play_sessions` pós-snapshot com `max(official + post_snapshot_nexus, total_nexus)` garantindo **zero dupla contagem**.
+- **Estatísticas Visuais e Perfil Gamer (`/statistics` + `EChartCanvas.tsx`):** integração com **Apache ECharts (`echarts`)** em tema escuro com KPIs, **Top 10 jogos mais jogados**, **Jogos por plataforma**, **Distribuição do Backlog**, banner de sessão ativa e histórico de sessões recentes.
+- **Validação Real (2026-12-01):** `cargo fmt --check`, `cargo clippy -- -D warnings`, `65/65` testes Rust, `integration_phase4` real importando **`8.579` conquistas reais** em **`141` jogos** (`179` desbloqueadas, `35` raras `<= 10%`) e calculando estatísticas reais de `1.225` jogos ativos (`168,9h`), `biome check` (`32` arquivos, 0 warnings), `tsc --noEmit`, `2/2` Vitest e `vite build` aprovados.
+
+---
+
 ## [0.8.0-phase3] — 2026-12-01
 
 ### Adicionado (Fase 3 — Contas Conectadas, OAuth 2.0 + PKCE e Sync Manager)

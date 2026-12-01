@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
+  BarChart3,
   CheckCircle2,
   Compass,
   FolderGit2,
@@ -13,10 +14,11 @@ import {
   RefreshCw,
   Search,
   Settings,
+  Trophy,
   X,
 } from 'lucide-react';
 import { type ReactNode, useEffect, useRef } from 'react';
-import { NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 
 import { nexusApi } from '../lib/ipc';
 import { useUiStore } from '../store/uiStore';
@@ -30,6 +32,8 @@ const PRIMARY_NAV_ITEMS = [
   { to: '/', label: 'Início', icon: Home },
   { to: '/library', label: 'Biblioteca', icon: Library },
   { to: '/installed', label: 'Instalados', icon: CheckCircle2 },
+  { to: '/achievements', label: 'Conquistas', icon: Trophy },
+  { to: '/statistics', label: 'Estatísticas', icon: BarChart3 },
   { to: '/storage', label: 'Armazenamento', icon: HardDrive },
 ];
 
@@ -55,6 +59,7 @@ export function AppShell({ children }: AppShellProps) {
   const batchArtworkProgress = useUiStore((s) => s.batchArtworkProgress);
   const lastLaunchStatus = useUiStore((s) => s.lastLaunchStatus);
   const setLaunchStatus = useUiStore((s) => s.setLaunchStatus);
+  const activeSession = useUiStore((s) => s.activeSession);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const location = useLocation();
@@ -198,7 +203,7 @@ export function AppShell({ children }: AppShellProps) {
 
         {!sidebarCollapsed && (
           <div className="border-t border-[#232B3D] p-3 text-[11px] text-[#6E7C99]">
-            NEXUS Gaming Hub · Fase 2F
+            NEXUS Gaming Hub · Fase 4
           </div>
         )}
       </aside>
@@ -224,6 +229,16 @@ export function AppShell({ children }: AppShellProps) {
           </search>
 
           <div className="flex items-center gap-2.5">
+            {activeSession?.active && (
+              <Link
+                to={`/game/${activeSession.game_id}`}
+                className="hidden items-center gap-2 rounded-lg border border-[#2FD187]/40 bg-[#10261D] px-2.5 py-1 text-xs font-medium text-[#2FD187] hover:border-[#2FD187] md:inline-flex"
+              >
+                <span className="h-2 w-2 animate-pulse rounded-full bg-[#2FD187]" />
+                <span className="max-w-[180px] truncate">Jogando: {activeSession.game_title}</span>
+              </Link>
+            )}
+
             {isDiscovering && (
               <span
                 role="status"

@@ -1,3 +1,4 @@
+pub mod achievements;
 pub mod artwork;
 pub mod auth;
 pub mod battlenet_import;
@@ -8,14 +9,17 @@ pub mod launch;
 pub mod logging;
 pub mod paths;
 pub mod service;
+pub mod sessions;
 pub mod steam_api;
 pub mod sync;
 
+pub use achievements::AchievementService;
 pub use artwork::ArtworkService;
 pub use auth::AuthService;
 pub use error::CoreError;
 pub use events::{EventSink, NoopEventSink};
 pub use paths::NexusPaths;
 pub use service::NexusCore;
+pub use sessions::SessionMonitor;
 pub use steam_api::SteamWebApiService;
 pub use sync::SyncManager;

@@ -6,12 +6,14 @@ use nexus_core::events::{DiscoveryProgressEvent, EventSink};
 use nexus_core::logging::init_logging;
 use nexus_core::{NexusCore, NexusPaths};
 use nexus_domain::{
-    AccountView, ArtworkKind, BatchArtworkProgressEvent, BatchArtworkSummary,
-    ConflictResolutionAction, DashboardSummary, DiscoverySummary, GameCardSummary, GameDetail,
-    GameWaveCatalogView, ImportConflictView, LaunchStatusEvent, LibraryFilter, MAX_ARTWORK_BYTES,
-    ManualGameInput, OAuthStartResult, ProviderStatusView, SteamGridDbAsset, SteamGridDbGame,
-    SteamGridDbStatus, SteamWebApiStatus, SteamWebApiSyncSummary, StorageOverview,
-    SyncProgressEvent, SyncProviderResult, SyncRunView, SyncSummary, UpdateGameUserData,
+    AccountView, AchievementSyncSummary, AchievementsOverview, ActiveSessionEvent, ArtworkKind,
+    BatchArtworkProgressEvent, BatchArtworkSummary, ConflictResolutionAction, DashboardSummary,
+    DiscoverySummary, GameAchievementSummary, GameCardSummary, GameDetail, GameWaveCatalogView,
+    GamerStatisticsOverview, ImportConflictView, LaunchStatusEvent, LibraryFilter,
+    MAX_ARTWORK_BYTES, ManualGameInput, OAuthStartResult, PlaySessionView, ProviderStatusView,
+    SteamGridDbAsset, SteamGridDbGame, SteamGridDbStatus, SteamWebApiStatus,
+    SteamWebApiSyncSummary, StorageOverview, SyncProgressEvent, SyncProviderResult, SyncRunView,
+    SyncSummary, UpdateGameUserData,
 };
 use serde::Serialize;
 use tauri::http::{Response, StatusCode};
@@ -51,6 +53,10 @@ impl EventSink for TauriEventSink {
 
     fn emit_sync_completed(&self, summary: SyncSummary) {
         let _ = self.app.emit("nexus://sync-completed", summary);
+    }
+
+    fn emit_session_updated(&self, event: ActiveSessionEvent) {
+        let _ = self.app.emit("nexus://session-updated", event);
     }
 }
 
@@ -750,6 +756,98 @@ async fn import_battlenet_json(
 }
 
 #[tauri::command]
+async fn get_game_achievements(
+    state: State<'_, AppState>,
+    game_id: String,
+) -> Result<GameAchievementSummary, String> {
+    let id = parse_uuid(&game_id)?;
+    state
+        .core
+        .get_game_achievements(id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn get_achievements_overview(
+    state: State<'_, AppState>,
+    provider_id: Option<String>,
+) -> Result<AchievementsOverview, String> {
+    state
+        .core
+        .get_achievements_overview(provider_id.as_deref())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn sync_local_achievements(
+    state: State<'_, AppState>,
+) -> Result<AchievementSyncSummary, String> {
+    state
+        .core
+        .sync_local_achievements()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn sync_steam_game_achievements(
+    state: State<'_, AppState>,
+    game_id: String,
+) -> Result<AchievementSyncSummary, String> {
+    let id = parse_uuid(&game_id)?;
+    state
+        .core
+        .sync_steam_game_achievements(id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn sync_all_achievements(
+    state: State<'_, AppState>,
+) -> Result<AchievementSyncSummary, String> {
+    state
+        .core
+        .sync_all_achievements()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn get_gamer_statistics(
+    state: State<'_, AppState>,
+) -> Result<GamerStatisticsOverview, String> {
+    state
+        .core
+        .get_gamer_statistics()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn list_recent_sessions(
+    state: State<'_, AppState>,
+    limit: Option<i64>,
+) -> Result<Vec<PlaySessionView>, String> {
+    state
+        .core
+        .list_recent_sessions(limit.unwrap_or(25))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn get_active_session(state: State<'_, AppState>) -> Result<Option<PlaySessionView>, String> {
+    state
+        .core
+        .get_active_session()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn get_app_diagnostics(state: State<'_, AppState>) -> Result<DiagnosticsSnapshot, String> {
     let all_games = state
         .core
@@ -931,11 +1029,17 @@ pub fn run() {
                 .map_err(|e| Box::new(e) as Box<dyn std::error::Error>)?;
             let core = Arc::new(core);
 
-            // Trigger initial incremental discovery + automatic account sync asynchronously so UI opens without blocking
+            // Trigger initial incremental discovery + automatic account sync + passive session monitor asynchronously
             let bg_core = Arc::clone(&core);
             tauri::async_runtime::spawn(async move {
+                // Start passive non-invasive session monitor immediately (recovers orphaned sessions first)
+                bg_core.start_session_monitor().await;
+
                 if let Err(err) = bg_core.run_discovery("startup", None).await {
                     error!(error = %err, "Erro durante descoberta inicial em segundo plano");
+                }
+                if let Err(err) = bg_core.sync_local_achievements().await {
+                    error!(error = %err, "Erro durante importação offline inicial de conquistas");
                 }
                 if let Err(err) = bg_core.sync_all_accounts("startup").await {
                     error!(error = %err, "Erro durante sincronização automática de contas no boot");
@@ -1013,6 +1117,14 @@ pub fn run() {
             list_recent_sync_runs,
             connect_battlenet_auto,
             import_battlenet_json,
+            get_game_achievements,
+            get_achievements_overview,
+            sync_local_achievements,
+            sync_steam_game_achievements,
+            sync_all_achievements,
+            get_gamer_statistics,
+            list_recent_sessions,
+            get_active_session,
             get_app_diagnostics,
         ]);
 

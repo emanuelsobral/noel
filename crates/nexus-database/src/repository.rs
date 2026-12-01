@@ -5,15 +5,19 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use nexus_domain::{
-    AccountConnectionStatus, AccountView, ArtworkKind, AuthMethod, AuthStatus, BacklogStatus,
-    CapabilityKey, CapabilityStatus, ClientDetection, ConflictResolutionAction, DashboardSummary,
-    DiscoveredInstallation, EntitlementType, GameCardSummary, GameDetail, GameKind,
-    ImplementationStatus, ImportConflictView, InstallState, InstallationView, LaunchTargetKind,
-    LaunchTargetView, LibraryFilter, LibrarySort, ProviderCapability, ProviderCategory,
-    ProviderCountSummary, ProviderDescriptor, ProviderGameView, ProviderStatusView,
+    AccountConnectionStatus, AccountView, AchievementSource, AchievementView, AchievementsOverview,
+    ArtworkKind, AuthMethod, AuthStatus, BacklogStatItem, BacklogStatus, CapabilityKey,
+    CapabilityStatus, ClientDetection, ConflictResolutionAction, DashboardSummary,
+    DiscoveredInstallation, EntitlementType, GameAchievementRollup, GameAchievementSummary,
+    GameCardSummary, GameDetail, GameKind, GamerStatisticsOverview, ImplementationStatus,
+    ImportConflictView, InstallState, InstallationView, LaunchTargetKind, LaunchTargetView,
+    LibraryFilter, LibrarySort, MonitoredInstallation, PlatformStatItem, PlaySessionStatus,
+    PlaySessionView, ProviderCapability, ProviderCategory, ProviderCountSummary,
+    ProviderDescriptor, ProviderGameView, ProviderStatusView, RecentAchievementItem,
     StorageGameEntry, StorageOverview, StorageVolumeGroup, SyncProviderResult, SyncRunStatus,
-    SyncRunView, UpdateGameUserData, UpsertAccountRecord, ValidationStatus, VolumeStorageSummary,
-    normalize_dedup_title, normalize_sort_title, normalize_windows_path, title_token_similarity,
+    SyncRunView, TopPlayedGameItem, UpdateGameUserData, UpsertAccountRecord,
+    UpsertAchievementRecord, ValidationStatus, VolumeStorageSummary, normalize_dedup_title,
+    normalize_sort_title, normalize_windows_path, title_token_similarity,
 };
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 use sqlx::{QueryBuilder, Row, Sqlite, SqlitePool};
@@ -874,8 +878,9 @@ impl NexusDatabase {
         game_id_str: &str,
         now: &str,
     ) -> Result<(), DatabaseError> {
-        // Sum the max official playtime across each distinct provider_game belonging to this game
-        let total_secs: i64 = sqlx::query_scalar(
+        // Reconcile official provider snapshots and NEXUS passive sessions without double-counting:
+        // effective = max(official_total + nexus_sessions_started_after_last_official_snapshot, total_nexus_sessions)
+        let official_secs: i64 = sqlx::query_scalar(
             r#"
             SELECT COALESCE(SUM(max_secs), 0)
             FROM (
@@ -890,15 +895,43 @@ impl NexusDatabase {
         .fetch_one(&mut **tx)
         .await?;
 
+        let last_snapshot_at: Option<String> = sqlx::query_scalar(
+            "SELECT MAX(captured_at) FROM playtime_snapshots WHERE game_id = ?1",
+        )
+        .bind(game_id_str)
+        .fetch_one(&mut **tx)
+        .await?;
+
+        let total_nexus_secs: i64 = sqlx::query_scalar(
+            "SELECT COALESCE(SUM(duration_seconds), 0) FROM play_sessions WHERE game_id = ?1",
+        )
+        .bind(game_id_str)
+        .fetch_one(&mut **tx)
+        .await?;
+
+        let post_snapshot_nexus_secs: i64 = if let Some(ref ts) = last_snapshot_at {
+            sqlx::query_scalar(
+                "SELECT COALESCE(SUM(duration_seconds), 0) FROM play_sessions WHERE game_id = ?1 AND started_at > ?2",
+            )
+            .bind(game_id_str)
+            .bind(ts)
+            .fetch_one(&mut **tx)
+            .await?
+        } else {
+            total_nexus_secs
+        };
+
+        let effective_secs = (official_secs + post_snapshot_nexus_secs).max(total_nexus_secs);
+
         sqlx::query(
             r#"
             UPDATE games
-            SET total_playtime_seconds = MAX(total_playtime_seconds, ?1),
+            SET total_playtime_seconds = ?1,
                 updated_at = ?2
             WHERE id = ?3
             "#,
         )
-        .bind(total_secs)
+        .bind(effective_secs)
         .bind(now)
         .bind(game_id_str)
         .execute(&mut **tx)
@@ -1044,6 +1077,31 @@ impl NexusDatabase {
             .bind(&source_str)
             .execute(&mut *tx)
             .await?;
+
+        sqlx::query("UPDATE play_sessions SET game_id = ?1 WHERE game_id = ?2")
+            .bind(&target_str)
+            .bind(&source_str)
+            .execute(&mut *tx)
+            .await?;
+
+        sqlx::query(
+            r#"
+            INSERT OR IGNORE INTO achievements (
+                id, game_id, provider_id, external_game_id, api_key, name, description,
+                icon_unlocked_url, icon_locked_url, is_hidden, is_unlocked, unlocked_at,
+                rarity_percent, source, updated_at
+            )
+            SELECT id, ?1, provider_id, external_game_id, api_key, name, description,
+                   icon_unlocked_url, icon_locked_url, is_hidden, is_unlocked, unlocked_at,
+                   rarity_percent, source, updated_at
+            FROM achievements
+            WHERE game_id = ?2
+            "#,
+        )
+        .bind(&target_str)
+        .bind(&source_str)
+        .execute(&mut *tx)
+        .await?;
 
         sqlx::query(
             r#"
@@ -3178,6 +3236,935 @@ impl NexusDatabase {
         .await?;
         Ok(())
     }
+
+    // -------------------------------------------------------------------------
+    // Phase 4: Universal Achievements, Passive Play Sessions & Statistics
+    // -------------------------------------------------------------------------
+
+    /// Returns a bulk lookup map of `(provider_id, external_id) -> game_id` across both
+    /// `provider_games` and `game_external_aliases` for fast offline achievement resolution.
+    pub async fn list_provider_game_id_map(
+        &self,
+    ) -> Result<HashMap<(String, String), Uuid>, DatabaseError> {
+        let mut map = HashMap::new();
+
+        let alias_rows = sqlx::query(
+            "SELECT game_id, alias_provider_id, alias_external_id FROM game_external_aliases",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        for r in alias_rows {
+            let game_id = Uuid::parse_str(&r.try_get::<String, _>("game_id")?)?;
+            let provider_id: String = r.try_get("alias_provider_id")?;
+            let external_id: String = r.try_get("alias_external_id")?;
+            map.insert((provider_id.to_lowercase(), external_id), game_id);
+        }
+
+        // Direct provider_games take precedence over cross-platform aliases
+        let pg_rows = sqlx::query("SELECT game_id, provider_id, external_id FROM provider_games")
+            .fetch_all(&self.pool)
+            .await?;
+        for r in pg_rows {
+            let game_id = Uuid::parse_str(&r.try_get::<String, _>("game_id")?)?;
+            let provider_id: String = r.try_get("provider_id")?;
+            let external_id: String = r.try_get("external_id")?;
+            map.insert((provider_id.to_lowercase(), external_id), game_id);
+        }
+
+        Ok(map)
+    }
+
+    /// Returns Steam `(game_id, app_id, canonical_title)` prioritized by recent play / installed / playtime.
+    pub async fn list_steam_games_for_achievement_sync(
+        &self,
+        limit: i64,
+    ) -> Result<Vec<(Uuid, String, String)>, DatabaseError> {
+        let safe_limit = limit.clamp(1, 200);
+        let rows = sqlx::query(
+            r#"
+            SELECT
+                g.id AS game_id,
+                pg.external_id AS app_id,
+                g.canonical_title,
+                EXISTS (
+                    SELECT 1 FROM installations i
+                    WHERE i.provider_game_id = pg.id AND i.install_state = 'installed'
+                ) AS is_installed
+            FROM provider_games pg
+            JOIN games g ON g.id = pg.game_id
+            WHERE pg.provider_id = 'steam'
+              AND pg.entitlement_type != 'former_subscription'
+              AND g.is_hidden = 0
+            ORDER BY
+                is_installed DESC,
+                g.total_playtime_seconds DESC,
+                COALESCE(g.last_played_at, '') DESC,
+                g.sort_title ASC
+            LIMIT ?1
+            "#,
+        )
+        .bind(safe_limit)
+        .fetch_all(&self.pool)
+        .await?;
+
+        let mut list = Vec::with_capacity(rows.len());
+        for r in rows {
+            list.push((
+                Uuid::parse_str(&r.try_get::<String, _>("game_id")?)?,
+                r.try_get("app_id")?,
+                r.try_get("canonical_title")?,
+            ));
+        }
+        Ok(list)
+    }
+
+    pub async fn get_steam_app_id_for_game(
+        &self,
+        game_id: Uuid,
+    ) -> Result<Option<String>, DatabaseError> {
+        let app_id: Option<String> = sqlx::query_scalar(
+            "SELECT external_id FROM provider_games WHERE game_id = ?1 AND provider_id = 'steam' LIMIT 1",
+        )
+        .bind(game_id.to_string())
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(app_id)
+    }
+
+    /// Idempotently upserts a batch of achievements inside a single SQLite transaction.
+    /// Official Steam API records take precedence over older Galaxy cache records when updating.
+    pub async fn upsert_achievements_batch(
+        &self,
+        items: &[UpsertAchievementRecord],
+    ) -> Result<usize, DatabaseError> {
+        if items.is_empty() {
+            return Ok(0);
+        }
+
+        let _write_guard = self.write_lock.lock().await;
+        let now = Utc::now().to_rfc3339();
+        let mut tx = self.pool.begin().await?;
+        let mut count = 0usize;
+
+        for item in items {
+            let new_id = Uuid::new_v4().to_string();
+            let unlocked_at_str = item.unlocked_at.map(|dt| dt.to_rfc3339());
+            sqlx::query(
+                r#"
+                INSERT INTO achievements (
+                    id, game_id, provider_id, external_game_id, api_key, name, description,
+                    icon_unlocked_url, icon_locked_url, is_hidden, is_unlocked, unlocked_at,
+                    rarity_percent, source, updated_at
+                )
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+                ON CONFLICT(game_id, provider_id, api_key) DO UPDATE SET
+                    name = CASE WHEN excluded.name != '' THEN excluded.name ELSE achievements.name END,
+                    description = COALESCE(NULLIF(excluded.description, ''), achievements.description),
+                    icon_unlocked_url = COALESCE(NULLIF(excluded.icon_unlocked_url, ''), achievements.icon_unlocked_url),
+                    icon_locked_url = COALESCE(NULLIF(excluded.icon_locked_url, ''), achievements.icon_locked_url),
+                    is_hidden = excluded.is_hidden,
+                    is_unlocked = MAX(achievements.is_unlocked, excluded.is_unlocked),
+                    unlocked_at = COALESCE(excluded.unlocked_at, achievements.unlocked_at),
+                    rarity_percent = COALESCE(excluded.rarity_percent, achievements.rarity_percent),
+                    source = CASE
+                        WHEN achievements.source = 'official_steam' AND excluded.source != 'official_steam'
+                            THEN achievements.source
+                        ELSE excluded.source
+                    END,
+                    updated_at = excluded.updated_at
+                "#,
+            )
+            .bind(&new_id)
+            .bind(item.game_id.to_string())
+            .bind(&item.provider_id)
+            .bind(&item.external_game_id)
+            .bind(&item.api_key)
+            .bind(&item.name)
+            .bind(&item.description)
+            .bind(&item.icon_unlocked_url)
+            .bind(&item.icon_locked_url)
+            .bind(i64::from(item.is_hidden))
+            .bind(i64::from(item.is_unlocked))
+            .bind(&unlocked_at_str)
+            .bind(item.rarity_percent)
+            .bind(item.source.as_str())
+            .bind(&now)
+            .execute(&mut *tx)
+            .await?;
+            count += 1;
+        }
+
+        tx.commit().await?;
+        Ok(count)
+    }
+
+    /// Returns per-game achievements. Enforces the honesty rule: `completion_percent` is `None`
+    /// whenever `total_count == 0` (never fakes 0% for unknown/unavailable data).
+    pub async fn list_game_achievements(
+        &self,
+        game_id: Uuid,
+    ) -> Result<GameAchievementSummary, DatabaseError> {
+        let rows = sqlx::query(
+            r#"
+            SELECT *
+            FROM achievements
+            WHERE game_id = ?1
+            ORDER BY
+                is_unlocked DESC,
+                CASE WHEN unlocked_at IS NULL THEN 1 ELSE 0 END ASC,
+                unlocked_at DESC,
+                CASE WHEN rarity_percent IS NULL THEN 1 ELSE 0 END ASC,
+                rarity_percent ASC,
+                name ASC
+            "#,
+        )
+        .bind(game_id.to_string())
+        .fetch_all(&self.pool)
+        .await?;
+
+        let mut achievements = Vec::with_capacity(rows.len());
+        let mut unlocked_count = 0i64;
+        let mut primary_source: Option<AchievementSource> = None;
+
+        for row in rows {
+            let view = Self::map_achievement_row(&row)?;
+            if view.is_unlocked {
+                unlocked_count += 1;
+            }
+            if primary_source.is_none() || view.source == AchievementSource::OfficialSteam {
+                primary_source = Some(view.source);
+            }
+            achievements.push(view);
+        }
+
+        let total_count = achievements.len() as i64;
+        let completion_percent = if total_count > 0 {
+            Some(((unlocked_count as f64) / (total_count as f64)) * 100.0)
+        } else {
+            None
+        };
+
+        Ok(GameAchievementSummary {
+            game_id,
+            total_count,
+            unlocked_count,
+            completion_percent,
+            primary_source,
+            achievements,
+        })
+    }
+
+    /// Returns the universal achievements dashboard across all synced games, optionally filtered by provider.
+    pub async fn get_achievements_overview(
+        &self,
+        provider_filter: Option<&str>,
+    ) -> Result<AchievementsOverview, DatabaseError> {
+        let filter_clean = provider_filter
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != "all")
+            .map(str::to_lowercase);
+
+        // Per-game rollup (only games that actually have known achievement rows — never fake 0%)
+        let rollup_rows = if let Some(ref provider) = filter_clean {
+            sqlx::query(
+                r#"
+                SELECT
+                    a.game_id,
+                    g.canonical_title,
+                    a.provider_id,
+                    g.cover_cache_path,
+                    COUNT(*) AS total_count,
+                    SUM(a.is_unlocked) AS unlocked_count,
+                    MAX(a.source) AS source
+                FROM achievements a
+                JOIN games g ON g.id = a.game_id
+                WHERE g.is_hidden = 0 AND a.provider_id = ?1
+                GROUP BY a.game_id, a.provider_id
+                ORDER BY
+                    (CAST(SUM(a.is_unlocked) AS REAL) / COUNT(*)) DESC,
+                    SUM(a.is_unlocked) DESC,
+                    g.sort_title ASC
+                "#,
+            )
+            .bind(provider)
+            .fetch_all(&self.pool)
+            .await?
+        } else {
+            sqlx::query(
+                r#"
+                SELECT
+                    a.game_id,
+                    g.canonical_title,
+                    a.provider_id,
+                    g.cover_cache_path,
+                    COUNT(*) AS total_count,
+                    SUM(a.is_unlocked) AS unlocked_count,
+                    MAX(a.source) AS source
+                FROM achievements a
+                JOIN games g ON g.id = a.game_id
+                WHERE g.is_hidden = 0
+                GROUP BY a.game_id, a.provider_id
+                ORDER BY
+                    (CAST(SUM(a.is_unlocked) AS REAL) / COUNT(*)) DESC,
+                    SUM(a.is_unlocked) DESC,
+                    g.sort_title ASC
+                "#,
+            )
+            .fetch_all(&self.pool)
+            .await?
+        };
+
+        let mut by_game = Vec::with_capacity(rollup_rows.len());
+        let mut total_achievements = 0i64;
+        let mut unlocked_achievements = 0i64;
+        let mut perfect_games_count = 0i64;
+        let mut unique_games = std::collections::HashSet::new();
+
+        for r in rollup_rows {
+            let game_id = Uuid::parse_str(&r.try_get::<String, _>("game_id")?)?;
+            let total_count: i64 = r.try_get("total_count")?;
+            let unlocked_count: i64 = r.try_get("unlocked_count")?;
+            if total_count <= 0 {
+                continue;
+            }
+            unique_games.insert(game_id);
+            total_achievements += total_count;
+            unlocked_achievements += unlocked_count;
+            if unlocked_count == total_count {
+                perfect_games_count += 1;
+            }
+            let completion_percent = ((unlocked_count as f64) / (total_count as f64)) * 100.0;
+            let source = AchievementSource::from_db(&r.try_get::<String, _>("source")?);
+
+            by_game.push(GameAchievementRollup {
+                game_id,
+                canonical_title: r.try_get("canonical_title")?,
+                provider_id: r.try_get("provider_id")?,
+                cover_cache_path: r.try_get("cover_cache_path")?,
+                unlocked_count,
+                total_count,
+                completion_percent,
+                source,
+            });
+        }
+
+        let rare_unlocked_count: i64 = if let Some(ref provider) = filter_clean {
+            sqlx::query_scalar(
+                r#"
+                SELECT COUNT(*)
+                FROM achievements a
+                JOIN games g ON g.id = a.game_id
+                WHERE g.is_hidden = 0
+                  AND a.provider_id = ?1
+                  AND a.is_unlocked = 1
+                  AND a.rarity_percent IS NOT NULL
+                  AND a.rarity_percent > 0.0
+                  AND a.rarity_percent <= 10.0
+                "#,
+            )
+            .bind(provider)
+            .fetch_one(&self.pool)
+            .await?
+        } else {
+            sqlx::query_scalar(
+                r#"
+                SELECT COUNT(*)
+                FROM achievements a
+                JOIN games g ON g.id = a.game_id
+                WHERE g.is_hidden = 0
+                  AND a.is_unlocked = 1
+                  AND a.rarity_percent IS NOT NULL
+                  AND a.rarity_percent > 0.0
+                  AND a.rarity_percent <= 10.0
+                "#,
+            )
+            .fetch_one(&self.pool)
+            .await?
+        };
+
+        let recent_rows = if let Some(ref provider) = filter_clean {
+            sqlx::query(
+                r#"
+                SELECT a.*, g.canonical_title AS game_title, g.cover_cache_path
+                FROM achievements a
+                JOIN games g ON g.id = a.game_id
+                WHERE g.is_hidden = 0 AND a.is_unlocked = 1 AND a.provider_id = ?1
+                ORDER BY
+                    CASE WHEN a.unlocked_at IS NULL THEN 1 ELSE 0 END ASC,
+                    a.unlocked_at DESC,
+                    a.updated_at DESC
+                LIMIT 30
+                "#,
+            )
+            .bind(provider)
+            .fetch_all(&self.pool)
+            .await?
+        } else {
+            sqlx::query(
+                r#"
+                SELECT a.*, g.canonical_title AS game_title, g.cover_cache_path
+                FROM achievements a
+                JOIN games g ON g.id = a.game_id
+                WHERE g.is_hidden = 0 AND a.is_unlocked = 1
+                ORDER BY
+                    CASE WHEN a.unlocked_at IS NULL THEN 1 ELSE 0 END ASC,
+                    a.unlocked_at DESC,
+                    a.updated_at DESC
+                LIMIT 30
+                "#,
+            )
+            .fetch_all(&self.pool)
+            .await?
+        };
+
+        let mut recent_unlocked = Vec::with_capacity(recent_rows.len());
+        for row in recent_rows {
+            let achievement = Self::map_achievement_row(&row)?;
+            recent_unlocked.push(RecentAchievementItem {
+                game_id: achievement.game_id,
+                game_title: row.try_get("game_title")?,
+                provider_id: achievement.provider_id.clone(),
+                cover_cache_path: row.try_get("cover_cache_path")?,
+                achievement,
+            });
+        }
+
+        Ok(AchievementsOverview {
+            games_with_achievements: unique_games.len() as i64,
+            total_achievements,
+            unlocked_achievements,
+            perfect_games_count,
+            rare_unlocked_count,
+            recent_unlocked,
+            by_game,
+        })
+    }
+
+    fn map_achievement_row(
+        row: &sqlx::sqlite::SqliteRow,
+    ) -> Result<AchievementView, DatabaseError> {
+        let unlocked_at = row
+            .try_get::<Option<String>, _>("unlocked_at")?
+            .as_deref()
+            .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+            .map(|dt| dt.with_timezone(&Utc));
+
+        Ok(AchievementView {
+            id: Uuid::parse_str(&row.try_get::<String, _>("id")?)?,
+            game_id: Uuid::parse_str(&row.try_get::<String, _>("game_id")?)?,
+            provider_id: row.try_get("provider_id")?,
+            api_key: row.try_get("api_key")?,
+            name: row.try_get("name")?,
+            description: row.try_get("description")?,
+            icon_unlocked_url: row.try_get("icon_unlocked_url")?,
+            icon_locked_url: row.try_get("icon_locked_url")?,
+            is_hidden: row.try_get::<i64, _>("is_hidden")? != 0,
+            is_unlocked: row.try_get::<i64, _>("is_unlocked")? != 0,
+            unlocked_at,
+            rarity_percent: row.try_get("rarity_percent")?,
+            source: AchievementSource::from_db(&row.try_get::<String, _>("source")?),
+        })
+    }
+
+    /// Lists installed games and optional process names for the passive Session Monitor.
+    pub async fn list_installations_for_session_monitor(
+        &self,
+    ) -> Result<Vec<MonitoredInstallation>, DatabaseError> {
+        let rows = sqlx::query(
+            r#"
+            SELECT
+                g.id AS game_id,
+                i.id AS installation_id,
+                g.canonical_title,
+                pg.provider_id,
+                i.install_path,
+                i.normalized_path,
+                (
+                    SELECT lt.monitor_process_name
+                    FROM launch_targets lt
+                    WHERE lt.installation_id = i.id
+                      AND lt.monitor_process_name IS NOT NULL
+                      AND lt.monitor_process_name != ''
+                    ORDER BY lt.is_default DESC
+                    LIMIT 1
+                ) AS monitor_process_name
+            FROM installations i
+            JOIN provider_games pg ON pg.id = i.provider_game_id
+            JOIN games g ON g.id = pg.game_id
+            WHERE i.install_state = 'installed' AND g.is_hidden = 0
+            "#,
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        let mut list = Vec::with_capacity(rows.len());
+        for r in rows {
+            list.push(MonitoredInstallation {
+                game_id: Uuid::parse_str(&r.try_get::<String, _>("game_id")?)?,
+                installation_id: Uuid::parse_str(&r.try_get::<String, _>("installation_id")?)?,
+                canonical_title: r.try_get("canonical_title")?,
+                provider_id: r.try_get("provider_id")?,
+                install_path: r.try_get("install_path")?,
+                normalized_path: r.try_get("normalized_path")?,
+                monitor_process_name: r.try_get("monitor_process_name")?,
+            });
+        }
+        Ok(list)
+    }
+
+    /// Starts a new active play session and updates `games.last_played_at`.
+    pub async fn start_play_session(
+        &self,
+        game_id: Uuid,
+        installation_id: Option<Uuid>,
+        provider_id: &str,
+        exe_name: Option<&str>,
+        pid: Option<u32>,
+    ) -> Result<Uuid, DatabaseError> {
+        let _write_guard = self.write_lock.lock().await;
+        let session_id = Uuid::new_v4();
+        let now = Utc::now().to_rfc3339();
+        let game_id_str = game_id.to_string();
+
+        let mut tx = self.pool.begin().await?;
+        sqlx::query(
+            r#"
+            INSERT INTO play_sessions (
+                id, game_id, installation_id, provider_id, exe_name, pid,
+                started_at, ended_at, last_checkpoint_at, duration_seconds, status, created_at
+            )
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, ?7, 0, 'active', ?7)
+            "#,
+        )
+        .bind(session_id.to_string())
+        .bind(&game_id_str)
+        .bind(installation_id.map(|u| u.to_string()))
+        .bind(provider_id)
+        .bind(exe_name)
+        .bind(pid.map(i64::from))
+        .bind(&now)
+        .execute(&mut *tx)
+        .await?;
+
+        sqlx::query(
+            r#"
+            UPDATE games
+            SET last_played_at = ?1,
+                backlog_status = CASE WHEN backlog_status = 'never_played' THEN 'playing' ELSE backlog_status END,
+                updated_at = ?1
+            WHERE id = ?2
+            "#,
+        )
+        .bind(&now)
+        .bind(&game_id_str)
+        .execute(&mut *tx)
+        .await?;
+
+        tx.commit().await?;
+        Ok(session_id)
+    }
+
+    /// Periodically checkpoints an active play session so crash recovery preserves elapsed time.
+    pub async fn checkpoint_play_session(
+        &self,
+        session_id: Uuid,
+        duration_seconds: i64,
+    ) -> Result<(), DatabaseError> {
+        let _write_guard = self.write_lock.lock().await;
+        let now = Utc::now().to_rfc3339();
+        let safe_secs = duration_seconds.max(0);
+        let mut tx = self.pool.begin().await?;
+
+        let game_id_opt: Option<String> =
+            sqlx::query_scalar("SELECT game_id FROM play_sessions WHERE id = ?1")
+                .bind(session_id.to_string())
+                .fetch_optional(&mut *tx)
+                .await?;
+
+        sqlx::query(
+            r#"
+            UPDATE play_sessions
+            SET duration_seconds = ?1,
+                last_checkpoint_at = ?2
+            WHERE id = ?3 AND status = 'active'
+            "#,
+        )
+        .bind(safe_secs)
+        .bind(&now)
+        .bind(session_id.to_string())
+        .execute(&mut *tx)
+        .await?;
+
+        if let Some(game_id_str) = game_id_opt {
+            Self::recalculate_game_playtime_tx(&mut tx, &game_id_str, &now).await?;
+        }
+
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Marks an active play session as completed and reconciles game total playtime.
+    pub async fn finish_play_session(
+        &self,
+        session_id: Uuid,
+        duration_seconds: i64,
+    ) -> Result<(), DatabaseError> {
+        let _write_guard = self.write_lock.lock().await;
+        let now = Utc::now().to_rfc3339();
+        let safe_secs = duration_seconds.max(0);
+        let mut tx = self.pool.begin().await?;
+
+        let game_id_opt: Option<String> =
+            sqlx::query_scalar("SELECT game_id FROM play_sessions WHERE id = ?1")
+                .bind(session_id.to_string())
+                .fetch_optional(&mut *tx)
+                .await?;
+
+        sqlx::query(
+            r#"
+            UPDATE play_sessions
+            SET duration_seconds = ?1,
+                ended_at = ?2,
+                last_checkpoint_at = ?2,
+                status = 'completed'
+            WHERE id = ?3
+            "#,
+        )
+        .bind(safe_secs)
+        .bind(&now)
+        .bind(session_id.to_string())
+        .execute(&mut *tx)
+        .await?;
+
+        if let Some(game_id_str) = game_id_opt {
+            sqlx::query("UPDATE games SET last_played_at = ?1, updated_at = ?1 WHERE id = ?2")
+                .bind(&now)
+                .bind(&game_id_str)
+                .execute(&mut *tx)
+                .await?;
+            Self::recalculate_game_playtime_tx(&mut tx, &game_id_str, &now).await?;
+        }
+
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Recovers any leftover `status = 'active'` sessions from an unexpected app/PC shutdown.
+    pub async fn recover_orphaned_sessions(&self) -> Result<usize, DatabaseError> {
+        let _write_guard = self.write_lock.lock().await;
+        let now = Utc::now().to_rfc3339();
+        let mut tx = self.pool.begin().await?;
+
+        let rows = sqlx::query(
+            "SELECT id, game_id, last_checkpoint_at FROM play_sessions WHERE status = 'active'",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+
+        if rows.is_empty() {
+            return Ok(0);
+        }
+
+        let mut affected_games = std::collections::HashSet::new();
+        for row in &rows {
+            let id: String = row.try_get("id")?;
+            let game_id: String = row.try_get("game_id")?;
+            let last_ckpt: String = row.try_get("last_checkpoint_at")?;
+
+            sqlx::query(
+                r#"
+                UPDATE play_sessions
+                SET status = 'recovered',
+                    ended_at = COALESCE(ended_at, ?1)
+                WHERE id = ?2
+                "#,
+            )
+            .bind(&last_ckpt)
+            .bind(&id)
+            .execute(&mut *tx)
+            .await?;
+
+            affected_games.insert(game_id);
+        }
+
+        for game_id_str in affected_games {
+            Self::recalculate_game_playtime_tx(&mut tx, &game_id_str, &now).await?;
+        }
+
+        tx.commit().await?;
+        Ok(rows.len())
+    }
+
+    pub async fn get_active_play_session(&self) -> Result<Option<PlaySessionView>, DatabaseError> {
+        let row = sqlx::query(
+            r#"
+            SELECT ps.*, g.canonical_title AS game_title
+            FROM play_sessions ps
+            JOIN games g ON g.id = ps.game_id
+            WHERE ps.status = 'active'
+            ORDER BY ps.started_at DESC
+            LIMIT 1
+            "#,
+        )
+        .fetch_optional(&self.pool)
+        .await?;
+
+        match row {
+            Some(r) => Ok(Some(Self::map_play_session_row(&r)?)),
+            None => Ok(None),
+        }
+    }
+
+    pub async fn list_recent_play_sessions(
+        &self,
+        limit: i64,
+    ) -> Result<Vec<PlaySessionView>, DatabaseError> {
+        let safe_limit = limit.clamp(1, 100);
+        let rows = sqlx::query(
+            r#"
+            SELECT ps.*, g.canonical_title AS game_title
+            FROM play_sessions ps
+            JOIN games g ON g.id = ps.game_id
+            ORDER BY ps.started_at DESC
+            LIMIT ?1
+            "#,
+        )
+        .bind(safe_limit)
+        .fetch_all(&self.pool)
+        .await?;
+
+        let mut list = Vec::with_capacity(rows.len());
+        for row in rows {
+            list.push(Self::map_play_session_row(&row)?);
+        }
+        Ok(list)
+    }
+
+    fn map_play_session_row(
+        row: &sqlx::sqlite::SqliteRow,
+    ) -> Result<PlaySessionView, DatabaseError> {
+        let started_raw: String = row.try_get("started_at")?;
+        let started_at = DateTime::parse_from_rfc3339(&started_raw)
+            .map(|dt| dt.with_timezone(&Utc))
+            .unwrap_or_else(|_| Utc::now());
+        let ended_at = row
+            .try_get::<Option<String>, _>("ended_at")?
+            .as_deref()
+            .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+            .map(|dt| dt.with_timezone(&Utc));
+
+        Ok(PlaySessionView {
+            id: Uuid::parse_str(&row.try_get::<String, _>("id")?)?,
+            game_id: Uuid::parse_str(&row.try_get::<String, _>("game_id")?)?,
+            game_title: row.try_get("game_title")?,
+            provider_id: row.try_get("provider_id")?,
+            exe_name: row.try_get("exe_name")?,
+            started_at,
+            ended_at,
+            duration_seconds: row.try_get("duration_seconds")?,
+            status: PlaySessionStatus::from_db(&row.try_get::<String, _>("status")?),
+        })
+    }
+
+    /// Computes the full gamer profile & visual statistics overview for Apache ECharts.
+    pub async fn get_gamer_statistics_overview(
+        &self,
+    ) -> Result<GamerStatisticsOverview, DatabaseError> {
+        let kpi_row = sqlx::query(
+            r#"
+            SELECT
+                COUNT(*) AS total_owned_games,
+                SUM(CASE WHEN EXISTS (
+                    SELECT 1 FROM installations i
+                    JOIN provider_games pg2 ON pg2.id = i.provider_game_id
+                    WHERE pg2.game_id = g.id AND i.install_state = 'installed'
+                ) THEN 1 ELSE 0 END) AS installed_games,
+                SUM(CASE WHEN g.total_playtime_seconds > 0 THEN 1 ELSE 0 END) AS played_games_count,
+                SUM(CASE WHEN g.backlog_status IN ('completed', 'completed_100') THEN 1 ELSE 0 END) AS completed_games_count,
+                COALESCE(SUM(g.total_playtime_seconds), 0) AS total_playtime_seconds
+            FROM games g
+            WHERE g.is_hidden = 0
+              AND EXISTS (
+                  SELECT 1 FROM provider_games pg
+                  WHERE pg.game_id = g.id AND pg.entitlement_type != 'former_subscription'
+              )
+            "#,
+        )
+        .fetch_one(&self.pool)
+        .await?;
+
+        let sess_row = sqlx::query(
+            "SELECT COUNT(*) AS total_sessions_count, COALESCE(SUM(duration_seconds), 0) AS nexus_tracked_seconds FROM play_sessions",
+        )
+        .fetch_one(&self.pool)
+        .await?;
+
+        let ach_row = sqlx::query(
+            r#"
+            SELECT
+                COUNT(*) AS total_achievements,
+                COALESCE(SUM(a.is_unlocked), 0) AS unlocked_achievements
+            FROM achievements a
+            JOIN games g ON g.id = a.game_id
+            WHERE g.is_hidden = 0
+            "#,
+        )
+        .fetch_one(&self.pool)
+        .await?;
+
+        let perfect_games_count: i64 = sqlx::query_scalar(
+            r#"
+            SELECT COUNT(*)
+            FROM (
+                SELECT a.game_id
+                FROM achievements a
+                JOIN games g ON g.id = a.game_id
+                WHERE g.is_hidden = 0
+                GROUP BY a.game_id, a.provider_id
+                HAVING COUNT(*) > 0 AND SUM(a.is_unlocked) = COUNT(*)
+            )
+            "#,
+        )
+        .fetch_one(&self.pool)
+        .await?;
+
+        let top_rows = sqlx::query(
+            r#"
+            SELECT
+                g.id AS game_id,
+                g.canonical_title,
+                COALESCE(
+                    g.preferred_provider_id,
+                    (SELECT pg.provider_id FROM provider_games pg WHERE pg.game_id = g.id ORDER BY pg.created_at ASC LIMIT 1)
+                ) AS primary_provider_id,
+                g.total_playtime_seconds,
+                COALESCE((SELECT SUM(ps.duration_seconds) FROM play_sessions ps WHERE ps.game_id = g.id), 0) AS nexus_tracked_seconds,
+                COALESCE((
+                    SELECT SUM(max_secs) FROM (
+                        SELECT MAX(ps2.playtime_seconds) AS max_secs
+                        FROM playtime_snapshots ps2
+                        WHERE ps2.game_id = g.id
+                        GROUP BY ps2.provider_game_id
+                    )
+                ), 0) AS official_playtime_seconds,
+                g.cover_cache_path
+            FROM games g
+            WHERE g.is_hidden = 0
+              AND g.total_playtime_seconds > 0
+              AND EXISTS (
+                  SELECT 1 FROM provider_games pg
+                  WHERE pg.game_id = g.id AND pg.entitlement_type != 'former_subscription'
+              )
+            ORDER BY g.total_playtime_seconds DESC, g.sort_title ASC
+            LIMIT 10
+            "#,
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        let mut top_played_games = Vec::with_capacity(top_rows.len());
+        for r in top_rows {
+            top_played_games.push(TopPlayedGameItem {
+                game_id: Uuid::parse_str(&r.try_get::<String, _>("game_id")?)?,
+                canonical_title: r.try_get("canonical_title")?,
+                primary_provider_id: r.try_get("primary_provider_id")?,
+                total_playtime_seconds: r.try_get("total_playtime_seconds")?,
+                nexus_tracked_seconds: r.try_get("nexus_tracked_seconds")?,
+                official_playtime_seconds: r.try_get("official_playtime_seconds")?,
+                cover_cache_path: r.try_get("cover_cache_path")?,
+            });
+        }
+
+        let platform_rows = sqlx::query(
+            r#"
+            SELECT
+                pg.provider_id,
+                COUNT(DISTINCT pg.game_id) AS games_count,
+                COUNT(DISTINCT CASE WHEN EXISTS (
+                    SELECT 1 FROM installations i
+                    WHERE i.provider_game_id = pg.id AND i.install_state = 'installed'
+                ) THEN pg.game_id END) AS installed_count,
+                COALESCE(SUM(COALESCE((
+                    SELECT MAX(ps.playtime_seconds) FROM playtime_snapshots ps WHERE ps.provider_game_id = pg.id
+                ), 0) + COALESCE((
+                    SELECT SUM(s.duration_seconds) FROM play_sessions s
+                    WHERE s.game_id = pg.game_id AND s.provider_id = pg.provider_id
+                      AND (
+                          NOT EXISTS (SELECT 1 FROM playtime_snapshots ps3 WHERE ps3.provider_game_id = pg.id)
+                          OR s.started_at > (SELECT MAX(ps4.captured_at) FROM playtime_snapshots ps4 WHERE ps4.provider_game_id = pg.id)
+                      )
+                ), 0)), 0) AS playtime_seconds
+            FROM provider_games pg
+            JOIN games g ON g.id = pg.game_id
+            WHERE g.is_hidden = 0 AND pg.entitlement_type != 'former_subscription'
+            GROUP BY pg.provider_id
+            ORDER BY games_count DESC, pg.provider_id ASC
+            "#,
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        let mut platform_breakdown = Vec::with_capacity(platform_rows.len());
+        for r in platform_rows {
+            platform_breakdown.push(PlatformStatItem {
+                provider_id: r.try_get("provider_id")?,
+                games_count: r.try_get("games_count")?,
+                installed_count: r.try_get("installed_count")?,
+                playtime_seconds: r.try_get("playtime_seconds")?,
+            });
+        }
+
+        let backlog_rows = sqlx::query(
+            r#"
+            SELECT g.backlog_status, COUNT(*) AS count
+            FROM games g
+            WHERE g.is_hidden = 0
+              AND EXISTS (
+                  SELECT 1 FROM provider_games pg
+                  WHERE pg.game_id = g.id AND pg.entitlement_type != 'former_subscription'
+              )
+            GROUP BY g.backlog_status
+            ORDER BY count DESC
+            "#,
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        let mut backlog_breakdown = Vec::with_capacity(backlog_rows.len());
+        for r in backlog_rows {
+            backlog_breakdown.push(BacklogStatItem {
+                status: BacklogStatus::from_db(&r.try_get::<String, _>("backlog_status")?),
+                count: r.try_get("count")?,
+            });
+        }
+
+        let recent_sessions = self.list_recent_play_sessions(25).await?;
+        let active_session = self.get_active_play_session().await?;
+
+        Ok(GamerStatisticsOverview {
+            total_owned_games: kpi_row.try_get("total_owned_games")?,
+            installed_games: kpi_row
+                .try_get::<Option<i64>, _>("installed_games")?
+                .unwrap_or(0),
+            played_games_count: kpi_row
+                .try_get::<Option<i64>, _>("played_games_count")?
+                .unwrap_or(0),
+            completed_games_count: kpi_row
+                .try_get::<Option<i64>, _>("completed_games_count")?
+                .unwrap_or(0),
+            perfect_games_count,
+            total_playtime_seconds: kpi_row.try_get("total_playtime_seconds")?,
+            nexus_tracked_seconds: sess_row.try_get("nexus_tracked_seconds")?,
+            total_sessions_count: sess_row.try_get("total_sessions_count")?,
+            unlocked_achievements: ach_row.try_get("unlocked_achievements")?,
+            total_achievements: ach_row.try_get("total_achievements")?,
+            top_played_games,
+            platform_breakdown,
+            backlog_breakdown,
+            recent_sessions,
+            active_session,
+        })
+    }
 }
 
 enum DedupOutcome {
@@ -3675,6 +4662,126 @@ mod tests {
         let games = db.list_games(&LibraryFilter::default()).await?;
         assert_eq!(games.len(), 1);
         assert_eq!(games[0].canonical_title, "The Witcher: Enhanced Edition");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn achievements_honesty_rule_and_overview_work() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let db = NexusDatabase::connect_in_memory().await?;
+        db.upsert_provider_descriptor(&sample_descriptor("steam", "Steam"))
+            .await?;
+
+        let g1 = db
+            .upsert_discovered_installation(&sample_installation("steam", "105600", "Terraria"))
+            .await?;
+        let g2 = db
+            .upsert_discovered_installation(&sample_installation("steam", "504230", "Celeste"))
+            .await?;
+
+        // Honesty rule: game without achievement data must return completion_percent == None (NEVER 0%)
+        let empty = db.list_game_achievements(g2).await?;
+        assert_eq!(empty.total_count, 0);
+        assert!(empty.completion_percent.is_none());
+
+        let upserted = db
+            .upsert_achievements_batch(&[
+                UpsertAchievementRecord {
+                    game_id: g1,
+                    provider_id: "steam".into(),
+                    external_game_id: "105600".into(),
+                    api_key: "TIMBER".into(),
+                    name: "Timber!!".into(),
+                    description: Some("Chop down your first tree.".into()),
+                    icon_unlocked_url: None,
+                    icon_locked_url: None,
+                    is_hidden: false,
+                    is_unlocked: true,
+                    unlocked_at: Some(Utc::now()),
+                    rarity_percent: Some(85.0),
+                    source: AchievementSource::OfficialSteam,
+                },
+                UpsertAchievementRecord {
+                    game_id: g1,
+                    provider_id: "steam".into(),
+                    external_game_id: "105600".into(),
+                    api_key: "SUPREME_HELPER".into(),
+                    name: "Supreme Helper Minion!".into(),
+                    description: Some("Complete 200 quests.".into()),
+                    icon_unlocked_url: None,
+                    icon_locked_url: None,
+                    is_hidden: false,
+                    is_unlocked: true,
+                    unlocked_at: Some(Utc::now()),
+                    rarity_percent: Some(3.4),
+                    source: AchievementSource::OfficialSteam,
+                },
+            ])
+            .await?;
+        assert_eq!(upserted, 2);
+
+        let g1_summary = db.list_game_achievements(g1).await?;
+        assert_eq!(g1_summary.total_count, 2);
+        assert_eq!(g1_summary.unlocked_count, 2);
+        assert_eq!(g1_summary.completion_percent, Some(100.0));
+        assert_eq!(
+            g1_summary.primary_source,
+            Some(AchievementSource::OfficialSteam)
+        );
+
+        let overview = db.get_achievements_overview(None).await?;
+        assert_eq!(overview.games_with_achievements, 1);
+        assert_eq!(overview.total_achievements, 2);
+        assert_eq!(overview.unlocked_achievements, 2);
+        assert_eq!(overview.perfect_games_count, 1);
+        assert_eq!(overview.rare_unlocked_count, 1);
+        assert_eq!(overview.recent_unlocked.len(), 2);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn play_session_lifecycle_recovery_and_non_double_counting_playtime()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let db = NexusDatabase::connect_in_memory().await?;
+        db.upsert_provider_descriptor(&sample_descriptor("steam", "Steam"))
+            .await?;
+
+        let mut inst = sample_installation("steam", "105600", "Terraria");
+        inst.playtime_seconds = Some(3600); // 1h official baseline
+        let game_id = db.upsert_discovered_installation(&inst).await?;
+
+        // Start a NEXUS session AFTER the official snapshot -> total becomes 1h + 30m = 5400s
+        let session_id = db
+            .start_play_session(game_id, None, "steam", Some("Terraria.exe"), Some(4242))
+            .await?;
+        db.checkpoint_play_session(session_id, 1800).await?;
+
+        let during = db.get_game_detail(game_id).await?;
+        assert_eq!(during.total_playtime_seconds, 5400);
+        assert_eq!(during.backlog_status, BacklogStatus::Playing);
+
+        // Simulate app crash recovery of active session
+        let recovered = db.recover_orphaned_sessions().await?;
+        assert_eq!(recovered, 1);
+        assert!(db.get_active_play_session().await?.is_none());
+
+        let sessions = db.list_recent_play_sessions(5).await?;
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].status, PlaySessionStatus::Recovered);
+        assert_eq!(sessions[0].duration_seconds, 1800);
+
+        // Now Steam syncs officially and reports 5400s (1h30m) — MUST NOT double count to 7200s!
+        inst.playtime_seconds = Some(5400);
+        db.upsert_discovered_installation(&inst).await?;
+        let after_official_sync = db.get_game_detail(game_id).await?;
+        assert_eq!(after_official_sync.total_playtime_seconds, 5400);
+
+        let stats = db.get_gamer_statistics_overview().await?;
+        assert_eq!(stats.total_owned_games, 1);
+        assert_eq!(stats.total_playtime_seconds, 5400);
+        assert_eq!(stats.nexus_tracked_seconds, 1800);
+        assert_eq!(stats.total_sessions_count, 1);
+        assert_eq!(stats.top_played_games.len(), 1);
         Ok(())
     }
 }

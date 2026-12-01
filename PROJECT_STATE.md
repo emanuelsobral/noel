@@ -1,16 +1,21 @@
 # PROJECT_STATE.md — Estado Vivo do Projeto
 
 **Última atualização:** `2026-12-01`  
-**Fase atual:** **FASE 3 — Contas Conectadas, OAuth 2.0 + PKCE e Sync Manager (CONCLUÍDA!)** (**Aguardando revisão e autorização para Fase 4**)
+**Fase atual:** **FASE 4 — Conquistas Universais, Monitor Passivo de Sessões e Estatísticas ECharts (CONCLUÍDA!)** (**Aguardando revisão e autorização para Fase 5**)
 
 ---
 
-## 1. Objetivos da Fase Atual (Fase 3 — Concluída)
-- [x] Criar migration `0003_phase3_accounts_and_sync.sql` (`accounts` apenas com `credential_ref` opaco — zero segredos no SQLite; `sync_runs` para auditoria do Sync Manager) e tipos de domínio (`AccountView`, `AuthMethod`, `SyncProviderResult`, `SyncRunView`, `SyncSummary`, `SyncProgressEvent`, `OAuthStartResult`).
-- [x] Implementar **OAuth 2.0 + PKCE (`S256` RFC 7636)**, servidor de callback loopback efêmero (`127.0.0.1:0` com validação CSRF `state` e CSP restrita), cofre **Windows Credential Manager** (`com.nexus.gaminghub.<provider>`) e autenticação oficial via navegador padrão para **Steam OpenID 2.0** (com verificação `check_authentication` `is_valid:true` + integração Steam Web API `GetOwnedGames`) e **GOG OAuth 2.0 + PKCE** (troca de código + renovação automática via `refresh_token`).
-- [x] Implementar **Sync Manager** (`crates/nexus-core/src/sync.rs`) com concorrência global limitada (`Semaphore(3)`), trava por provedor, política de retry com backoff exponencial + jitter + respeito a `Retry-After` (HTTP `429`/`5xx`), parada imediata em `401`/`403` (marcando conta como `expired`), cancelamento limpo via `CancellationToken` e persistência em `sync_runs`.
-- [x] Refletir dinamicamente os 5 estados ortogonais em `ProviderStatusView.auth_status` e evoluir a **Central de Integrações** (`IntegrationsPage.tsx`) com cards de contas conectadas (Steam OpenID/Web API e GOG OAuth), botão **Sincronizar contas**, desconexão segura (limpando SQLite + Credential Manager) e tabela de histórico recente do Sync Manager.
-- [x] Reconciliação automática de jogos desinstalados/movidos (`reconcile_provider_installations`) em todos os provedores não manuais (com detecção de volume desconectado `missing_volume`).
+## 1. Objetivos da Fase Atual (Fase 4 — Concluída)
+- [x] Criar migration `0004_phase4_achievements_and_sessions.sql` (`achievements` + `play_sessions` + índices) e modelos de domínio (`crates/nexus-domain/src/stats.rs`: `AchievementSource`, `GameAchievementSummary`, `AchievementsOverview`, `PlaySessionView`, `ActiveSessionEvent`, `GamerStatisticsOverview`).
+- [x] Implementar **Central Universal de Conquistas** (`crates/nexus-core/src/achievements.rs` + `AchievementsPage.tsx` + `GameAchievementsCard.tsx` em `GameDetailPage.tsx`):
+  - Leitor offline em cópia temporária somente leitura de `%PROGRAMDATA%\GOG.com\Galaxy\storage\galaxy-2.0.db` (`Achievements`, `UserAchievements`, `LocalizedAchievements` via `gameReleaseKey` across GOG/Xbox/EA/Steam/Ubisoft — **8.579 conquistas reais** importadas em **141 jogos**, **179 desbloqueadas**, **35 raras <= 10%**).
+  - Sincronização oficial via **Steam Web API** (`ISteamUserStats/GetPlayerAchievements/v1`, `GetSchemaForGame/v2`, `GetGlobalAchievementPercentagesForApp/v2`) utilizando a chave no Windows Credential Manager.
+  - Diferenciação explícita de origem (`OfficialSteam`, `OfficialGalaxyCache`, `ThirdPartyHydra`) e regra estrita de honestidade (**nunca atribui `0%`** quando conquistas são desconhecidas/indisponíveis — `completion_percent: None`).
+- [x] Implementar **Monitor Passivo de Sessões em Rust** (`crates/nexus-core/src/sessions.rs`):
+  - 100% passivo via `sysinfo` (`#![forbid(unsafe_code)]`, zero injeção de DLL, zero hooks, zero leitura de memória, zero alteração de prioridade — 100% anticheat-safe).
+  - Correlação por `monitor_process_name` e diretório normalizado mais específico, filtrando bootstrappers/launchers (`steam.exe`, `EADesktop.exe`, `UbisoftConnect.exe`, `Battle.net.exe`, `GalaxyClient.exe`, `EpicGamesLauncher.exe`, etc.), proteção contra reuso de PID (`start_time`), proteção contra saltos de relógio / suspensão do Windows (`compute_safe_tick_delta`), checkpoints periódicos a cada 60s no SQLite, recuperação automática de sessões órfãs após crash (`Recovered`) e indicador ao vivo **"Jogando: <Jogo>"** na barra superior via evento `nexus://session-updated`.
+- [x] Implementar **Reconciliação Honesta de Tempo Jogado** em `recalculate_game_playtime_tx` (`effective = max(official_total + post_snapshot_nexus_sessions, total_nexus_sessions)` — **zero dupla contagem**).
+- [x] Implementar **Estatísticas Visuais e Perfil Gamer (`/statistics`)** com **Apache ECharts (`echarts`)**: KPI cards, gráfico horizontal **Top 10 jogos mais jogados**, donut **Jogos por plataforma**, barras **Distribuição do Backlog**, banner de sessão ativa e **Histórico de sessões recentes**.
 
 ---
 
@@ -44,16 +49,16 @@
 
 - `cargo fmt --all -- --check`: **PASSOU** (0 diffs)
 - `cargo clippy --workspace --exclude nexus-desktop --all-targets -- -D warnings`: **PASSOU** (0 warnings, 0 erros)
-- `cargo test --workspace --exclude nexus-desktop`: **PASSOU** (`54/54` testes unitários, regressão e integração aprovados — incluindo PKCE RFC 7636, callback loopback com validação CSRF `state`, backoff/retry `429`/`401`/cancelamento, `accounts`/`sync_runs` e reconciliação de jogos desinstalados)
-- `integration_phase2f --ignored --nocapture` (dados reais): **PASSOU** (`xbox` `v2701.1001.24.0` em `325 ms`, `15` adquiridos separados de `61` ex-Game Pass, `1` instalado `Minecraft Launcher` com `WinrtAumid`, idempotência confirmada, `0,68 s`)
+- `cargo test --workspace --exclude nexus-desktop`: **PASSOU** (`65/65` testes unitários, regressão e integração aprovados — incluindo regra de honestidade de conquistas, parser sintético `galaxy-2.0.db`, correlação de processos e guarda contra suspensão do Session Monitor, recuperação de sessões órfãs e reconciliação de horas sem dupla contagem)
+- `integration_phase4 --ignored --nocapture` (dados reais): **PASSOU** (`1.371` jogos descobertos; **`8.579` conquistas reais** importadas em **`141` jogos** com **`179` desbloqueadas** e **`35` raras <= 10%**; estatísticas reais com `1.225` jogos ativos, `41` instalados, `45` jogados, `168,9h` totais conciliadas em `12` plataformas)
 - `pnpm --filter @nexus/desktop typecheck`: **PASSOU** (0 erros)
-- `pnpm --filter @nexus/desktop exec biome check .`: **PASSOU** (`28` arquivos, 0 erros, 0 warnings)
+- `pnpm --filter @nexus/desktop exec biome check .`: **PASSOU** (`32` arquivos, 0 erros, 0 warnings)
 - `pnpm --filter @nexus/desktop test -- --run` (Vitest): **PASSOU** (`2/2` testes)
-- `pnpm --filter @nexus/desktop build` (Vite): **PASSOU** (`dist/` gerado em `5,29 s`)
+- `pnpm --filter @nexus/desktop build` (Vite + Apache ECharts): **PASSOU** (`dist/` gerado em `15,27 s`)
 
 ---
 
-## 5. Próximas Tarefas (FASE 4 — Conquistas, Sessões e Estatísticas · Aguardando Autorização)
-1. Central Universal de Conquistas (Steam `ISteamUserStats` + conquistas locais `galaxy-2.0.db` + diferenciação explícita de fontes oficiais vs terceiros).
-2. Session Monitor Rust não invasivo (`sysinfo`, detecção de suspensão, checkpoints no SQLite, zero interferência com anticheat) + reconciliação honesta de horas (`play_sessions` + `playtime_snapshots`).
-3. Estatísticas visuais com Apache ECharts, Perfil Gamer e notificações discretas.
+## 5. Próximas Tarefas (FASE 5 — Organização Avançada · Aguardando Autorização)
+1. Coleções manuais e automáticas (regras dinâmicas por plataforma, status, gênero, horas, instalação) + Tags personalizadas.
+2. Sorteador determinístico ("O que jogar agora?") com filtros e semente reproduzível.
+3. Wishlist local, gestão de DLCs, Metadata Engine unificado e Export/Backup JSON/SQLite completo.
