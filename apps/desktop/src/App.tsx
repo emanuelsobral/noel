@@ -9,6 +9,7 @@ import { HomePage } from './pages/HomePage';
 import { IntegrationsPage } from './pages/IntegrationsPage';
 import { LibraryPage } from './pages/LibraryPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { StoragePage } from './pages/StoragePage';
 import { useUiStore } from './store/uiStore';
 
 const queryClient = new QueryClient({
@@ -56,6 +57,7 @@ function TauriEventBridge() {
         void qc.invalidateQueries({ queryKey: ['games'] });
         void qc.invalidateQueries({ queryKey: ['providers'] });
         void qc.invalidateQueries({ queryKey: ['volumes'] });
+        void qc.invalidateQueries({ queryKey: ['storage'] });
         void qc.invalidateQueries({ queryKey: ['diagnostics'] });
         void qc.invalidateQueries({ queryKey: ['import-conflicts'] });
       }),
@@ -103,6 +105,7 @@ export function App() {
             <Route path="/" element={<HomePage />} />
             <Route path="/library" element={<LibraryPage />} />
             <Route path="/installed" element={<LibraryPage installedOnly />} />
+            <Route path="/storage" element={<StoragePage />} />
             <Route path="/game/:gameId" element={<GameDetailPage />} />
             <Route path="/integrations" element={<IntegrationsPage />} />
             <Route path="/settings" element={<SettingsPage />} />

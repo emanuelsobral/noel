@@ -23,6 +23,7 @@ import type {
   SteamGridDbStatus,
   SteamWebApiStatus,
   SteamWebApiSyncSummary,
+  StorageOverview,
   UpdateGameUserData,
 } from '../types/ipc';
 
@@ -88,6 +89,12 @@ export const nexusApi = {
     invoke<ProviderStatusView[]>('list_providers'),
 
   listVolumes: (): Promise<string[]> => invoke<string[]>('list_volumes'),
+
+  getStorageOverview: (): Promise<StorageOverview> =>
+    invoke<StorageOverview>('get_storage_overview'),
+
+  recalculateMissingSizes: (): Promise<StorageOverview> =>
+    invoke<StorageOverview>('recalculate_missing_sizes'),
 
   runDiscovery: (providerFilter?: string): Promise<DiscoverySummary> =>
     invoke<DiscoverySummary>('run_discovery', {

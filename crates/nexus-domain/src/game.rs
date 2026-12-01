@@ -351,6 +351,35 @@ pub struct VolumeStorageSummary {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StorageGameEntry {
+    pub game_id: Uuid,
+    pub installation_id: Uuid,
+    pub canonical_title: String,
+    pub provider_id: String,
+    pub volume_root: String,
+    pub install_path: String,
+    pub size_bytes: Option<i64>,
+    pub cover_cache_path: Option<String>,
+    pub last_played_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StorageVolumeGroup {
+    pub volume_root: String,
+    pub installed_count: i64,
+    pub known_size_count: i64,
+    pub total_size_bytes: i64,
+    pub games: Vec<StorageGameEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StorageOverview {
+    pub total_installed_games: i64,
+    pub total_size_bytes: i64,
+    pub volumes: Vec<StorageVolumeGroup>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DashboardSummary {
     pub hero_game: Option<GameCardSummary>,
     pub continue_playing: Vec<GameCardSummary>,

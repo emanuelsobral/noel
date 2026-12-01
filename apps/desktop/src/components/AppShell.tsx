@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
+  CheckCircle2,
   HardDrive,
   Home,
   Library,
@@ -26,7 +27,8 @@ interface AppShellProps {
 const NAV_ITEMS = [
   { to: '/', label: 'Início', icon: Home },
   { to: '/library', label: 'Biblioteca', icon: Library },
-  { to: '/installed', label: 'Instalados', icon: HardDrive },
+  { to: '/installed', label: 'Instalados', icon: CheckCircle2 },
+  { to: '/storage', label: 'Armazenamento', icon: HardDrive },
   { to: '/integrations', label: 'Integrações', icon: Plug },
   { to: '/settings', label: 'Configurações', icon: Settings },
 ];
@@ -74,6 +76,7 @@ export function AppShell({ children }: AppShellProps) {
       void queryClient.invalidateQueries({ queryKey: ['games'] });
       void queryClient.invalidateQueries({ queryKey: ['providers'] });
       void queryClient.invalidateQueries({ queryKey: ['volumes'] });
+      void queryClient.invalidateQueries({ queryKey: ['storage'] });
       void queryClient.invalidateQueries({ queryKey: ['diagnostics'] });
       void queryClient.invalidateQueries({ queryKey: ['import-conflicts'] });
     },
@@ -83,9 +86,8 @@ export function AppShell({ children }: AppShellProps) {
     <div className="flex h-screen w-screen overflow-hidden bg-[#090B10] text-[#EEF2FA]">
       <aside
         aria-label="Navegação principal"
-        className={`flex shrink-0 flex-col border-r border-[#232B3D] bg-[#11151E] transition-[width] duration-150 ${
-          sidebarCollapsed ? 'w-16' : 'w-56'
-        }`}
+        className={`flex shrink-0 flex-col border-r border-[#232B3D] bg-[#11151E] transition-[width] duration-150 ${sidebarCollapsed ? 'w-16' : 'w-56'
+          }`}
       >
         <div className="flex h-14 items-center justify-between border-b border-[#232B3D] px-3">
           {!sidebarCollapsed && (
@@ -123,10 +125,9 @@ export function AppShell({ children }: AppShellProps) {
               end={to === '/'}
               title={sidebarCollapsed ? label : undefined}
               className={({ isActive }) =>
-                `flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
-                  isActive
-                    ? 'bg-[#4C82FF]/15 text-[#EEF2FA]'
-                    : 'text-[#94A0B8] hover:bg-[#181E2B] hover:text-[#EEF2FA]'
+                `flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${isActive
+                  ? 'bg-[#4C82FF]/15 text-[#EEF2FA]'
+                  : 'text-[#94A0B8] hover:bg-[#181E2B] hover:text-[#EEF2FA]'
                 }`
               }
             >
@@ -191,9 +192,8 @@ export function AppShell({ children }: AppShellProps) {
               className="inline-flex items-center gap-1.5 rounded-lg bg-[#4C82FF] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
             >
               <RefreshCw
-                className={`h-3.5 w-3.5 ${
-                  isDiscovering || rescanMutation.isPending ? 'animate-spin' : ''
-                }`}
+                className={`h-3.5 w-3.5 ${isDiscovering || rescanMutation.isPending ? 'animate-spin' : ''
+                  }`}
               />
               Reescanear
             </button>

@@ -138,6 +138,32 @@ export interface VolumeStorageSummary {
   size_bytes: number;
 }
 
+export interface StorageGameEntry {
+  game_id: string;
+  installation_id: string;
+  canonical_title: string;
+  provider_id: string;
+  volume_root: string;
+  install_path: string;
+  size_bytes: number | null;
+  cover_cache_path: string | null;
+  last_played_at: string | null;
+}
+
+export interface StorageVolumeGroup {
+  volume_root: string;
+  installed_count: number;
+  known_size_count: number;
+  total_size_bytes: number;
+  games: StorageGameEntry[];
+}
+
+export interface StorageOverview {
+  total_installed_games: number;
+  total_size_bytes: number;
+  volumes: StorageVolumeGroup[];
+}
+
 export interface DashboardSummary {
   hero_game: GameCardSummary | null;
   continue_playing: GameCardSummary[];

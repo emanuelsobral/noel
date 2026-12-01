@@ -5,7 +5,7 @@ use nexus_domain::{
     ArtworkKind, BatchArtworkSummary, ConflictResolutionAction, DashboardSummary, DiscoverySummary,
     GameCardSummary, GameDetail, ImportConflictView, LaunchStatusEvent, LibraryFilter,
     ManualGameInput, ProviderStatusView, SteamGridDbAsset, SteamGridDbGame, SteamGridDbStatus,
-    SteamWebApiStatus, SteamWebApiSyncSummary, UpdateGameUserData,
+    SteamWebApiStatus, SteamWebApiSyncSummary, StorageOverview, UpdateGameUserData,
 };
 use nexus_providers::{ManualProvider, ProviderRegistry};
 use tokio::sync::Mutex;
@@ -188,6 +188,37 @@ impl NexusCore {
         Ok(self.db.list_volumes().await?)
     }
 
+    pub async fn get_storage_overview(&self) -> Result<StorageOverview, CoreError> {
+        Ok(self.db.get_storage_overview().await?)
+    }
+
+    /// Asynchronously measures on-disk folder sizes for installed games that do not yet have
+    /// `size_bytes` (such as manual or DRM-free GOG titles), without modifying any files.
+    pub async fn recalculate_missing_sizes(&self) -> Result<StorageOverview, CoreError> {
+        let overview = self.db.get_storage_overview().await?;
+        let missing: Vec<(Uuid, std::path::PathBuf)> = overview
+            .volumes
+            .iter()
+            .flat_map(|v| v.games.iter())
+            .filter(|g| g.size_bytes.is_none_or(|s| s <= 0) && !g.install_path.trim().is_empty())
+            .map(|g| (g.installation_id, std::path::PathBuf::from(&g.install_path)))
+            .collect();
+
+        for (inst_id, dir_path) in missing {
+            let computed = tokio::task::spawn_blocking(move || compute_dir_size_safe(&dir_path, 0))
+                .await
+                .unwrap_or(0);
+            if computed > 0 {
+                let _ = self
+                    .db
+                    .update_installation_size(inst_id, computed as i64)
+                    .await;
+            }
+        }
+
+        Ok(self.db.get_storage_overview().await?)
+    }
+
     pub async fn launch_game(
         &self,
         game_id: Uuid,
@@ -348,4 +379,31 @@ impl NexusCore {
             token.cancel();
         }
     }
+}
+
+fn compute_dir_size_safe(path: &std::path::Path, depth: u8) -> u64 {
+    const MAX_DEPTH: u8 = 12;
+    if depth > MAX_DEPTH || !path.is_dir() {
+        return 0;
+    }
+    let Ok(entries) = std::fs::read_dir(path) else {
+        return 0;
+    };
+    let mut total = 0u64;
+    for entry in entries.flatten() {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_symlink() {
+            continue;
+        }
+        if file_type.is_file() {
+            if let Ok(meta) = entry.metadata() {
+                total = total.saturating_add(meta.len());
+            }
+        } else if file_type.is_dir() {
+            total = total.saturating_add(compute_dir_size_safe(&entry.path(), depth + 1));
+        }
+    }
+    total
 }

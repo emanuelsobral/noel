@@ -8,7 +8,7 @@ use nexus_domain::{
     ArtworkKind, BatchArtworkProgressEvent, BatchArtworkSummary, ConflictResolutionAction,
     DashboardSummary, DiscoverySummary, GameCardSummary, GameDetail, ImportConflictView,
     LaunchStatusEvent, LibraryFilter, ManualGameInput, ProviderStatusView, SteamGridDbAsset,
-    SteamGridDbGame, SteamGridDbStatus, SteamWebApiStatus, SteamWebApiSyncSummary,
+    SteamGridDbGame, SteamGridDbStatus, SteamWebApiStatus, SteamWebApiSyncSummary, StorageOverview,
     UpdateGameUserData,
 };
 use serde::Serialize;
@@ -223,6 +223,24 @@ async fn list_providers(state: State<'_, AppState>) -> Result<Vec<ProviderStatus
 #[tauri::command]
 async fn list_volumes(state: State<'_, AppState>) -> Result<Vec<String>, String> {
     state.core.list_volumes().await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn get_storage_overview(state: State<'_, AppState>) -> Result<StorageOverview, String> {
+    state
+        .core
+        .get_storage_overview()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn recalculate_missing_sizes(state: State<'_, AppState>) -> Result<StorageOverview, String> {
+    state
+        .core
+        .recalculate_missing_sizes()
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -662,6 +680,8 @@ pub fn run() {
             resolve_import_conflict,
             list_providers,
             list_volumes,
+            get_storage_overview,
+            recalculate_missing_sizes,
             run_discovery,
             cancel_discovery,
             launch_game,

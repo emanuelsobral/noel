@@ -43,7 +43,26 @@ async fn validates_real_phase2a_steam_epic_gog_and_deduplication()
         .filter(|g| g.cover_cache_path.is_some())
         .count();
     let dashboard = core.get_dashboard_summary().await?;
+    let storage = core.get_storage_overview().await?;
     let conflicts = core.list_import_conflicts().await?;
+
+    for vol in &storage.volumes {
+        println!(
+            "STORAGE_VOLUME: {} -> {} games, {:.2} GB (top: {:?})",
+            vol.volume_root,
+            vol.installed_count,
+            vol.total_size_bytes as f64 / (1024.0 * 1024.0 * 1024.0),
+            vol.games
+                .iter()
+                .take(3)
+                .map(|g| format!(
+                    "{} ({:.2} GB)",
+                    g.canonical_title,
+                    g.size_bytes.unwrap_or(0) as f64 / (1024.0 * 1024.0 * 1024.0)
+                ))
+                .collect::<Vec<_>>()
+        );
+    }
 
     println!(
         "REAL_PHASE2A_VALIDATION: discovery_ms={} total_discovered={} canonical_games={} installed={} multiplatform_grouped={} with_cover={} conflicts={} steam_detected={} ({} games) epic_detected={} ({} games) gog_detected={} ({} games)",

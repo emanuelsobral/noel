@@ -1,10 +1,21 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { EyeOff, LayoutGrid, List, Plus, RefreshCw, RotateCcw, Sparkles, Star } from 'lucide-react';
+import {
+  EyeOff,
+  HardDrive,
+  LayoutGrid,
+  List,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Sparkles,
+  Star,
+} from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 
 import { ArtworkPickerModal } from '../components/ArtworkPickerModal';
 import { GameGrid } from '../components/GameGrid';
-import { BACKLOG_LABELS, providerDisplayName } from '../lib/format';
+import { BACKLOG_LABELS, formatBytes, providerDisplayName } from '../lib/format';
 import { nexusApi } from '../lib/ipc';
 import { type InstallFilterMode, useUiStore } from '../store/uiStore';
 import type {
@@ -39,6 +50,7 @@ const SORT_OPTIONS: Array<{ value: LibrarySort; label: string }> = [
 ];
 
 export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const viewMode = useUiStore((s) => s.viewMode);
   const setViewMode = useUiStore((s) => s.setViewMode);
@@ -97,6 +109,11 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
   const volumesQuery = useQuery({
     queryKey: ['volumes'],
     queryFn: () => nexusApi.listVolumes(),
+  });
+
+  const storageQuery = useQuery({
+    queryKey: ['storage'],
+    queryFn: () => nexusApi.getStorageOverview(),
   });
 
   const providersQuery = useQuery({
@@ -407,6 +424,62 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
           )}
         </div>
       </div>
+
+      {storageQuery.data && storageQuery.data.volumes.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#232B3D]/70 bg-[#0B0E15] px-6 py-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#6E7C99]">
+              <HardDrive className="h-3.5 w-3.5" />
+              Unidades:
+            </span>
+
+            <button
+              type="button"
+              aria-pressed={volumeFilter === null}
+              onClick={() => setVolumeFilter(null)}
+              className={`rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                volumeFilter === null
+                  ? 'border-[#4C82FF]/60 bg-[#4C82FF]/15 text-[#EEF2FA]'
+                  : 'border-[#232B3D] bg-[#11151E] text-[#94A0B8] hover:text-[#EEF2FA]'
+              }`}
+            >
+              Todas ({storageQuery.data.total_installed_games} ·{' '}
+              {formatBytes(storageQuery.data.total_size_bytes)})
+            </button>
+
+            {storageQuery.data.volumes.map((vol) => {
+              const active = volumeFilter?.toUpperCase() === vol.volume_root.toUpperCase();
+              const label = vol.volume_root.replace(/\\+$/, '');
+              return (
+                <button
+                  key={vol.volume_root}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setVolumeFilter(active ? null : vol.volume_root)}
+                  className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium tabular-nums transition-colors ${
+                    active
+                      ? 'border-[#2FD187]/60 bg-[#2FD187]/15 text-[#2FD187]'
+                      : 'border-[#232B3D] bg-[#11151E] text-[#94A0B8] hover:border-[#3A4868] hover:text-[#EEF2FA]'
+                  }`}
+                >
+                  <HardDrive className="h-3 w-3" />
+                  Unidade {label} · {vol.installed_count}{' '}
+                  {vol.installed_count === 1 ? 'jogo' : 'jogos'} ·{' '}
+                  {formatBytes(vol.total_size_bytes)}
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => navigate('/storage')}
+            className="text-[11px] font-medium text-[#94A0B8] hover:text-[#4C82FF]"
+          >
+            Ver detalhamento por GB →
+          </button>
+        </div>
+      )}
 
       {gamesQuery.isLoading ? (
         <div className="grid grid-cols-2 gap-5 p-6 sm:grid-cols-4 lg:grid-cols-6">

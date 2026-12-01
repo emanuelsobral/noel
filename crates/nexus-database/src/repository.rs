@@ -9,9 +9,9 @@ use nexus_domain::{
     GameCardSummary, GameDetail, GameKind, ImplementationStatus, ImportConflictView, InstallState,
     InstallationView, LaunchTargetKind, LaunchTargetView, LibraryFilter, LibrarySort,
     ProviderCapability, ProviderCategory, ProviderCountSummary, ProviderDescriptor,
-    ProviderGameView, ProviderStatusView, UpdateGameUserData, ValidationStatus,
-    VolumeStorageSummary, normalize_dedup_title, normalize_sort_title, normalize_windows_path,
-    title_token_similarity,
+    ProviderGameView, ProviderStatusView, StorageGameEntry, StorageOverview, StorageVolumeGroup,
+    UpdateGameUserData, ValidationStatus, VolumeStorageSummary, normalize_dedup_title,
+    normalize_sort_title, normalize_windows_path, title_token_similarity,
 };
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 use sqlx::{QueryBuilder, Row, Sqlite, SqlitePool};
@@ -1416,8 +1416,14 @@ impl NexusDatabase {
                 g.last_played_at,
                 GROUP_CONCAT(DISTINCT pg.provider_id) AS provider_ids_csv,
                 MAX(CASE WHEN i.install_state = 'installed' THEN 1 ELSE 0 END) AS is_installed,
-                MAX(i.size_bytes) AS size_bytes,
-                MAX(i.volume_root) AS volume_root,
+                COALESCE(
+                    MAX(CASE WHEN i.install_state = 'installed' THEN i.size_bytes ELSE NULL END),
+                    MAX(i.size_bytes)
+                ) AS size_bytes,
+                COALESCE(
+                    MAX(CASE WHEN i.install_state = 'installed' THEN UPPER(i.volume_root) ELSE NULL END),
+                    MAX(UPPER(i.volume_root))
+                ) AS volume_root,
                 MAX(CASE i.install_state
                     WHEN 'installed' THEN 3
                     WHEN 'incomplete' THEN 2
@@ -1631,8 +1637,14 @@ impl NexusDatabase {
                 g.last_played_at,
                 GROUP_CONCAT(DISTINCT pg.provider_id) AS provider_ids_csv,
                 MAX(CASE WHEN i.install_state = 'installed' THEN 1 ELSE 0 END) AS is_installed,
-                MAX(i.size_bytes) AS size_bytes,
-                MAX(i.volume_root) AS volume_root,
+                COALESCE(
+                    MAX(CASE WHEN i.install_state = 'installed' THEN i.size_bytes ELSE NULL END),
+                    MAX(i.size_bytes)
+                ) AS size_bytes,
+                COALESCE(
+                    MAX(CASE WHEN i.install_state = 'installed' THEN UPPER(i.volume_root) ELSE NULL END),
+                    MAX(UPPER(i.volume_root))
+                ) AS volume_root,
                 MAX(CASE i.install_state
                     WHEN 'installed' THEN 3
                     WHEN 'incomplete' THEN 2
@@ -2180,11 +2192,119 @@ impl NexusDatabase {
 
     pub async fn list_volumes(&self) -> Result<Vec<String>, DatabaseError> {
         let rows: Vec<String> = sqlx::query_scalar(
-            "SELECT DISTINCT volume_root FROM installations WHERE volume_root IS NOT NULL AND volume_root != '' ORDER BY volume_root ASC",
+            "SELECT DISTINCT UPPER(volume_root) FROM installations WHERE install_state = 'installed' AND volume_root IS NOT NULL AND volume_root != '' ORDER BY UPPER(volume_root) ASC",
         )
         .fetch_all(&self.pool)
         .await?;
         Ok(rows)
+    }
+
+    /// Returns a complete breakdown of installed games grouped by drive/volume with exact sizes.
+    pub async fn get_storage_overview(&self) -> Result<StorageOverview, DatabaseError> {
+        let rows = sqlx::query(
+            r#"
+            SELECT
+                g.id AS game_id,
+                i.id AS installation_id,
+                g.canonical_title,
+                pg.provider_id,
+                UPPER(COALESCE(NULLIF(i.volume_root, ''), 'OUTROS')) AS volume_root,
+                i.install_path,
+                i.size_bytes,
+                g.cover_cache_path,
+                g.last_played_at
+            FROM installations i
+            JOIN provider_games pg ON pg.id = i.provider_game_id
+            JOIN games g ON g.id = pg.game_id
+            WHERE i.install_state = 'installed' AND g.is_hidden = 0
+            ORDER BY volume_root ASC, COALESCE(i.size_bytes, 0) DESC, g.sort_title ASC
+            "#,
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        let mut by_volume: HashMap<String, StorageVolumeGroup> = HashMap::new();
+        let mut total_installed_games = 0i64;
+        let mut total_size_bytes = 0i64;
+
+        for r in rows {
+            let game_id = Uuid::parse_str(&r.try_get::<String, _>("game_id")?)?;
+            let installation_id = Uuid::parse_str(&r.try_get::<String, _>("installation_id")?)?;
+            let volume_root: String = r.try_get("volume_root")?;
+            let size_bytes: Option<i64> = r.try_get("size_bytes")?;
+            let last_played_raw: Option<String> = r.try_get("last_played_at")?;
+            let last_played_at = last_played_raw
+                .as_deref()
+                .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+                .map(|dt| dt.with_timezone(&Utc));
+
+            total_installed_games += 1;
+            if let Some(sz) = size_bytes
+                && sz > 0
+            {
+                total_size_bytes += sz;
+            }
+
+            let entry = StorageGameEntry {
+                game_id,
+                installation_id,
+                canonical_title: r.try_get("canonical_title")?,
+                provider_id: r.try_get("provider_id")?,
+                volume_root: volume_root.clone(),
+                install_path: r.try_get("install_path")?,
+                size_bytes,
+                cover_cache_path: r.try_get("cover_cache_path")?,
+                last_played_at,
+            };
+
+            let group =
+                by_volume
+                    .entry(volume_root.clone())
+                    .or_insert_with(|| StorageVolumeGroup {
+                        volume_root,
+                        installed_count: 0,
+                        known_size_count: 0,
+                        total_size_bytes: 0,
+                        games: Vec::new(),
+                    });
+
+            group.installed_count += 1;
+            if let Some(sz) = size_bytes
+                && sz > 0
+            {
+                group.known_size_count += 1;
+                group.total_size_bytes += sz;
+            }
+            group.games.push(entry);
+        }
+
+        let mut volumes: Vec<StorageVolumeGroup> = by_volume.into_values().collect();
+        volumes.sort_by(|a, b| {
+            b.total_size_bytes
+                .cmp(&a.total_size_bytes)
+                .then_with(|| a.volume_root.cmp(&b.volume_root))
+        });
+
+        Ok(StorageOverview {
+            total_installed_games,
+            total_size_bytes,
+            volumes,
+        })
+    }
+
+    pub async fn update_installation_size(
+        &self,
+        installation_id: Uuid,
+        size_bytes: i64,
+    ) -> Result<(), DatabaseError> {
+        let now = Utc::now().to_rfc3339();
+        sqlx::query("UPDATE installations SET size_bytes = ?1, updated_at = ?2 WHERE id = ?3")
+            .bind(size_bytes)
+            .bind(&now)
+            .bind(installation_id.to_string())
+            .execute(&self.pool)
+            .await?;
+        Ok(())
     }
 
     pub async fn list_external_ids_for_provider(
@@ -2496,6 +2616,45 @@ mod tests {
             after_rescan.cover_cache_path.as_deref(),
             Some("C:\\Cache\\covers\\custom.png")
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn storage_overview_groups_by_volume_and_sorts_by_size_desc()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let db = NexusDatabase::connect_in_memory().await?;
+        db.upsert_provider_descriptor(&sample_descriptor("steam", "Steam"))
+            .await?;
+
+        let mut g1 = sample_installation("steam", "105600", "Terraria");
+        g1.volume_root = Some("H:\\".into());
+        g1.size_bytes = Some(1_000_000_000);
+        db.upsert_discovered_installation(&g1).await?;
+
+        let mut g2 = sample_installation("steam", "1623730", "Palworld");
+        g2.volume_root = Some("D:\\".into());
+        g2.install_path = "D:\\SteamLibrary\\steamapps\\common\\Palworld".into();
+        g2.size_bytes = Some(40_000_000_000);
+        db.upsert_discovered_installation(&g2).await?;
+
+        let mut g3 = sample_installation("steam", "1888930", "The Last of Us Part I");
+        g3.volume_root = Some("D:\\".into());
+        g3.install_path = "D:\\SteamLibrary\\steamapps\\common\\TLOU".into();
+        g3.size_bytes = Some(80_000_000_000);
+        db.upsert_discovered_installation(&g3).await?;
+
+        let overview = db.get_storage_overview().await?;
+        assert_eq!(overview.total_installed_games, 3);
+        assert_eq!(overview.total_size_bytes, 121_000_000_000);
+        assert_eq!(overview.volumes.len(), 2);
+        // D:\ has 120 GB so it appears before H:\ (1 GB)
+        assert_eq!(overview.volumes[0].volume_root, "D:\\");
+        assert_eq!(overview.volumes[0].installed_count, 2);
+        assert_eq!(
+            overview.volumes[0].games[0].canonical_title,
+            "The Last of Us Part I"
+        );
+        assert_eq!(overview.volumes[1].volume_root, "H:\\");
         Ok(())
     }
 }

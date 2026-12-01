@@ -334,6 +334,12 @@ export function GameDetailPage() {
                     ? INSTALL_STATE_LABELS[primaryInstall.install_state]
                     : 'Não instalado'}
                 </span>
+                {primaryInstall?.volume_root && (
+                  <span className="inline-flex items-center gap-1 rounded border border-[#2FD187]/40 bg-[#2FD187]/10 px-2 py-0.5 font-semibold text-[#2FD187]">
+                    <HardDrive className="h-3 w-3" />
+                    Unidade {primaryInstall.volume_root.replace(/\\+$/, '')}
+                  </span>
+                )}
               </div>
               {game.logo_cache_path ? (
                 <div className="mt-2.5 h-16 max-w-md">
@@ -553,6 +559,11 @@ export function GameDetailPage() {
                           >
                             {inst ? INSTALL_STATE_LABELS[inst.install_state] : 'Não instalado'}
                           </span>
+                          {inst?.volume_root && (
+                            <span className="rounded border border-[#2FD187]/35 bg-[#2FD187]/10 px-1.5 py-0.5 text-[10px] font-semibold text-[#2FD187]">
+                              Unidade {inst.volume_root.replace(/\\+$/, '')}
+                            </span>
+                          )}
                           {isPreferred && (
                             <span className="inline-flex items-center gap-1 rounded bg-[#4C82FF]/20 px-1.5 py-0.5 text-[10px] font-medium text-[#CFE0FF]">
                               <Check className="h-2.5 w-2.5" />

@@ -7,7 +7,6 @@ import {
   Library,
   Play,
   RefreshCw,
-  Star,
 } from 'lucide-react';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -129,6 +128,7 @@ export function HomePage() {
   const queryClient = useQueryClient();
   const setLaunchStatus = useUiStore((s) => s.setLaunchStatus);
   const setProviderFilter = useUiStore((s) => s.setProviderFilter);
+  const setVolumeFilter = useUiStore((s) => s.setVolumeFilter);
   const setFavoritesOnly = useUiStore((s) => s.setFavoritesOnly);
   const resetFilters = useUiStore((s) => s.resetFilters);
 
@@ -438,24 +438,41 @@ export function HomePage() {
           <div className="rounded-xl border border-[#232B3D] bg-[#11151E] p-5">
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-semibold text-[#EEF2FA]">Armazenamento por unidade</h2>
-              <Star className="h-4 w-4 text-[#6E7C99]" />
+              <button
+                type="button"
+                onClick={() => navigate('/storage')}
+                className="inline-flex items-center gap-1 text-xs font-medium text-[#94A0B8] hover:text-[#4C82FF]"
+              >
+                Ver por jogo
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
             </div>
             {data.volume_stats.length === 0 ? (
               <p className="mt-3 text-xs text-[#94A0B8]">
                 Nenhuma instalação local em disco registrada ainda.
               </p>
             ) : (
-              <div className="mt-4 space-y-3">
+              <div className="mt-4 space-y-2.5">
                 {data.volume_stats.map((vol) => {
                   const pct =
                     data.total_installed_bytes > 0
                       ? Math.max(4, Math.round((vol.size_bytes / data.total_installed_bytes) * 100))
                       : 0;
                   return (
-                    <div key={vol.volume_root} className="space-y-1.5">
+                    <button
+                      key={vol.volume_root}
+                      type="button"
+                      onClick={() => {
+                        resetFilters();
+                        setVolumeFilter(vol.volume_root);
+                        navigate('/installed');
+                      }}
+                      className="block w-full space-y-1.5 rounded-lg border border-[#232B3D] bg-[#0D1017] p-3 text-left transition-colors hover:border-[#4C82FF]/60"
+                    >
                       <div className="flex items-center justify-between text-xs">
-                        <span className="font-medium text-[#EEF2FA]">
-                          Unidade {vol.volume_root.replace('\\', '')}
+                        <span className="inline-flex items-center gap-1.5 font-medium text-[#EEF2FA]">
+                          <HardDrive className="h-3.5 w-3.5 text-[#2FD187]" />
+                          Unidade {vol.volume_root.replace(/\\+$/, '')}
                         </span>
                         <span className="tabular-nums text-[#94A0B8]">
                           {vol.installed_count} jogos · {formatBytes(vol.size_bytes)}
@@ -467,7 +484,7 @@ export function HomePage() {
                           style={{ width: `${pct}%` }}
                         />
                       </div>
-                    </div>
+                    </button>
                   );
                 })}
               </div>

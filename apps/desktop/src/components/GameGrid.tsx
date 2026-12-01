@@ -149,12 +149,12 @@ export function GameGrid({
                   <span className="hidden w-28 truncate md:inline">
                     {BACKLOG_LABELS[game.backlog_status]}
                   </span>
-                  <span className="tabular-nums w-20 text-right">
+                  <span className="tabular-nums w-20 text-right font-medium text-[#EEF2FA]">
                     {formatBytes(game.size_bytes)}
                   </span>
-                  <span className="hidden w-10 items-center gap-1 text-right sm:inline-flex">
-                    <HardDrive className="h-3.5 w-3.5 text-[#6E7C99]" />
-                    {game.volume_root?.replace('\\', '') ?? '—'}
+                  <span className="inline-flex w-14 items-center justify-end gap-1 text-right font-semibold text-[#2FD187]">
+                    <HardDrive className="h-3.5 w-3.5 text-[#2FD187]" />
+                    {game.volume_root ? game.volume_root.replace(/\\+$/, '') : '—'}
                   </span>
                   <button
                     type="button"
@@ -330,6 +330,16 @@ export function GameGrid({
                       >
                         <Star className={`h-3.5 w-3.5 ${game.is_favorite ? 'fill-current' : ''}`} />
                       </button>
+
+                      {game.is_installed && game.volume_root && (
+                        <span
+                          title={`Instalado na unidade ${game.volume_root.replace(/\\+$/, '')}`}
+                          className="pointer-events-none absolute bottom-2.5 left-2.5 inline-flex items-center gap-1 rounded-md border border-[#2FD187]/40 bg-[#090B10]/85 px-1.5 py-0.5 text-[10px] font-semibold text-[#2FD187] backdrop-blur-sm"
+                        >
+                          <HardDrive className="h-2.5 w-2.5" />
+                          {game.volume_root.replace(/\\+$/, '')}
+                        </span>
+                      )}
 
                       {game.is_installed && (
                         <button
