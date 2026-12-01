@@ -1605,6 +1605,65 @@ impl NexusDatabase {
         Ok((removed, marked_missing_volume))
     }
 
+    /// Removes broken `"GOG Game <digits>"` placeholder rows previously created when GOG's
+    /// `owned` endpoint returned non-game `pack`/`dlc` SKUs without resolved metadata, cleaning up
+    /// any orphaned `games` rows without affecting valid GOG games or multiplatform Steam/Epic links.
+    pub async fn cleanup_gog_placeholder_entries(&self) -> Result<usize, DatabaseError> {
+        let _write_guard = self.write_lock.lock().await;
+        let mut tx = self.pool.begin().await?;
+
+        let rows = sqlx::query(
+            r#"
+            SELECT id, game_id, raw_title
+            FROM provider_games
+            WHERE provider_id = 'gog'
+              AND raw_title LIKE 'GOG Game %'
+            "#,
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+
+        let mut removed = 0usize;
+        let mut candidate_game_ids: Vec<String> = Vec::new();
+        for row in rows {
+            let pg_id: String = row.try_get("id")?;
+            let game_id: String = row.try_get("game_id")?;
+            let raw_title: String = row.try_get("raw_title")?;
+            let is_numeric_placeholder = raw_title
+                .strip_prefix("GOG Game ")
+                .is_some_and(|rest| !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()));
+            if is_numeric_placeholder {
+                sqlx::query("DELETE FROM provider_games WHERE id = ?1")
+                    .bind(&pg_id)
+                    .execute(&mut *tx)
+                    .await?;
+                candidate_game_ids.push(game_id);
+                removed += 1;
+            }
+        }
+
+        for gid in candidate_game_ids {
+            let remaining: i64 =
+                sqlx::query_scalar("SELECT COUNT(*) FROM provider_games WHERE game_id = ?1")
+                    .bind(&gid)
+                    .fetch_one(&mut *tx)
+                    .await?;
+            if remaining == 0 {
+                sqlx::query("DELETE FROM games_fts WHERE game_id = ?1")
+                    .bind(&gid)
+                    .execute(&mut *tx)
+                    .await?;
+                sqlx::query("DELETE FROM games WHERE id = ?1")
+                    .bind(&gid)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+        }
+
+        tx.commit().await?;
+        Ok(removed)
+    }
+
     /// Lists all active installed entries (`installation_id`, `game_id`, `provider_id`, `install_path`)
     /// so the discovery engine can inspect and persist cross-launcher dependencies (Phase 2D).
     pub async fn list_installed_for_dependency_scan(
@@ -3595,6 +3654,27 @@ mod tests {
         let after = db.list_provider_statuses().await?;
         let gog_after = after.iter().find(|p| p.id == "gog").ok_or("gog missing")?;
         assert_eq!(gog_after.auth_status, AuthStatus::Disconnected);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn cleanup_gog_placeholder_entries_removes_only_numeric_placeholders()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let db = NexusDatabase::connect_in_memory().await?;
+        db.upsert_provider_descriptor(&sample_descriptor("gog", "GOG GALAXY"))
+            .await?;
+
+        let real_gog = sample_installation("gog", "1207658924", "The Witcher: Enhanced Edition");
+        let placeholder = sample_installation("gog", "2139996491", "GOG Game 2139996491");
+        db.upsert_discovered_installation(&real_gog).await?;
+        db.upsert_discovered_installation(&placeholder).await?;
+
+        let removed = db.cleanup_gog_placeholder_entries().await?;
+        assert_eq!(removed, 1);
+
+        let games = db.list_games(&LibraryFilter::default()).await?;
+        assert_eq!(games.len(), 1);
+        assert_eq!(games[0].canonical_title, "The Witcher: Enhanced Edition");
         Ok(())
     }
 }

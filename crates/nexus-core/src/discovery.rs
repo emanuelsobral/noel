@@ -288,6 +288,9 @@ async fn discover_single_provider(
                     .prune_stale_provider_games(&provider_id, &active_external_ids)
                     .await;
             }
+            if provider_id == "gog" && !cancel.is_cancelled() {
+                let _ = db.cleanup_gog_placeholder_entries().await;
+            }
             // Reconcile uninstalled or moved games for every non-manual provider so removed titles
             // immediately transition out of `Instalados` / `Armazenamento` without losing user data
             if provider_id != "manual" && !cancel.is_cancelled() && last_persist_err.is_none() {

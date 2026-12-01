@@ -24,7 +24,8 @@ use crate::steam_api::SteamWebApiService;
 
 const MAX_CONCURRENT_SYNCS: usize = 3;
 const GOG_OWNED_GAMES_URL: &str = "https://embed.gog.com/user/data/games";
-const GOG_GAME_DETAILS_BASE: &str = "https://embed.gog.com/account/gameDetails";
+const GOG_PRODUCTS_BATCH_URL: &str = "https://api.gog.com/products";
+const GOG_PRODUCTS_BATCH_SIZE: usize = 45;
 
 /// Exponential backoff & rate-limit retry configuration for remote provider syncs.
 #[derive(Debug, Clone, Copy)]
@@ -138,8 +139,28 @@ struct GogOwnedIdsResponse {
 }
 
 #[derive(Debug, Deserialize)]
-struct GogGameDetailsResponse {
+struct GogApiProduct {
+    id: u64,
     title: Option<String>,
+    #[serde(default)]
+    game_type: Option<String>,
+    #[serde(default)]
+    is_secret: bool,
+}
+
+fn is_valid_gog_base_game(prod: &GogApiProduct) -> Option<String> {
+    if prod.is_secret {
+        return None;
+    }
+    let kind = prod.game_type.as_deref().unwrap_or_default();
+    if !kind.eq_ignore_ascii_case("game") {
+        return None;
+    }
+    prod.title
+        .as_deref()
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(str::to_string)
 }
 
 /// Coordinates online account synchronization and local refreshes with bounded concurrency,
@@ -693,74 +714,88 @@ impl SyncManager {
             }
         };
 
+        // Remove any legacy numeric placeholder rows (`GOG Game <id>`) created from packs/DLCs
+        let _ = self.db.cleanup_gog_placeholder_entries().await;
+
         let existing_ids = self
             .db
             .list_external_ids_for_provider("gog")
             .await
             .unwrap_or_default();
 
-        let mut added = 0usize;
+        let mut new_ids: Vec<u64> = Vec::new();
         let mut updated = 0usize;
-
         for product_id in &owned_ids {
-            if cancel.is_cancelled() {
-                break;
-            }
             let ext_id = product_id.to_string();
             if existing_ids.contains(&ext_id) {
                 updated += 1;
-                continue;
+            } else {
+                new_ids.push(*product_id);
             }
+        }
 
-            // Politely fetch title for newly discovered GOG titles (rate-limited pacing)
-            let title = self
-                .fetch_gog_game_title(&access_token, *product_id)
-                .await
-                .unwrap_or_else(|| format!("GOG Game {ext_id}"));
-            let uri = format!("goggalaxy://openGameView/{ext_id}");
-            let safe_uri = validate_launcher_uri(&uri).unwrap_or_default();
-
-            let item = DiscoveredInstallation {
-                provider_id: "gog".into(),
-                external_id: ext_id.clone(),
-                title,
-                game_kind: GameKind::DrmFree,
-                commercial_origin: Some("gog".into()),
-                entitlement_type: EntitlementType::OwnedPermanent,
-                install_path: String::new(),
-                volume_root: None,
-                size_bytes: None,
-                install_state: InstallState::Uninstalled,
-                discovery_source: "gog_oauth_api:embed.gog.com/user/data/games".into(),
-                cover_local_path: None,
-                banner_local_path: None,
-                icon_local_path: None,
-                description: None,
-                developer: None,
-                publisher: None,
-                release_date: None,
-                genres: vec![],
-                playtime_seconds: None,
-                cross_platform_aliases: vec![],
-                last_played_at: None,
-                launch_target: DiscoveredLaunchTarget {
-                    target_kind: LaunchTargetKind::ProtocolUri,
-                    target_value: safe_uri,
-                    working_dir: None,
-                    allowed_args: vec![],
-                    monitor_process_name: None,
-                },
-                source_metadata_json: serde_json::json!({
-                    "gog_product_id": ext_id,
-                    "source": "gog_oauth_api"
-                })
-                .to_string(),
-            };
-
-            if self.db.upsert_discovered_installation(&item).await.is_ok() {
-                added += 1;
+        // Batch-resolve only genuinely new GOG IDs via `https://api.gog.com/products?ids=...`
+        // filtering strictly to `game_type == "game"` and `!is_secret` (excludes packs, DLCs,
+        // and Amazon Prime wrapper SKUs — NEVER fabricates `"GOG Game <id>"` placeholders!)
+        let mut added = 0usize;
+        for chunk in new_ids.chunks(GOG_PRODUCTS_BATCH_SIZE) {
+            if cancel.is_cancelled() {
+                break;
             }
-            tokio::time::sleep(Duration::from_millis(80)).await;
+            let products = self.fetch_gog_products_batch(chunk).await;
+            for prod in products {
+                if cancel.is_cancelled() {
+                    break;
+                }
+                let Some(title) = is_valid_gog_base_game(&prod) else {
+                    continue;
+                };
+                let ext_id = prod.id.to_string();
+                let uri = format!("goggalaxy://openGameView/{ext_id}");
+                let safe_uri = validate_launcher_uri(&uri).unwrap_or_default();
+
+                let item = DiscoveredInstallation {
+                    provider_id: "gog".into(),
+                    external_id: ext_id.clone(),
+                    title,
+                    game_kind: GameKind::DrmFree,
+                    commercial_origin: Some("gog".into()),
+                    entitlement_type: EntitlementType::OwnedPermanent,
+                    install_path: String::new(),
+                    volume_root: None,
+                    size_bytes: None,
+                    install_state: InstallState::Uninstalled,
+                    discovery_source: "gog_oauth_api:api.gog.com/products".into(),
+                    cover_local_path: None,
+                    banner_local_path: None,
+                    icon_local_path: None,
+                    description: None,
+                    developer: None,
+                    publisher: None,
+                    release_date: None,
+                    genres: vec![],
+                    playtime_seconds: None,
+                    cross_platform_aliases: vec![],
+                    last_played_at: None,
+                    launch_target: DiscoveredLaunchTarget {
+                        target_kind: LaunchTargetKind::ProtocolUri,
+                        target_value: safe_uri,
+                        working_dir: None,
+                        allowed_args: vec![],
+                        monitor_process_name: None,
+                    },
+                    source_metadata_json: serde_json::json!({
+                        "gog_product_id": ext_id,
+                        "source": "gog_oauth_api"
+                    })
+                    .to_string(),
+                };
+
+                if self.db.upsert_discovered_installation(&item).await.is_ok() {
+                    added += 1;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(120)).await;
         }
 
         let _ = self
@@ -770,8 +805,11 @@ impl SyncManager {
         let _ = self.db.mark_provider_synced("gog", None).await;
 
         info!(
-            total = owned_ids.len(),
-            added, updated, attempts, "Biblioteca GOG sincronizada via OAuth 2.0"
+            total = updated + added,
+            added,
+            updated,
+            attempts,
+            "Biblioteca GOG sincronizada via OAuth 2.0 (packs/DLCs filtrados)"
         );
 
         SyncProviderResult {
@@ -781,7 +819,7 @@ impl SyncManager {
             } else {
                 SyncRunStatus::Completed
             },
-            items_synced: owned_ids.len(),
+            items_synced: updated + added,
             items_added: added,
             items_updated: updated,
             attempts,
@@ -791,23 +829,24 @@ impl SyncManager {
         }
     }
 
-    async fn fetch_gog_game_title(&self, access_token: &str, product_id: u64) -> Option<String> {
-        let url = format!("{GOG_GAME_DETAILS_BASE}/{product_id}.json");
-        let resp = self
+    async fn fetch_gog_products_batch(&self, ids: &[u64]) -> Vec<GogApiProduct> {
+        if ids.is_empty() {
+            return Vec::new();
+        }
+        let ids_csv: String = ids.iter().map(u64::to_string).collect::<Vec<_>>().join(",");
+        let Ok(resp) = self
             .http
-            .get(&url)
-            .bearer_auth(access_token)
+            .get(GOG_PRODUCTS_BATCH_URL)
+            .query(&[("ids", ids_csv.as_str())])
             .send()
             .await
-            .ok()?;
+        else {
+            return Vec::new();
+        };
         if !resp.status().is_success() {
-            return None;
+            return Vec::new();
         }
-        let details: GogGameDetailsResponse = resp.json().await.ok()?;
-        details
-            .title
-            .map(|t| t.trim().to_string())
-            .filter(|t| !t.is_empty())
+        resp.json::<Vec<GogApiProduct>>().await.unwrap_or_default()
     }
 
     async fn handle_sync_error(
@@ -973,5 +1012,43 @@ mod tests {
             execute_with_retry(policy, &cancel_fast, |_, _| {}, |_| async { Ok(1usize) }).await;
         assert!(res_cancelled.is_err());
         Ok(())
+    }
+
+    #[test]
+    fn filters_out_gog_packs_dlcs_and_secret_skus() {
+        let pack = GogApiProduct {
+            id: 2139996491,
+            title: Some("GreedFall – Gold Edition Amazon Prime".into()),
+            game_type: Some("pack".into()),
+            is_secret: false,
+        };
+        assert_eq!(is_valid_gog_base_game(&pack), None);
+
+        let dlc = GogApiProduct {
+            id: 123,
+            title: Some("Soundtrack DLC".into()),
+            game_type: Some("dlc".into()),
+            is_secret: false,
+        };
+        assert_eq!(is_valid_gog_base_game(&dlc), None);
+
+        let secret = GogApiProduct {
+            id: 456,
+            title: Some("Hidden Beta".into()),
+            game_type: Some("game".into()),
+            is_secret: true,
+        };
+        assert_eq!(is_valid_gog_base_game(&secret), None);
+
+        let game = GogApiProduct {
+            id: 1207658924,
+            title: Some("The Witcher: Enhanced Edition".into()),
+            game_type: Some("game".into()),
+            is_secret: false,
+        };
+        assert_eq!(
+            is_valid_gog_base_game(&game).as_deref(),
+            Some("The Witcher: Enhanced Edition")
+        );
     }
 }
