@@ -2,13 +2,15 @@ use std::sync::Arc;
 
 use nexus_database::NexusDatabase;
 use nexus_domain::{
-    AccountView, AchievementSyncSummary, AchievementsOverview, ArtworkKind, BatchArtworkSummary,
-    ConflictResolutionAction, DashboardSummary, DiscoverySummary, GameAchievementSummary,
-    GameCardSummary, GameDetail, GameWaveCatalogView, GamerStatisticsOverview, ImportConflictView,
-    LaunchStatusEvent, LibraryFilter, ManualGameInput, OAuthStartResult, PlaySessionView,
-    ProviderStatusView, SteamGridDbAsset, SteamGridDbGame, SteamGridDbStatus, SteamWebApiStatus,
-    SteamWebApiSyncSummary, StorageOverview, SyncProviderResult, SyncRunView, SyncSummary,
-    UpdateGameUserData,
+    AccountView, AchievementSyncSummary, AchievementsOverview, AddRomFolderInput, ArtworkKind,
+    BatchArtworkSummary, BatchImportLocalGameItem, BatchImportSummary, ClassicsOverview,
+    ConflictResolutionAction, DashboardSummary, DiscoverySummary, EmulatorView,
+    GameAchievementSummary, GameCardSummary, GameDetail, GameWaveCatalogView,
+    GamerStatisticsOverview, ImportConflictView, LaunchStatusEvent, LibraryFilter, ManualGameInput,
+    OAuthStartResult, PlaySessionView, ProviderStatusView, RetroAchievementsStatus, RomFolderView,
+    RomScanSummary, SaveBackupRecord, ScannedLocalGameCandidate, SteamGridDbAsset, SteamGridDbGame,
+    SteamGridDbStatus, SteamWebApiStatus, SteamWebApiSyncSummary, StorageOverview,
+    SyncProviderResult, SyncRunView, SyncSummary, UpdateGameUserData, UpdateLocalLaunchInput,
 };
 use nexus_providers::{GameWaveProvider, ManualProvider, ProviderRegistry};
 use tokio::sync::Mutex;
@@ -19,6 +21,7 @@ use crate::CoreError;
 use crate::achievements::AchievementService;
 use crate::artwork::ArtworkService;
 use crate::auth::AuthService;
+use crate::classics::ClassicsService;
 use crate::discovery::DiscoveryEngine;
 use crate::events::EventSink;
 use crate::launch::{LaunchEngine, ProcessSpawner, WindowsProcessSpawner};
@@ -39,6 +42,7 @@ pub struct NexusCore {
     auth: AuthService,
     sync_manager: Arc<SyncManager>,
     achievements: Arc<AchievementService>,
+    classics: Arc<ClassicsService>,
     session_monitor: Mutex<Option<SessionMonitor>>,
     active_discovery_cancel: Mutex<Option<CancellationToken>>,
     active_batch_art_cancel: Mutex<Option<CancellationToken>>,
@@ -73,6 +77,7 @@ impl NexusCore {
             Arc::clone(&events),
         )?);
         let achievements = Arc::new(AchievementService::new(db.clone())?);
+        let classics = Arc::new(ClassicsService::new(db.clone(), paths.clone())?);
 
         Ok(Self {
             paths,
@@ -85,6 +90,7 @@ impl NexusCore {
             auth,
             sync_manager,
             achievements,
+            classics,
             session_monitor: Mutex::new(None),
             active_discovery_cancel: Mutex::new(None),
             active_batch_art_cancel: Mutex::new(None),
@@ -697,7 +703,14 @@ impl NexusCore {
     }
 
     pub async fn sync_local_achievements(&self) -> Result<AchievementSyncSummary, CoreError> {
-        self.achievements.sync_all_local_achievements().await
+        let local = self.achievements.sync_all_local_achievements().await?;
+        let emu = self.classics.sync_emulator_local_trophies().await?;
+        Ok(AchievementSyncSummary {
+            games_synced: local.games_synced + emu.games_synced,
+            achievements_upserted: local.achievements_upserted + emu.achievements_upserted,
+            unlocked_found: local.unlocked_found + emu.unlocked_found,
+            warning: local.warning.or(emu.warning),
+        })
     }
 
     pub async fn sync_steam_game_achievements(
@@ -771,6 +784,124 @@ impl NexusCore {
 
     pub async fn get_active_session(&self) -> Result<Option<PlaySessionView>, CoreError> {
         Ok(self.db.get_active_play_session().await?)
+    }
+
+    // ─── Classics & Emulators + RetroAchievements + Hydra Batch/Quick Edit ───
+
+    pub async fn get_classics_overview(&self) -> Result<ClassicsOverview, CoreError> {
+        self.classics.get_overview().await
+    }
+
+    pub async fn configure_emulator_exe(
+        &self,
+        emulator_id: &str,
+        exe_path: Option<&str>,
+    ) -> Result<EmulatorView, CoreError> {
+        self.classics
+            .configure_emulator_exe(emulator_id, exe_path)
+            .await
+    }
+
+    pub async fn launch_emulator(&self, emulator_id: &str) -> Result<u32, CoreError> {
+        self.classics.launch_emulator(emulator_id).await
+    }
+
+    pub async fn add_rom_folder(
+        &self,
+        input: &AddRomFolderInput,
+    ) -> Result<RomFolderView, CoreError> {
+        self.classics.add_rom_folder(input).await
+    }
+
+    pub async fn remove_rom_folder(&self, folder_id: Uuid) -> Result<(), CoreError> {
+        self.classics.remove_rom_folder(folder_id).await
+    }
+
+    pub async fn scan_rom_folders(&self) -> Result<RomScanSummary, CoreError> {
+        let summary = self.classics.scan_rom_folders().await?;
+        if summary.newly_added > 0 {
+            let art = self.artwork.clone();
+            tokio::spawn(async move {
+                let cancel = CancellationToken::new();
+                let _ = art
+                    .auto_fill_provider_missing_artwork("classics", &cancel)
+                    .await;
+            });
+        }
+        Ok(summary)
+    }
+
+    pub async fn create_save_backup(
+        &self,
+        source_id: &str,
+        custom_destination_dir: Option<&str>,
+    ) -> Result<SaveBackupRecord, CoreError> {
+        self.classics
+            .create_save_backup(source_id, custom_destination_dir)
+            .await
+    }
+
+    pub async fn get_retroachievements_status(&self) -> Result<RetroAchievementsStatus, CoreError> {
+        self.classics.get_retroachievements_status().await
+    }
+
+    pub async fn configure_retroachievements(
+        &self,
+        username: &str,
+        api_key: Option<&str>,
+    ) -> Result<RetroAchievementsStatus, CoreError> {
+        self.classics
+            .configure_retroachievements(username, api_key)
+            .await
+    }
+
+    pub async fn delete_retroachievements_key(&self) -> Result<RetroAchievementsStatus, CoreError> {
+        self.classics.delete_retroachievements_key().await
+    }
+
+    pub async fn sync_retroachievements(&self) -> Result<AchievementSyncSummary, CoreError> {
+        self.classics.sync_retroachievements().await
+    }
+
+    pub async fn sync_emulator_local_trophies(&self) -> Result<AchievementSyncSummary, CoreError> {
+        self.classics.sync_emulator_local_trophies().await
+    }
+
+    pub async fn scan_local_games_folder(
+        &self,
+        folder_path: &str,
+    ) -> Result<Vec<ScannedLocalGameCandidate>, CoreError> {
+        self.classics.scan_local_games_folder(folder_path).await
+    }
+
+    pub async fn import_scanned_local_games(
+        &self,
+        provider_id: &str,
+        items: &[BatchImportLocalGameItem],
+    ) -> Result<BatchImportSummary, CoreError> {
+        let summary = self
+            .classics
+            .import_scanned_local_games(provider_id, items)
+            .await?;
+        if summary.imported > 0 {
+            let art = self.artwork.clone();
+            let target = provider_id.to_string();
+            tokio::spawn(async move {
+                let cancel = CancellationToken::new();
+                let _ = art
+                    .auto_fill_provider_missing_artwork(&target, &cancel)
+                    .await;
+            });
+        }
+        Ok(summary)
+    }
+
+    pub async fn update_local_game_launch(
+        &self,
+        game_id: Uuid,
+        input: &UpdateLocalLaunchInput,
+    ) -> Result<GameDetail, CoreError> {
+        self.classics.update_local_game_launch(game_id, input).await
     }
 }
 

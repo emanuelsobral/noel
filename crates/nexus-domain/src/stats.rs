@@ -11,6 +11,8 @@ pub enum AchievementSource {
     OfficialGog,
     OfficialXboxCache,
     OfficialGalaxyCache,
+    RetroAchievements,
+    EmulatorLocal,
     ThirdPartyHydra,
 }
 
@@ -21,6 +23,8 @@ impl AchievementSource {
             Self::OfficialGog => "official_gog",
             Self::OfficialXboxCache => "official_xbox_cache",
             Self::OfficialGalaxyCache => "official_galaxy_cache",
+            Self::RetroAchievements => "retroachievements",
+            Self::EmulatorLocal => "emulator_local",
             Self::ThirdPartyHydra => "third_party_hydra",
         }
     }
@@ -30,6 +34,8 @@ impl AchievementSource {
             "official_steam" => Self::OfficialSteam,
             "official_gog" => Self::OfficialGog,
             "official_xbox_cache" => Self::OfficialXboxCache,
+            "retroachievements" => Self::RetroAchievements,
+            "emulator_local" => Self::EmulatorLocal,
             "third_party_hydra" => Self::ThirdPartyHydra,
             _ => Self::OfficialGalaxyCache,
         }

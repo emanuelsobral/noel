@@ -226,6 +226,7 @@ export interface GameCardSummary {
   game_kind: GameKind;
   backlog_status: BacklogStatus;
   is_favorite: boolean;
+  is_pinned?: boolean;
   is_hidden: boolean;
   primary_provider_id: string | null;
   provider_ids: string[];
@@ -302,6 +303,7 @@ export interface GameDetail {
   game_kind: GameKind;
   backlog_status: BacklogStatus;
   is_favorite: boolean;
+  is_pinned?: boolean;
   is_hidden: boolean;
   preferred_provider_id: string | null;
   preferred_installation_id: string | null;
@@ -345,6 +347,7 @@ export interface LibraryFilter {
 export interface UpdateGameUserData {
   backlog_status?: BacklogStatus;
   is_favorite?: boolean;
+  is_pinned?: boolean;
   is_hidden?: boolean;
   personal_notes?: string;
   personal_rating?: number | null;
@@ -519,6 +522,8 @@ export type AchievementSource =
   | 'official_gog'
   | 'official_xbox_cache'
   | 'official_galaxy_cache'
+  | 'retroachievements'
+  | 'emulator_local'
   | 'third_party_hydra';
 
 export interface AchievementView {
@@ -655,4 +660,104 @@ export interface GamerStatisticsOverview {
   backlog_breakdown: BacklogStatItem[];
   recent_sessions: PlaySessionView[];
   active_session: PlaySessionView | null;
+}
+
+export interface EmulatorView {
+  id: string;
+  display_name: string;
+  exe_path: string | null;
+  user_data_dir: string | null;
+  supported_systems: string[];
+  default_args: string[];
+  is_detected: boolean;
+  roms_count: number;
+}
+
+export interface RomFolderView {
+  id: string;
+  emulator_id: string;
+  emulator_name: string;
+  system_code: string;
+  system_name: string;
+  folder_path: string;
+  extensions: string[];
+  last_scanned_at: string | null;
+}
+
+export interface AddRomFolderInput {
+  emulator_id: string;
+  system_code: string;
+  system_name: string;
+  folder_path: string;
+  extensions: string[];
+}
+
+export interface RomScanSummary {
+  folders_scanned: number;
+  roms_discovered: number;
+  newly_added: number;
+  updated: number;
+}
+
+export interface SaveBackupTarget {
+  source_id: string;
+  source_label: string;
+  source_path: string;
+  file_count: number;
+  size_bytes: number;
+}
+
+export interface SaveBackupRecord {
+  id: string;
+  source_kind: string;
+  source_id: string;
+  source_label: string;
+  source_path: string;
+  backup_path: string;
+  file_count: number;
+  size_bytes: number;
+  created_at: string;
+}
+
+export interface RetroAchievementsStatus {
+  configured: boolean;
+  username: string | null;
+  storage_backend: string;
+}
+
+export interface ClassicsOverview {
+  emulators: EmulatorView[];
+  rom_folders: RomFolderView[];
+  save_targets: SaveBackupTarget[];
+  recent_backups: SaveBackupRecord[];
+  retroachievements: RetroAchievementsStatus;
+  emulated_games_count: number;
+}
+
+export interface ScannedLocalGameCandidate {
+  title: string;
+  executable_path: string;
+  install_dir: string;
+  size_bytes: number | null;
+  already_in_library: boolean;
+}
+
+export interface BatchImportLocalGameItem {
+  title: string;
+  executable_path: string;
+  working_dir: string | null;
+  args: string[];
+  monitor_process_name: string | null;
+}
+
+export interface BatchImportSummary {
+  imported: number;
+  skipped: number;
+}
+
+export interface UpdateLocalLaunchInput {
+  executable_path: string;
+  working_dir: string | null;
+  args: string[];
+  monitor_process_name: string | null;
 }

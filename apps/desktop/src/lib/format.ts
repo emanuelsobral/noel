@@ -52,6 +52,7 @@ export const PROVIDER_NAMES: Record<string, string> = {
   xbox: 'Xbox / MS Store',
   rockstar: 'Rockstar',
   hydra: 'Hydra',
+  classics: 'Classics & Emuladores',
   hytale: 'Hytale',
   gamewave: 'GameWave',
   horizon: 'Horizon',

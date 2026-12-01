@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Compass,
   FolderGit2,
+  Gamepad2,
   HardDrive,
   Home,
   Library,
@@ -38,6 +39,7 @@ const PRIMARY_NAV_ITEMS = [
 ];
 
 const SPECIALIZED_NAV_ITEMS = [
+  { to: '/classics', label: 'Classics', icon: Gamepad2 },
   { to: '/hydra', label: 'Hydra', icon: FolderGit2 },
   { to: '/gamewave', label: 'GameWave', icon: Compass },
 ];

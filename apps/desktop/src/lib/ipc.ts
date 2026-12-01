@@ -8,14 +8,19 @@ import type {
   AchievementSyncSummary,
   AchievementsOverview,
   ActiveSessionEvent,
+  AddRomFolderInput,
   ArtworkKind,
   BatchArtworkProgressEvent,
   BatchArtworkSummary,
+  BatchImportLocalGameItem,
+  BatchImportSummary,
+  ClassicsOverview,
   ConflictResolutionAction,
   DashboardSummary,
   DiagnosticsSnapshot,
   DiscoveryProgressEvent,
   DiscoverySummary,
+  EmulatorView,
   GameAchievementSummary,
   GameCardSummary,
   GameDetail,
@@ -28,6 +33,11 @@ import type {
   OAuthStartResult,
   PlaySessionView,
   ProviderStatusView,
+  RetroAchievementsStatus,
+  RomFolderView,
+  RomScanSummary,
+  SaveBackupRecord,
+  ScannedLocalGameCandidate,
   SteamGridDbAsset,
   SteamGridDbGame,
   SteamGridDbStatus,
@@ -39,6 +49,7 @@ import type {
   SyncRunView,
   SyncSummary,
   UpdateGameUserData,
+  UpdateLocalLaunchInput,
 } from '../types/ipc';
 
 export function isTauriRuntime(): boolean {
@@ -263,6 +274,74 @@ export const nexusApi = {
 
   getActiveSession: (): Promise<PlaySessionView | null> =>
     invoke<PlaySessionView | null>('get_active_session'),
+
+  getClassicsOverview: (): Promise<ClassicsOverview> =>
+    invoke<ClassicsOverview>('get_classics_overview'),
+
+  configureEmulatorExe: (emulatorId: string, exePath: string | null): Promise<EmulatorView> =>
+    invoke<EmulatorView>('configure_emulator_exe', { emulatorId, exePath }),
+
+  launchEmulator: (emulatorId: string): Promise<number> =>
+    invoke<number>('launch_emulator', { emulatorId }),
+
+  addRomFolder: (input: AddRomFolderInput): Promise<RomFolderView> =>
+    invoke<RomFolderView>('add_rom_folder', { input }),
+
+  removeRomFolder: (folderId: string): Promise<void> =>
+    invoke<void>('remove_rom_folder', { folderId }),
+
+  scanRomFolders: (): Promise<RomScanSummary> => invoke<RomScanSummary>('scan_rom_folders'),
+
+  createSaveBackup: (
+    sourceId: string,
+    customDestinationDir?: string | null,
+  ): Promise<SaveBackupRecord> =>
+    invoke<SaveBackupRecord>('create_save_backup', {
+      sourceId,
+      customDestinationDir: customDestinationDir ?? null,
+    }),
+
+  getRetroAchievementsStatus: (): Promise<RetroAchievementsStatus> =>
+    invoke<RetroAchievementsStatus>('get_retroachievements_status'),
+
+  configureRetroAchievements: (
+    username: string,
+    apiKey?: string | null,
+  ): Promise<RetroAchievementsStatus> =>
+    invoke<RetroAchievementsStatus>('configure_retroachievements', {
+      username,
+      apiKey: apiKey ?? null,
+    }),
+
+  deleteRetroAchievementsKey: (): Promise<RetroAchievementsStatus> =>
+    invoke<RetroAchievementsStatus>('delete_retroachievements_key'),
+
+  syncRetroAchievements: (): Promise<AchievementSyncSummary> =>
+    invoke<AchievementSyncSummary>('sync_retroachievements'),
+
+  syncEmulatorLocalTrophies: (): Promise<AchievementSyncSummary> =>
+    invoke<AchievementSyncSummary>('sync_emulator_local_trophies'),
+
+  scanLocalGamesFolder: (folderPath: string): Promise<ScannedLocalGameCandidate[]> =>
+    invoke<ScannedLocalGameCandidate[]>('scan_local_games_folder', { folderPath }),
+
+  importScannedLocalGames: (
+    providerId: string,
+    items: BatchImportLocalGameItem[],
+  ): Promise<BatchImportSummary> =>
+    invoke<BatchImportSummary>('import_scanned_local_games', { providerId, items }),
+
+  updateLocalGameLaunch: (gameId: string, input: UpdateLocalLaunchInput): Promise<GameDetail> =>
+    invoke<GameDetail>('update_local_game_launch', { gameId, input }),
+
+  pickDirectory: async (title = 'Selecionar pasta'): Promise<string | null> => {
+    const selected = await open({
+      multiple: false,
+      directory: true,
+      title,
+    });
+    return typeof selected === 'string' ? selected : null;
+  },
 
   pickExecutableFile: async (): Promise<string | null> => {
     const selected = await open({

@@ -25,6 +25,14 @@ const SOURCE_LABELS: Record<AchievementSource, { label: string; tone: string }> 
     label: 'Cache GOG Galaxy',
     tone: 'border-[#6E7C99]/40 bg-[#181E2B] text-[#CBD5E8]',
   },
+  retroachievements: {
+    label: 'RetroAchievements',
+    tone: 'border-[#F5B749]/45 bg-[#F5B749]/15 text-[#FDE3AC]',
+  },
+  emulator_local: {
+    label: 'Emulador (Local)',
+    tone: 'border-[#38BDF8]/40 bg-[#38BDF8]/15 text-[#BAE6FD]',
+  },
   third_party_hydra: {
     label: 'Hydra (Terceiros)',
     tone: 'border-[#F5B749]/40 bg-[#F5B749]/15 text-[#FDE3AC]',
@@ -37,7 +45,7 @@ const PROVIDER_FILTERS = [
   { id: 'gog', label: 'GOG' },
   { id: 'xbox', label: 'Xbox' },
   { id: 'ea', label: 'EA' },
-  { id: 'ubisoft', label: 'Ubisoft' },
+  { id: 'classics', label: 'Classics & Retro' },
   { id: 'hydra', label: 'Hydra (Terceiros)' },
 ];
 

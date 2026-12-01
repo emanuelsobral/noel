@@ -6,18 +6,19 @@ use std::sync::Arc;
 use chrono::{DateTime, Utc};
 use nexus_domain::{
     AccountConnectionStatus, AccountView, AchievementSource, AchievementView, AchievementsOverview,
-    ArtworkKind, AuthMethod, AuthStatus, BacklogStatItem, BacklogStatus, CapabilityKey,
-    CapabilityStatus, ClientDetection, ConflictResolutionAction, DashboardSummary,
-    DiscoveredInstallation, EntitlementType, GameAchievementRollup, GameAchievementSummary,
-    GameCardSummary, GameDetail, GameKind, GamerStatisticsOverview, ImplementationStatus,
-    ImportConflictView, InstallState, InstallationView, LaunchTargetKind, LaunchTargetView,
-    LibraryFilter, LibrarySort, MonitoredInstallation, PlatformStatItem, PlaySessionStatus,
-    PlaySessionView, ProviderCapability, ProviderCategory, ProviderCountSummary,
-    ProviderDescriptor, ProviderGameView, ProviderStatusView, RecentAchievementItem,
-    StorageGameEntry, StorageOverview, StorageVolumeGroup, SyncProviderResult, SyncRunStatus,
-    SyncRunView, TopPlayedGameItem, UpdateGameUserData, UpsertAccountRecord,
-    UpsertAchievementRecord, ValidationStatus, VolumeStorageSummary, normalize_dedup_title,
-    normalize_sort_title, normalize_windows_path, title_token_similarity,
+    AddRomFolderInput, ArtworkKind, AuthMethod, AuthStatus, BacklogStatItem, BacklogStatus,
+    CapabilityKey, CapabilityStatus, ClientDetection, ConflictResolutionAction, DashboardSummary,
+    DiscoveredInstallation, EmulatorView, EntitlementType, GameAchievementRollup,
+    GameAchievementSummary, GameCardSummary, GameDetail, GameKind, GamerStatisticsOverview,
+    ImplementationStatus, ImportConflictView, InstallState, InstallationView, LaunchTargetKind,
+    LaunchTargetView, LibraryFilter, LibrarySort, MonitoredInstallation, PlatformStatItem,
+    PlaySessionStatus, PlaySessionView, ProviderCapability, ProviderCategory, ProviderCountSummary,
+    ProviderDescriptor, ProviderGameView, ProviderStatusView, RecentAchievementItem, RomFolderView,
+    SaveBackupRecord, StorageGameEntry, StorageOverview, StorageVolumeGroup, SyncProviderResult,
+    SyncRunStatus, SyncRunView, TopPlayedGameItem, UpdateGameUserData, UpdateLocalLaunchInput,
+    UpsertAccountRecord, UpsertAchievementRecord, ValidationStatus, VolumeStorageSummary,
+    extract_volume_root, normalize_dedup_title, normalize_sort_title, normalize_windows_path,
+    title_token_similarity,
 };
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 use sqlx::{QueryBuilder, Row, Sqlite, SqlitePool};
@@ -711,9 +712,12 @@ impl NexusDatabase {
             }
         }
 
-        // Keep manual, Hydra (LocalUnmanaged), and GameWave (community ports) cleanly isolated
-        // from commercial storefronts unless explicitly merged by the user.
-        if matches!(item.provider_id.as_str(), "manual" | "hydra" | "gamewave") {
+        // Keep manual, Hydra (LocalUnmanaged), GameWave (community ports), and Classics (emulated)
+        // cleanly isolated from commercial storefronts unless explicitly merged by the user.
+        if matches!(
+            item.provider_id.as_str(),
+            "manual" | "hydra" | "gamewave" | "classics"
+        ) {
             return Ok(None);
         }
 
@@ -1837,6 +1841,7 @@ impl NexusDatabase {
                 g.game_kind,
                 g.backlog_status,
                 g.is_favorite,
+                g.is_pinned,
                 g.is_hidden,
                 g.preferred_provider_id,
                 g.cover_cache_path,
@@ -1980,19 +1985,20 @@ impl NexusDatabase {
         qb.push(" GROUP BY g.id ");
 
         match filter.sort {
-            LibrarySort::TitleAsc => qb.push(" ORDER BY g.sort_title ASC, g.canonical_title ASC"),
+            LibrarySort::TitleAsc => {
+                qb.push(" ORDER BY g.is_pinned DESC, g.sort_title ASC, g.canonical_title ASC")
+            }
             LibrarySort::TitleDesc => {
-                qb.push(" ORDER BY g.sort_title DESC, g.canonical_title DESC")
+                qb.push(" ORDER BY g.is_pinned DESC, g.sort_title DESC, g.canonical_title DESC")
             }
-            LibrarySort::SizeDesc => {
-                qb.push(" ORDER BY COALESCE(size_bytes, 0) DESC, g.sort_title ASC")
-            }
-            LibrarySort::RecentPlayed => {
-                qb.push(" ORDER BY COALESCE(g.last_played_at, '') DESC, g.sort_title ASC")
-            }
-            LibrarySort::PlaytimeDesc => {
-                qb.push(" ORDER BY g.total_playtime_seconds DESC, g.sort_title ASC")
-            }
+            LibrarySort::SizeDesc => qb
+                .push(" ORDER BY g.is_pinned DESC, COALESCE(size_bytes, 0) DESC, g.sort_title ASC"),
+            LibrarySort::RecentPlayed => qb.push(
+                " ORDER BY g.is_pinned DESC, COALESCE(g.last_played_at, '') DESC, g.sort_title ASC",
+            ),
+            LibrarySort::PlaytimeDesc => qb.push(
+                " ORDER BY g.is_pinned DESC, g.total_playtime_seconds DESC, g.sort_title ASC",
+            ),
         };
 
         let rows = qb.build().fetch_all(&self.pool).await?;
@@ -2038,6 +2044,7 @@ impl NexusDatabase {
             game_kind: GameKind::from_db(&row.try_get::<String, _>("game_kind")?),
             backlog_status: BacklogStatus::from_db(&row.try_get::<String, _>("backlog_status")?),
             is_favorite: row.try_get::<i64, _>("is_favorite")? != 0,
+            is_pinned: row.try_get::<i64, _>("is_pinned").unwrap_or(0) != 0,
             is_hidden: row.try_get::<i64, _>("is_hidden")? != 0,
             primary_provider_id,
             provider_ids,
@@ -2112,6 +2119,7 @@ impl NexusDatabase {
                 g.game_kind,
                 g.backlog_status,
                 g.is_favorite,
+                g.is_pinned,
                 g.is_hidden,
                 g.preferred_provider_id,
                 g.cover_cache_path,
@@ -2420,6 +2428,7 @@ impl NexusDatabase {
             game_kind: GameKind::from_db(&row.try_get::<String, _>("game_kind")?),
             backlog_status: BacklogStatus::from_db(&row.try_get::<String, _>("backlog_status")?),
             is_favorite: row.try_get::<i64, _>("is_favorite")? != 0,
+            is_pinned: row.try_get::<i64, _>("is_pinned").unwrap_or(0) != 0,
             is_hidden: row.try_get::<i64, _>("is_hidden")? != 0,
             preferred_provider_id: row.try_get("preferred_provider_id")?,
             preferred_installation_id,
@@ -2477,6 +2486,14 @@ impl NexusDatabase {
         if let Some(fav) = patch.is_favorite {
             sqlx::query("UPDATE games SET is_favorite = ?1, updated_at = ?2 WHERE id = ?3")
                 .bind(i64::from(fav))
+                .bind(&now)
+                .bind(&id_str)
+                .execute(&self.pool)
+                .await?;
+        }
+        if let Some(pinned) = patch.is_pinned {
+            sqlx::query("UPDATE games SET is_pinned = ?1, updated_at = ?2 WHERE id = ?3")
+                .bind(i64::from(pinned))
                 .bind(&now)
                 .bind(&id_str)
                 .execute(&self.pool)
@@ -4270,6 +4287,491 @@ impl NexusDatabase {
             recent_sessions,
             active_session,
         })
+    }
+
+    // -------------------------------------------------------------------------
+    // Classics, Emulators, ROM Folders, Local Save Backups & Local Launch Edits
+    // -------------------------------------------------------------------------
+
+    /// Ensures the internal `"classics"` provider row exists so emulated games & RetroAchievements
+    /// satisfy foreign-key constraints without appearing as a broken storefront.
+    pub async fn ensure_classics_provider(&self) -> Result<(), DatabaseError> {
+        let now = Utc::now().to_rfc3339();
+        let _write_guard = self.write_lock.lock().await;
+        sqlx::query(
+            r#"
+            INSERT INTO providers (
+                id, display_name, category, adapter_version,
+                implementation_status, validation_status, is_enabled, client_detected, updated_at
+            )
+            VALUES ('classics', 'Classics & Emuladores', 'specialized', '0.4.0', 'implemented', 'validated_with_real_data', 1, 1, ?1)
+            ON CONFLICT(id) DO UPDATE SET
+                display_name = excluded.display_name,
+                updated_at = excluded.updated_at
+            "#,
+        )
+        .bind(&now)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn upsert_emulator(
+        &self,
+        id: &str,
+        display_name: &str,
+        detected_exe_path: Option<&str>,
+        user_data_dir: Option<&str>,
+        supported_systems: &[String],
+        default_args: &[String],
+        is_detected: bool,
+    ) -> Result<(), DatabaseError> {
+        let _write_guard = self.write_lock.lock().await;
+        let now = Utc::now().to_rfc3339();
+        let systems_json = serde_json::to_string(supported_systems)?;
+        let args_json = serde_json::to_string(default_args)?;
+        sqlx::query(
+            r#"
+            INSERT INTO emulators (
+                id, display_name, exe_path, user_data_dir,
+                supported_systems_json, default_args_json, is_detected, updated_at
+            )
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+            ON CONFLICT(id) DO UPDATE SET
+                display_name = excluded.display_name,
+                exe_path = COALESCE(emulators.exe_path, excluded.exe_path),
+                user_data_dir = COALESCE(excluded.user_data_dir, emulators.user_data_dir),
+                supported_systems_json = excluded.supported_systems_json,
+                default_args_json = excluded.default_args_json,
+                is_detected = CASE
+                    WHEN emulators.exe_path IS NOT NULL AND emulators.exe_path != '' THEN 1
+                    ELSE excluded.is_detected
+                END,
+                updated_at = excluded.updated_at
+            "#,
+        )
+        .bind(id)
+        .bind(display_name)
+        .bind(detected_exe_path)
+        .bind(user_data_dir)
+        .bind(&systems_json)
+        .bind(&args_json)
+        .bind(i64::from(is_detected))
+        .bind(&now)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn set_emulator_exe_path(
+        &self,
+        emulator_id: &str,
+        exe_path: Option<&str>,
+    ) -> Result<EmulatorView, DatabaseError> {
+        let _write_guard = self.write_lock.lock().await;
+        let now = Utc::now().to_rfc3339();
+        let clean = exe_path.map(str::trim).filter(|s| !s.is_empty());
+        let detected = clean.is_some();
+
+        let res = sqlx::query(
+            "UPDATE emulators SET exe_path = ?1, is_detected = MAX(is_detected, ?2), updated_at = ?3 WHERE id = ?4",
+        )
+        .bind(clean)
+        .bind(i64::from(detected))
+        .bind(&now)
+        .bind(emulator_id)
+        .execute(&self.pool)
+        .await?;
+
+        if res.rows_affected() == 0 {
+            return Err(DatabaseError::NotFound {
+                entity: "emulator",
+                id: emulator_id.to_string(),
+            });
+        }
+
+        drop(_write_guard);
+        let list = self.list_emulators().await?;
+        list.into_iter()
+            .find(|e| e.id == emulator_id)
+            .ok_or_else(|| DatabaseError::NotFound {
+                entity: "emulator",
+                id: emulator_id.to_string(),
+            })
+    }
+
+    pub async fn list_emulators(&self) -> Result<Vec<EmulatorView>, DatabaseError> {
+        let rows = sqlx::query(
+            r#"
+            SELECT
+                e.*,
+                (
+                    SELECT COUNT(DISTINCT pg.game_id)
+                    FROM provider_games pg
+                    WHERE pg.provider_id = 'classics'
+                      AND pg.source_metadata_json LIKE '%"emulator_id":"' || e.id || '"%'
+                ) AS roms_count
+            FROM emulators e
+            ORDER BY e.is_detected DESC, e.display_name ASC
+            "#,
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        let mut list = Vec::with_capacity(rows.len());
+        for r in rows {
+            let sys_raw: String = r.try_get("supported_systems_json")?;
+            let args_raw: String = r.try_get("default_args_json")?;
+            list.push(EmulatorView {
+                id: r.try_get("id")?,
+                display_name: r.try_get("display_name")?,
+                exe_path: r.try_get("exe_path")?,
+                user_data_dir: r.try_get("user_data_dir")?,
+                supported_systems: serde_json::from_str(&sys_raw).unwrap_or_default(),
+                default_args: serde_json::from_str(&args_raw).unwrap_or_default(),
+                is_detected: r.try_get::<i64, _>("is_detected")? != 0,
+                roms_count: r.try_get("roms_count")?,
+            });
+        }
+        Ok(list)
+    }
+
+    pub async fn add_rom_folder(
+        &self,
+        input: &AddRomFolderInput,
+    ) -> Result<RomFolderView, DatabaseError> {
+        let _write_guard = self.write_lock.lock().await;
+        let now = Utc::now().to_rfc3339();
+        let new_id = Uuid::new_v4().to_string();
+        let exts_json = serde_json::to_string(&input.extensions)?;
+
+        sqlx::query(
+            r#"
+            INSERT INTO rom_folders (
+                id, emulator_id, system_code, system_name, folder_path, extensions_json, created_at
+            )
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+            ON CONFLICT(folder_path) DO UPDATE SET
+                emulator_id = excluded.emulator_id,
+                system_code = excluded.system_code,
+                system_name = excluded.system_name,
+                extensions_json = excluded.extensions_json
+            "#,
+        )
+        .bind(&new_id)
+        .bind(input.emulator_id.trim())
+        .bind(input.system_code.trim())
+        .bind(input.system_name.trim())
+        .bind(input.folder_path.trim())
+        .bind(&exts_json)
+        .bind(&now)
+        .execute(&self.pool)
+        .await?;
+
+        drop(_write_guard);
+        let all = self.list_rom_folders().await?;
+        all.into_iter()
+            .find(|f| f.folder_path.eq_ignore_ascii_case(input.folder_path.trim()))
+            .ok_or_else(|| DatabaseError::NotFound {
+                entity: "rom_folder",
+                id: input.folder_path.clone(),
+            })
+    }
+
+    pub async fn remove_rom_folder(&self, folder_id: Uuid) -> Result<(), DatabaseError> {
+        let _write_guard = self.write_lock.lock().await;
+        sqlx::query("DELETE FROM rom_folders WHERE id = ?1")
+            .bind(folder_id.to_string())
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn list_rom_folders(&self) -> Result<Vec<RomFolderView>, DatabaseError> {
+        let rows = sqlx::query(
+            r#"
+            SELECT rf.*, e.display_name AS emulator_name
+            FROM rom_folders rf
+            JOIN emulators e ON e.id = rf.emulator_id
+            ORDER BY rf.system_name ASC, rf.folder_path ASC
+            "#,
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        let mut list = Vec::with_capacity(rows.len());
+        for r in rows {
+            let exts_raw: String = r.try_get("extensions_json")?;
+            let last_scanned_at = r
+                .try_get::<Option<String>, _>("last_scanned_at")?
+                .as_deref()
+                .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+                .map(|dt| dt.with_timezone(&Utc));
+            list.push(RomFolderView {
+                id: Uuid::parse_str(&r.try_get::<String, _>("id")?)?,
+                emulator_id: r.try_get("emulator_id")?,
+                emulator_name: r.try_get("emulator_name")?,
+                system_code: r.try_get("system_code")?,
+                system_name: r.try_get("system_name")?,
+                folder_path: r.try_get("folder_path")?,
+                extensions: serde_json::from_str(&exts_raw).unwrap_or_default(),
+                last_scanned_at,
+            });
+        }
+        Ok(list)
+    }
+
+    pub async fn mark_rom_folder_scanned(&self, folder_id: Uuid) -> Result<(), DatabaseError> {
+        let _write_guard = self.write_lock.lock().await;
+        let now = Utc::now().to_rfc3339();
+        sqlx::query("UPDATE rom_folders SET last_scanned_at = ?1 WHERE id = ?2")
+            .bind(&now)
+            .bind(folder_id.to_string())
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn record_save_backup(
+        &self,
+        source_kind: &str,
+        source_id: &str,
+        source_label: &str,
+        source_path: &str,
+        backup_path: &str,
+        file_count: i64,
+        size_bytes: i64,
+    ) -> Result<SaveBackupRecord, DatabaseError> {
+        let _write_guard = self.write_lock.lock().await;
+        let id = Uuid::new_v4();
+        let now_dt = Utc::now();
+        let now = now_dt.to_rfc3339();
+
+        sqlx::query(
+            r#"
+            INSERT INTO save_backups (
+                id, source_kind, source_id, source_label, source_path,
+                backup_path, file_count, size_bytes, created_at
+            )
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+            "#,
+        )
+        .bind(id.to_string())
+        .bind(source_kind)
+        .bind(source_id)
+        .bind(source_label)
+        .bind(source_path)
+        .bind(backup_path)
+        .bind(file_count)
+        .bind(size_bytes)
+        .bind(&now)
+        .execute(&self.pool)
+        .await?;
+
+        Ok(SaveBackupRecord {
+            id,
+            source_kind: source_kind.to_string(),
+            source_id: source_id.to_string(),
+            source_label: source_label.to_string(),
+            source_path: source_path.to_string(),
+            backup_path: backup_path.to_string(),
+            file_count,
+            size_bytes,
+            created_at: now_dt,
+        })
+    }
+
+    pub async fn list_save_backups(
+        &self,
+        limit: i64,
+    ) -> Result<Vec<SaveBackupRecord>, DatabaseError> {
+        let safe_limit = limit.clamp(1, 100);
+        let rows = sqlx::query("SELECT * FROM save_backups ORDER BY created_at DESC LIMIT ?1")
+            .bind(safe_limit)
+            .fetch_all(&self.pool)
+            .await?;
+
+        let mut list = Vec::with_capacity(rows.len());
+        for r in rows {
+            let created_raw: String = r.try_get("created_at")?;
+            let created_at = DateTime::parse_from_rfc3339(&created_raw)
+                .map(|dt| dt.with_timezone(&Utc))
+                .unwrap_or_else(|_| Utc::now());
+            list.push(SaveBackupRecord {
+                id: Uuid::parse_str(&r.try_get::<String, _>("id")?)?,
+                source_kind: r.try_get("source_kind")?,
+                source_id: r.try_get("source_id")?,
+                source_label: r.try_get("source_label")?,
+                source_path: r.try_get("source_path")?,
+                backup_path: r.try_get("backup_path")?,
+                file_count: r.try_get("file_count")?,
+                size_bytes: r.try_get("size_bytes")?,
+                created_at,
+            });
+        }
+        Ok(list)
+    }
+
+    pub async fn count_classics_games(&self) -> Result<i64, DatabaseError> {
+        let count: i64 = sqlx::query_scalar(
+            r#"
+            SELECT COUNT(DISTINCT pg.game_id)
+            FROM provider_games pg
+            JOIN games g ON g.id = pg.game_id
+            WHERE pg.provider_id = 'classics' AND g.is_hidden = 0
+            "#,
+        )
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(count)
+    }
+
+    pub async fn list_installed_normalized_paths(
+        &self,
+    ) -> Result<std::collections::HashSet<String>, DatabaseError> {
+        let rows: Vec<String> = sqlx::query_scalar(
+            "SELECT normalized_path FROM installations WHERE normalized_path IS NOT NULL AND normalized_path != ''",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.into_iter().collect())
+    }
+
+    /// Updates executable, working directory, launch args, and monitored process name for local games
+    /// (`hydra`, `manual`, or `classics`) without permitting arbitrary shell injection.
+    pub async fn update_local_game_launch(
+        &self,
+        game_id: Uuid,
+        input: &UpdateLocalLaunchInput,
+    ) -> Result<GameDetail, DatabaseError> {
+        let _write_guard = self.write_lock.lock().await;
+        let id_str = game_id.to_string();
+        let now = Utc::now().to_rfc3339();
+        let mut tx = self.pool.begin().await?;
+
+        let pg_row = sqlx::query(
+            "SELECT id, provider_id FROM provider_games WHERE game_id = ?1 AND provider_id IN ('hydra', 'manual', 'classics') LIMIT 1",
+        )
+        .bind(&id_str)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        let Some(pg_row) = pg_row else {
+            return Err(DatabaseError::NotFound {
+                entity: "local_game",
+                id: id_str,
+            });
+        };
+        let pg_id_str: String = pg_row.try_get("id")?;
+
+        let install_dir = Path::new(&input.executable_path)
+            .parent()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_else(|| input.executable_path.clone());
+        let normalized_dir = normalize_windows_path(&install_dir);
+        let volume_root = extract_volume_root(&install_dir);
+
+        let existing_inst: Option<String> =
+            sqlx::query_scalar("SELECT id FROM installations WHERE provider_game_id = ?1 LIMIT 1")
+                .bind(&pg_id_str)
+                .fetch_optional(&mut *tx)
+                .await?;
+
+        let inst_id_str = if let Some(eid) = existing_inst {
+            sqlx::query(
+                r#"
+                UPDATE installations
+                SET install_path = ?1,
+                    normalized_path = ?2,
+                    volume_root = ?3,
+                    install_state = 'installed',
+                    last_verified_at = ?4,
+                    updated_at = ?4
+                WHERE id = ?5
+                "#,
+            )
+            .bind(&install_dir)
+            .bind(&normalized_dir)
+            .bind(&volume_root)
+            .bind(&now)
+            .bind(&eid)
+            .execute(&mut *tx)
+            .await?;
+            eid
+        } else {
+            let new_inst = Uuid::new_v4().to_string();
+            sqlx::query(
+                r#"
+                INSERT INTO installations (
+                    id, provider_game_id, install_path, normalized_path, volume_root,
+                    size_bytes, install_state, discovery_source, last_verified_at, created_at, updated_at
+                )
+                VALUES (?1, ?2, ?3, ?4, ?5, NULL, 'installed', 'local_quick_edit', ?6, ?6, ?6)
+                "#,
+            )
+            .bind(&new_inst)
+            .bind(&pg_id_str)
+            .bind(&install_dir)
+            .bind(&normalized_dir)
+            .bind(&volume_root)
+            .bind(&now)
+            .execute(&mut *tx)
+            .await?;
+            new_inst
+        };
+
+        // Replace default launch target for this installation
+        sqlx::query("DELETE FROM launch_targets WHERE installation_id = ?1")
+            .bind(&inst_id_str)
+            .execute(&mut *tx)
+            .await?;
+
+        let target_id = Uuid::new_v4().to_string();
+        let args_json = serde_json::to_string(&input.args)?;
+        let working_dir = input
+            .working_dir
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| Some(install_dir.clone()));
+        let monitor_proc = input
+            .monitor_process_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| {
+                Path::new(&input.executable_path)
+                    .file_name()
+                    .and_then(|f| f.to_str())
+                    .map(str::to_string)
+            });
+
+        sqlx::query(
+            r#"
+            INSERT INTO launch_targets (
+                id, installation_id, target_kind, target_value, working_dir,
+                allowed_args_json, monitor_process_name, is_default, created_at, updated_at
+            )
+            VALUES (?1, ?2, 'validated_executable', ?3, ?4, ?5, ?6, 1, ?7, ?7)
+            "#,
+        )
+        .bind(&target_id)
+        .bind(&inst_id_str)
+        .bind(input.executable_path.trim())
+        .bind(&working_dir)
+        .bind(&args_json)
+        .bind(&monitor_proc)
+        .bind(&now)
+        .execute(&mut *tx)
+        .await?;
+
+        tx.commit().await?;
+        drop(_write_guard);
+        self.get_game_detail(game_id).await
     }
 }
 

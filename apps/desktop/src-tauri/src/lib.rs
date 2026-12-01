@@ -7,13 +7,16 @@ use nexus_core::logging::init_logging;
 use nexus_core::{NexusCore, NexusPaths};
 use nexus_domain::{
     AccountView, AchievementSyncProgressEvent, AchievementSyncSummary, AchievementsOverview,
-    ActiveSessionEvent, ArtworkKind, BatchArtworkProgressEvent, BatchArtworkSummary,
-    ConflictResolutionAction, DashboardSummary, DiscoverySummary, GameAchievementSummary,
-    GameCardSummary, GameDetail, GameWaveCatalogView, GamerStatisticsOverview, ImportConflictView,
-    LaunchStatusEvent, LibraryFilter, MAX_ARTWORK_BYTES, ManualGameInput, OAuthStartResult,
-    PlaySessionView, ProviderStatusView, SteamGridDbAsset, SteamGridDbGame, SteamGridDbStatus,
+    ActiveSessionEvent, AddRomFolderInput, ArtworkKind, BatchArtworkProgressEvent,
+    BatchArtworkSummary, BatchImportLocalGameItem, BatchImportSummary, ClassicsOverview,
+    ConflictResolutionAction, DashboardSummary, DiscoverySummary, EmulatorView,
+    GameAchievementSummary, GameCardSummary, GameDetail, GameWaveCatalogView,
+    GamerStatisticsOverview, ImportConflictView, LaunchStatusEvent, LibraryFilter,
+    MAX_ARTWORK_BYTES, ManualGameInput, OAuthStartResult, PlaySessionView, ProviderStatusView,
+    RetroAchievementsStatus, RomFolderView, RomScanSummary, SaveBackupRecord,
+    ScannedLocalGameCandidate, SteamGridDbAsset, SteamGridDbGame, SteamGridDbStatus,
     SteamWebApiStatus, SteamWebApiSyncSummary, StorageOverview, SyncProgressEvent,
-    SyncProviderResult, SyncRunView, SyncSummary, UpdateGameUserData,
+    SyncProviderResult, SyncRunView, SyncSummary, UpdateGameUserData, UpdateLocalLaunchInput,
 };
 use serde::Serialize;
 use tauri::http::{Response, StatusCode};
@@ -858,6 +861,177 @@ async fn get_active_session(state: State<'_, AppState>) -> Result<Option<PlaySes
 }
 
 #[tauri::command]
+async fn get_classics_overview(state: State<'_, AppState>) -> Result<ClassicsOverview, String> {
+    state
+        .core
+        .get_classics_overview()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn configure_emulator_exe(
+    state: State<'_, AppState>,
+    emulator_id: String,
+    exe_path: Option<String>,
+) -> Result<EmulatorView, String> {
+    state
+        .core
+        .configure_emulator_exe(emulator_id.trim(), exe_path.as_deref())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn launch_emulator(state: State<'_, AppState>, emulator_id: String) -> Result<u32, String> {
+    state
+        .core
+        .launch_emulator(emulator_id.trim())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn add_rom_folder(
+    state: State<'_, AppState>,
+    input: AddRomFolderInput,
+) -> Result<RomFolderView, String> {
+    state
+        .core
+        .add_rom_folder(&input)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn remove_rom_folder(state: State<'_, AppState>, folder_id: String) -> Result<(), String> {
+    let id = parse_uuid(&folder_id)?;
+    state
+        .core
+        .remove_rom_folder(id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn scan_rom_folders(state: State<'_, AppState>) -> Result<RomScanSummary, String> {
+    state
+        .core
+        .scan_rom_folders()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn create_save_backup(
+    state: State<'_, AppState>,
+    source_id: String,
+    custom_destination_dir: Option<String>,
+) -> Result<SaveBackupRecord, String> {
+    state
+        .core
+        .create_save_backup(source_id.trim(), custom_destination_dir.as_deref())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn get_retroachievements_status(
+    state: State<'_, AppState>,
+) -> Result<RetroAchievementsStatus, String> {
+    state
+        .core
+        .get_retroachievements_status()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn configure_retroachievements(
+    state: State<'_, AppState>,
+    username: String,
+    api_key: Option<String>,
+) -> Result<RetroAchievementsStatus, String> {
+    state
+        .core
+        .configure_retroachievements(&username, api_key.as_deref())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn delete_retroachievements_key(
+    state: State<'_, AppState>,
+) -> Result<RetroAchievementsStatus, String> {
+    state
+        .core
+        .delete_retroachievements_key()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn sync_retroachievements(
+    state: State<'_, AppState>,
+) -> Result<AchievementSyncSummary, String> {
+    state
+        .core
+        .sync_retroachievements()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn sync_emulator_local_trophies(
+    state: State<'_, AppState>,
+) -> Result<AchievementSyncSummary, String> {
+    state
+        .core
+        .sync_emulator_local_trophies()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn scan_local_games_folder(
+    state: State<'_, AppState>,
+    folder_path: String,
+) -> Result<Vec<ScannedLocalGameCandidate>, String> {
+    state
+        .core
+        .scan_local_games_folder(&folder_path)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn import_scanned_local_games(
+    state: State<'_, AppState>,
+    provider_id: String,
+    items: Vec<BatchImportLocalGameItem>,
+) -> Result<BatchImportSummary, String> {
+    state
+        .core
+        .import_scanned_local_games(provider_id.trim(), &items)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn update_local_game_launch(
+    state: State<'_, AppState>,
+    game_id: String,
+    input: UpdateLocalLaunchInput,
+) -> Result<GameDetail, String> {
+    let id = parse_uuid(&game_id)?;
+    state
+        .core
+        .update_local_game_launch(id, &input)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn get_app_diagnostics(state: State<'_, AppState>) -> Result<DiagnosticsSnapshot, String> {
     let all_games = state
         .core
@@ -1139,6 +1313,21 @@ pub fn run() {
             get_gamer_statistics,
             list_recent_sessions,
             get_active_session,
+            get_classics_overview,
+            configure_emulator_exe,
+            launch_emulator,
+            add_rom_folder,
+            remove_rom_folder,
+            scan_rom_folders,
+            create_save_backup,
+            get_retroachievements_status,
+            configure_retroachievements,
+            delete_retroachievements_key,
+            sync_retroachievements,
+            sync_emulator_local_trophies,
+            scan_local_games_folder,
+            import_scanned_local_games,
+            update_local_game_launch,
             get_app_diagnostics,
         ]);
 

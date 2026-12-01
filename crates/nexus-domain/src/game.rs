@@ -200,6 +200,8 @@ pub struct GameCardSummary {
     pub game_kind: GameKind,
     pub backlog_status: BacklogStatus,
     pub is_favorite: bool,
+    #[serde(default)]
+    pub is_pinned: bool,
     pub is_hidden: bool,
     pub primary_provider_id: Option<String>,
     pub provider_ids: Vec<String>,
@@ -284,6 +286,8 @@ pub struct GameDetail {
     pub game_kind: GameKind,
     pub backlog_status: BacklogStatus,
     pub is_favorite: bool,
+    #[serde(default)]
+    pub is_pinned: bool,
     pub is_hidden: bool,
     pub preferred_provider_id: Option<String>,
     pub preferred_installation_id: Option<Uuid>,
@@ -491,6 +495,7 @@ pub struct SteamWebApiSyncSummary {
 pub struct UpdateGameUserData {
     pub backlog_status: Option<BacklogStatus>,
     pub is_favorite: Option<bool>,
+    pub is_pinned: Option<bool>,
     pub is_hidden: Option<bool>,
     pub personal_notes: Option<String>,
     pub personal_rating: Option<Option<i32>>,

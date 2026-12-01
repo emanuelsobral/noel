@@ -4,6 +4,24 @@ Todas as alterações relevantes do **NEXUS Gaming Hub** serão registradas nest
 
 ---
 
+## [0.9.1-phase4-classics] — 2026-12-01
+
+### Adicionado (Aba Classics & Emuladores, Conquistas Clássicas e Melhorias da Aba Hydra)
+- **Migration SQLite `0005_classics_emulators_and_pins.sql` + Domínio (`crates/nexus-domain/src/classics.rs`):** tabelas `emulators`, `rom_folders`, `save_backups` e coluna `games.is_pinned`; novas origens de conquistas `RetroAchievements` e `EmulatorLocal` (`Emulador (Local)`).
+- **Aba Separada `Classics & Emuladores` (`/classics` — `ClassicsPage.tsx` + `crates/nexus-core/src/classics.rs`):**
+  - **Emuladores:** detecção automática local de **Dolphin**, **shadPS4**, **PCSX2**, **DuckStation**, **RPCS3**, **PPSSPP** e **RetroArch**, seleção de executável `.exe` validado e lançamento direto sem shell.
+  - **Biblioteca & Pastas de ROMs (`GameKind::Emulated`):** cadastro de pastas locais por sistema/emulador, scanner recursivo seguro (com deduplicação `.cue`/`.bin`, limpeza de tags `(USA)`/`[!]` e busca automática de capas SteamGridDB).
+  - **Recomps (Portes Nativos):** exibição integrada dos portes recompilados instalados via GameWave.
+  - **Saves & Memory Cards (Backup Local):** detecção automática de pastas de saves/Memory Cards (Dolphin GC/Wii/StateSaves/GBA, shadPS4, PCSX2, DuckStation, RPCS3, PPSSPP, RetroArch) com criação de snapshots locais com timestamp em pasta padrão ou pasta escolhida (ex.: OneDrive/Google Drive).
+  - **RetroAchievements (API oficial, opt-in) & Troféus Locais (`shadPS4` / `RPCS3`):** credenciais RetroAchievements salvas exclusivamente no Windows Credential Manager, sincronização via `API_GetUserCompletionProgress` / `API_GetGameInfoAndUserProgress` (com badges oficiais e modo Hardcore) e parser XML puro em Rust para `TROP.XML` / `TROPCONF.SFM`, integrados à Central de Conquistas (`/achievements`) com filtro `Classics & Retro`.
+- **Melhorias na Aba Hydra (`/hydra` — `HydraPage.tsx`):**
+  - **Jogos fixados (Pins)** no topo da lista e faixa de acesso rápido.
+  - **Scanner de pasta em lote (`scan_local_games_folder` / `import_scanned_local_games`):** prévia interativa filtrando desinstaladores/redists com edição de títulos antes de importar.
+  - **Edição rápida de lançamento (`update_local_game_launch`):** alteração de executável `.exe`, argumentos, diretório de trabalho e processo monitorado direto na aba `/hydra`.
+- **Validação (2026-12-01):** `cargo fmt --check`, `cargo clippy -- -D warnings`, **`73/73`** testes Rust, `biome check` (`33` arquivos), `tsc --noEmit`, `2/2` Vitest e `vite build` aprovados.
+
+---
+
 ## [0.9.0-phase4] — 2026-12-01
 
 ### Adicionado (Fase 4 — Conquistas Universais, Monitor Passivo de Sessões e Estatísticas Apache ECharts)

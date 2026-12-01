@@ -11,6 +11,8 @@ const SOURCE_LABELS: Record<AchievementSource, string> = {
   official_gog: 'GOG Oficial',
   official_xbox_cache: 'Xbox App Oficial',
   official_galaxy_cache: 'Cache GOG Galaxy',
+  retroachievements: 'RetroAchievements',
+  emulator_local: 'Emulador (Local)',
   third_party_hydra: 'Hydra (Terceiros)',
 };
 
