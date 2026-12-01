@@ -1,20 +1,28 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{DateTime, NaiveDateTime, Utc};
 use nexus_database::NexusDatabase;
-use nexus_domain::{AchievementSource, AchievementSyncSummary, UpsertAchievementRecord};
+use nexus_domain::{
+    AchievementSource, AchievementSyncProgressEvent, AchievementSyncSummary,
+    UpsertAchievementRecord,
+};
 use nexus_providers::SteamProvider;
 use reqwest::Client;
 use serde::Deserialize;
 use sqlx::Row;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use tempfile::TempDir;
+use tokio::sync::Semaphore;
+use tokio::task::JoinSet;
+use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
 use uuid::Uuid;
 
 use crate::CoreError;
+use crate::events::EventSink;
 
 const STEAM_KEYRING_SERVICE: &str = "com.nexus.gaminghub.steam";
 const STEAM_KEYRING_ACCOUNT: &str = "web_api_key";
@@ -101,8 +109,20 @@ struct SteamGlobalPercentagesInner {
 #[derive(Debug, Deserialize)]
 struct SteamGlobalAchievementPercent {
     name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_f64_or_string")]
     percent: f64,
+}
+
+fn deserialize_f64_or_string<'de, D>(deserializer: D) -> Result<f64, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let val = serde_json::Value::deserialize(deserializer)?;
+    match val {
+        serde_json::Value::Number(n) => Ok(n.as_f64().unwrap_or(0.0)),
+        serde_json::Value::String(s) => Ok(s.trim().parse::<f64>().unwrap_or(0.0)),
+        _ => Ok(0.0),
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -118,6 +138,7 @@ struct UserAchProgress {
     unlocked_at: Option<DateTime<Utc>>,
 }
 
+#[derive(Clone)]
 pub struct AchievementService {
     db: NexusDatabase,
     http: Client,
@@ -446,10 +467,14 @@ impl AchievementService {
             .await
     }
 
-    /// Syncs official Steam achievements for up to `max_games` prioritized Steam games.
+    /// Syncs official Steam achievements across the Steam library using bounded concurrency (`6` parallel
+    /// workers), retry on HTTP `429`/`5xx`, live progress events, and clean cancellation.
+    /// When `only_unsynced_played` is `false`, syncs **ALL** non-hidden Steam games in the library.
     pub async fn sync_steam_library_achievements(
         &self,
-        max_games: i64,
+        only_unsynced_played: bool,
+        events: Arc<dyn EventSink>,
+        cancel: CancellationToken,
     ) -> Result<AchievementSyncSummary, CoreError> {
         let Some((api_key, steam_id)) = self.load_steam_credentials().await? else {
             return Ok(AchievementSyncSummary {
@@ -465,18 +490,78 @@ impl AchievementService {
 
         let targets = self
             .db
-            .list_steam_games_for_achievement_sync(max_games)
+            .list_steam_games_for_achievement_sync(None, only_unsynced_played)
             .await?;
+        let total = targets.len();
+        if total == 0 {
+            return Ok(AchievementSyncSummary {
+                games_synced: 0,
+                achievements_upserted: 0,
+                unlocked_found: 0,
+                warning: None,
+            });
+        }
+
+        events.emit_achievement_sync_progress(AchievementSyncProgressEvent {
+            processed: 0,
+            total,
+            games_with_achievements: 0,
+            achievements_upserted: 0,
+            unlocked_found: 0,
+            current_game_title: targets.first().map(|(_, _, t)| t.clone()),
+            done: false,
+            cancelled: false,
+        });
+
+        let sem = Arc::new(Semaphore::new(6));
+        let api_key = Arc::new(api_key);
+        let steam_id = Arc::new(steam_id);
+        let mut join_set = JoinSet::new();
+
+        for (game_id, app_id, title) in targets {
+            let svc = self.clone();
+            let sem_clone = Arc::clone(&sem);
+            let key_clone = Arc::clone(&api_key);
+            let sid_clone = Arc::clone(&steam_id);
+            let token = cancel.clone();
+
+            join_set.spawn(async move {
+                let permit = tokio::select! {
+                    _ = token.cancelled() => return (title, None),
+                    p = sem_clone.acquire_owned() => match p {
+                        Ok(p) => p,
+                        Err(_) => return (title, None),
+                    }
+                };
+                if token.is_cancelled() {
+                    drop(permit);
+                    return (title, None);
+                }
+                let res = svc
+                    .sync_single_steam_app_with_retry(
+                        game_id, &app_id, &key_clone, &sid_clone, &token,
+                    )
+                    .await;
+                drop(permit);
+                (title, Some(res))
+            });
+        }
+
+        let mut processed = 0usize;
         let mut games_synced = 0usize;
         let mut achievements_upserted = 0usize;
         let mut unlocked_found = 0usize;
         let mut last_warning: Option<String> = None;
 
-        for (game_id, app_id, title) in targets {
-            match self
-                .sync_single_steam_app(game_id, &app_id, &api_key, &steam_id)
-                .await
-            {
+        while let Some(joined) = join_set.join_next().await {
+            let Ok((title, maybe_res)) = joined else {
+                continue;
+            };
+            let Some(res_outer) = maybe_res else {
+                continue;
+            };
+            processed += 1;
+            match res_outer {
                 Ok(res) => {
                     games_synced += res.games_synced;
                     achievements_upserted += res.achievements_upserted;
@@ -485,27 +570,71 @@ impl AchievementService {
                         && w.contains("privado")
                     {
                         last_warning = Some(w);
-                        break;
+                        cancel.cancel();
                     }
                 }
                 Err(err) => {
-                    debug!(app_id = %app_id, title = %title, error = %err, "Falha ao sincronizar conquistas Steam do jogo");
+                    debug!(title = %title, error = %err, "Falha ao sincronizar conquistas Steam do jogo");
                 }
             }
+
+            events.emit_achievement_sync_progress(AchievementSyncProgressEvent {
+                processed,
+                total,
+                games_with_achievements: games_synced,
+                achievements_upserted,
+                unlocked_found,
+                current_game_title: Some(title),
+                done: false,
+                cancelled: cancel.is_cancelled(),
+            });
         }
+
+        let was_cancelled = cancel.is_cancelled() && last_warning.is_none();
+        events.emit_achievement_sync_progress(AchievementSyncProgressEvent {
+            processed,
+            total,
+            games_with_achievements: games_synced,
+            achievements_upserted,
+            unlocked_found,
+            current_game_title: None,
+            done: true,
+            cancelled: was_cancelled,
+        });
+
+        info!(
+            processed,
+            total,
+            games_synced,
+            achievements_upserted,
+            unlocked_found,
+            cancelled = was_cancelled,
+            "Sincronização completa de conquistas Steam concluída"
+        );
 
         Ok(AchievementSyncSummary {
             games_synced,
             achievements_upserted,
             unlocked_found,
-            warning: last_warning,
+            warning: last_warning.or_else(|| {
+                was_cancelled.then(|| {
+                    format!("Sincronização cancelada após {processed}/{total} jogos Steam.")
+                })
+            }),
         })
     }
 
-    /// Runs the complete universal achievement sync: offline Galaxy cache + Steam Web API (if configured).
-    pub async fn sync_all_achievements(&self) -> Result<AchievementSyncSummary, CoreError> {
+    /// Runs the complete universal achievement sync: offline Galaxy cache + ALL Steam games (if configured).
+    pub async fn sync_all_achievements(
+        &self,
+        only_unsynced_played: bool,
+        events: Arc<dyn EventSink>,
+        cancel: CancellationToken,
+    ) -> Result<AchievementSyncSummary, CoreError> {
         let galaxy = self.sync_galaxy_local_achievements().await?;
-        let steam = self.sync_steam_library_achievements(35).await?;
+        let steam = self
+            .sync_steam_library_achievements(only_unsynced_played, events, cancel)
+            .await?;
 
         let mut warnings = Vec::new();
         if let Some(w) = galaxy.warning
@@ -514,9 +643,7 @@ impl AchievementService {
         {
             warnings.push(w);
         }
-        if let Some(w) = steam.warning
-            && steam.achievements_upserted == 0
-        {
+        if let Some(w) = steam.warning {
             warnings.push(w);
         }
 
@@ -526,6 +653,39 @@ impl AchievementService {
             unlocked_found: galaxy.unlocked_found + steam.unlocked_found,
             warning: (!warnings.is_empty()).then(|| warnings.join(" ")),
         })
+    }
+
+    async fn sync_single_steam_app_with_retry(
+        &self,
+        game_id: Uuid,
+        app_id: &str,
+        api_key: &str,
+        steam_id: &str,
+        cancel: &CancellationToken,
+    ) -> Result<AchievementSyncSummary, CoreError> {
+        let mut attempt = 0u32;
+        loop {
+            match self
+                .sync_single_steam_app(game_id, app_id, api_key, steam_id)
+                .await
+            {
+                Ok(summary) => return Ok(summary),
+                Err(err) => {
+                    attempt += 1;
+                    let msg = err.to_string();
+                    let retryable =
+                        msg.contains("429") || msg.contains("503") || msg.contains("timed out");
+                    if !retryable || attempt > 2 || cancel.is_cancelled() {
+                        return Err(err);
+                    }
+                    let delay = Duration::from_millis(800 * u64::from(attempt));
+                    tokio::select! {
+                        _ = cancel.cancelled() => return Err(err),
+                        _ = tokio::time::sleep(delay) => {}
+                    }
+                }
+            }
+        }
     }
 
     async fn sync_single_steam_app(
@@ -550,7 +710,13 @@ impl AchievementService {
                 CoreError::Config(format!("erro de rede na Steam Web API (conquistas): {e}"))
             })?;
 
-        if player_resp.status().as_u16() == 400 || player_resp.status().as_u16() == 403 {
+        let status_code = player_resp.status().as_u16();
+        if status_code == 429 || status_code >= 500 {
+            return Err(CoreError::Config(format!(
+                "Steam Web API temporariamente ocupada (HTTP {status_code})"
+            )));
+        }
+        if status_code == 400 || status_code == 403 {
             // Steam returns 400 for games without achievements or 403 for private profiles
             let body_text = player_resp.text().await.unwrap_or_default();
             let warning = if body_text.to_lowercase().contains("private") {
@@ -802,6 +968,20 @@ mod tests {
     };
 
     use super::*;
+
+    #[test]
+    fn parses_steam_global_rarity_as_string_or_number() -> Result<(), Box<dyn std::error::Error>> {
+        let json = r#"{"achievementpercentages":{"achievements":[{"name":"TIMBER","percent":"87.0"},{"name":"RARE","percent":2.5}]}}"#;
+        let parsed: SteamGlobalPercentagesEnvelope = serde_json::from_str(json)?;
+        let list = parsed
+            .achievementpercentages
+            .ok_or("missing inner")?
+            .achievements;
+        assert_eq!(list.len(), 2);
+        assert!((list[0].percent - 87.0).abs() < 0.01);
+        assert!((list[1].percent - 2.5).abs() < 0.01);
+        Ok(())
+    }
 
     #[test]
     fn parses_galaxy_release_keys_across_platforms() {

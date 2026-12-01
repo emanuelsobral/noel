@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 
 import type {
+  AchievementSyncProgressEvent,
   ActiveSessionEvent,
   BacklogStatus,
   BatchArtworkProgressEvent,
@@ -42,6 +43,7 @@ interface UiState {
   isDiscovering: boolean;
   discoveryMessage: string | null;
   batchArtworkProgress: BatchArtworkProgressEvent | null;
+  achievementSyncProgress: AchievementSyncProgressEvent | null;
   lastLaunchStatus: LaunchStatusEvent | null;
   activeSession: ActiveSessionEvent | null;
   artworkRevision: number;
@@ -64,6 +66,7 @@ interface UiState {
   setDiscoveryProgress: (event: DiscoveryProgressEvent | null) => void;
   setDiscovering: (running: boolean) => void;
   setBatchArtworkProgress: (event: BatchArtworkProgressEvent | null) => void;
+  setAchievementSyncProgress: (event: AchievementSyncProgressEvent | null) => void;
   setLaunchStatus: (event: LaunchStatusEvent | null) => void;
   setActiveSession: (event: ActiveSessionEvent | null) => void;
   bumpArtworkRevision: () => void;
@@ -87,6 +90,7 @@ export const useUiStore = create<UiState>((set) => ({
   isDiscovering: false,
   discoveryMessage: null,
   batchArtworkProgress: null,
+  achievementSyncProgress: null,
   lastLaunchStatus: null,
   activeSession: null,
   artworkRevision: 1,
@@ -142,6 +146,7 @@ export const useUiStore = create<UiState>((set) => ({
       discoveryMessage: isDiscovering ? s.discoveryMessage : null,
     })),
   setBatchArtworkProgress: (batchArtworkProgress) => set({ batchArtworkProgress }),
+  setAchievementSyncProgress: (achievementSyncProgress) => set({ achievementSyncProgress }),
   setLaunchStatus: (lastLaunchStatus) => set({ lastLaunchStatus }),
   setActiveSession: (activeSession) => set({ activeSession }),
   bumpArtworkRevision: () => set((s) => ({ artworkRevision: s.artworkRevision + 1 })),

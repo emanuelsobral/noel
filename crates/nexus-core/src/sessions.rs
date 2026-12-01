@@ -69,6 +69,17 @@ const IGNORED_PROCESS_NAMES: &[&str] = &[
     "vcredist_x64.exe",
     "vcredist_x86.exe",
     "dxsetup.exe",
+    // Background Steam utilities / overlays that run continuously on desktop
+    "wallpaper32.exe",
+    "wallpaper64.exe",
+    "ui32.exe",
+    "webwallpaper32.exe",
+    "applicationwallpaperinject32.exe",
+    "applicationwallpaperinject64.exe",
+    "losslessscaling.exe",
+    "borderlessgaming.exe",
+    "obs64.exe",
+    "soundpad.exe",
 ];
 
 #[derive(Debug, Clone)]

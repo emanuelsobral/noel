@@ -77,3 +77,32 @@ async fn real_machine_phase4_achievements_and_statistics() -> Result<(), Box<dyn
     assert!(overview.total_achievements > 0);
     Ok(())
 }
+
+/// Synchronizes ALL achievements (GOG Galaxy local cache + ALL Steam games via Steam Web API)
+/// directly into the user's live NEXUS database (`%LOCALAPPDATA%\NEXUS\data\nexus.db`).
+#[tokio::test]
+#[ignore = "Runs full live achievement sync against user's local NEXUS database"]
+async fn sync_all_live_achievements_now() -> Result<(), Box<dyn std::error::Error>> {
+    let paths = NexusPaths::resolve_default()?;
+    let core = NexusCore::initialize(paths, Arc::new(NoopEventSink)).await?;
+
+    let summary = core.sync_all_achievements().await?;
+    println!(
+        "FULL LIVE ACHIEVEMENT SYNC DONE: games_synced={}, achievements_upserted={}, unlocked_found={}, warning={:?}",
+        summary.games_synced,
+        summary.achievements_upserted,
+        summary.unlocked_found,
+        summary.warning
+    );
+
+    let overview = core.get_achievements_overview(None).await?;
+    println!(
+        "LIVE OVERVIEW NOW: games_with_achievements={}, unlocked={}/{}, perfect_games={}, rare_unlocked={}",
+        overview.games_with_achievements,
+        overview.unlocked_achievements,
+        overview.total_achievements,
+        overview.perfect_games_count,
+        overview.rare_unlocked_count
+    );
+    Ok(())
+}

@@ -43,6 +43,7 @@ pub struct NexusCore {
     active_discovery_cancel: Mutex<Option<CancellationToken>>,
     active_batch_art_cancel: Mutex<Option<CancellationToken>>,
     active_sync_cancel: Mutex<Option<CancellationToken>>,
+    active_ach_sync_cancel: Mutex<Option<CancellationToken>>,
 }
 
 impl NexusCore {
@@ -88,6 +89,7 @@ impl NexusCore {
             active_discovery_cancel: Mutex::new(None),
             active_batch_art_cancel: Mutex::new(None),
             active_sync_cancel: Mutex::new(None),
+            active_ach_sync_cancel: Mutex::new(None),
         })
     }
 
@@ -708,7 +710,52 @@ impl NexusCore {
     }
 
     pub async fn sync_all_achievements(&self) -> Result<AchievementSyncSummary, CoreError> {
-        self.achievements.sync_all_achievements().await
+        let token = CancellationToken::new();
+        {
+            let mut slot = self.active_ach_sync_cancel.lock().await;
+            if let Some(prev) = slot.replace(token.clone()) {
+                prev.cancel();
+            }
+        }
+        let result = self
+            .achievements
+            .sync_all_achievements(false, Arc::clone(&self.events), token)
+            .await;
+        let mut slot = self.active_ach_sync_cancel.lock().await;
+        *slot = None;
+        result
+    }
+
+    pub async fn sync_missing_played_achievements(
+        &self,
+    ) -> Result<AchievementSyncSummary, CoreError> {
+        let token = CancellationToken::new();
+        {
+            let mut slot = self.active_ach_sync_cancel.lock().await;
+            if slot.is_some() {
+                return Ok(AchievementSyncSummary {
+                    games_synced: 0,
+                    achievements_upserted: 0,
+                    unlocked_found: 0,
+                    warning: None,
+                });
+            }
+            *slot = Some(token.clone());
+        }
+        let result = self
+            .achievements
+            .sync_all_achievements(true, Arc::clone(&self.events), token)
+            .await;
+        let mut slot = self.active_ach_sync_cancel.lock().await;
+        *slot = None;
+        result
+    }
+
+    pub async fn cancel_achievement_sync(&self) {
+        let slot = self.active_ach_sync_cancel.lock().await;
+        if let Some(ref token) = *slot {
+            token.cancel();
+        }
     }
 
     pub async fn get_gamer_statistics(&self) -> Result<GamerStatisticsOverview, CoreError> {

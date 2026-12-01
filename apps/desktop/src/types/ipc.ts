@@ -577,6 +577,17 @@ export interface AchievementSyncSummary {
   warning: string | null;
 }
 
+export interface AchievementSyncProgressEvent {
+  processed: number;
+  total: number;
+  games_with_achievements: number;
+  achievements_upserted: number;
+  unlocked_found: number;
+  current_game_title: string | null;
+  done: boolean;
+  cancelled: boolean;
+}
+
 export type PlaySessionStatus = 'active' | 'completed' | 'recovered';
 
 export interface PlaySessionView {

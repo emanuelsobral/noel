@@ -30,6 +30,7 @@ function TauriEventBridge() {
   const setDiscoveryProgress = useUiStore((s) => s.setDiscoveryProgress);
   const setDiscovering = useUiStore((s) => s.setDiscovering);
   const setBatchArtworkProgress = useUiStore((s) => s.setBatchArtworkProgress);
+  const setAchievementSyncProgress = useUiStore((s) => s.setAchievementSyncProgress);
   const setLaunchStatus = useUiStore((s) => s.setLaunchStatus);
   const setActiveSession = useUiStore((s) => s.setActiveSession);
   const setArtworkAnimationMode = useUiStore((s) => s.setArtworkAnimationMode);
@@ -107,6 +108,16 @@ function TauriEventBridge() {
           void qc.invalidateQueries({ queryKey: ['game-detail', ev.game_id] });
         }
       }),
+      nexusApi.onAchievementSyncProgress((ev) => {
+        setAchievementSyncProgress(ev.done ? null : ev);
+        if (ev.done || ev.processed % 15 === 0) {
+          void qc.invalidateQueries({ queryKey: ['achievements-overview'] });
+          void qc.invalidateQueries({ queryKey: ['gamer-statistics'] });
+        }
+        if (ev.done) {
+          void qc.invalidateQueries({ queryKey: ['game-achievements'] });
+        }
+      }),
     ]).then((unlisteners) => {
       if (cancelled) {
         for (const u of unlisteners) u();
@@ -124,6 +135,7 @@ function TauriEventBridge() {
     setDiscovering,
     setDiscoveryProgress,
     setBatchArtworkProgress,
+    setAchievementSyncProgress,
     setLaunchStatus,
     setActiveSession,
     setArtworkAnimationMode,

@@ -57,6 +57,7 @@ export function AppShell({ children }: AppShellProps) {
   const discoveryMessage = useUiStore((s) => s.discoveryMessage);
   const setDiscovering = useUiStore((s) => s.setDiscovering);
   const batchArtworkProgress = useUiStore((s) => s.batchArtworkProgress);
+  const achievementSyncProgress = useUiStore((s) => s.achievementSyncProgress);
   const lastLaunchStatus = useUiStore((s) => s.lastLaunchStatus);
   const setLaunchStatus = useUiStore((s) => s.setLaunchStatus);
   const activeSession = useUiStore((s) => s.activeSession);
@@ -296,6 +297,36 @@ export function AppShell({ children }: AppShellProps) {
             <button
               type="button"
               onClick={() => void nexusApi.cancelBatchArtwork()}
+              className="inline-flex items-center gap-1 rounded border border-[#232B3D] bg-[#090B10]/60 px-2.5 py-1 text-[11px] text-[#EEF2FA] hover:border-[#F05D6C]"
+            >
+              <X className="h-3 w-3" />
+              Cancelar
+            </button>
+          </div>
+        )}
+
+        {achievementSyncProgress && !achievementSyncProgress.done && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex items-center justify-between border-b border-[#232B3D] bg-[#141A2E] px-5 py-2 text-xs text-[#CFE0FF]"
+          >
+            <div className="flex items-center gap-3">
+              <span className="h-2 w-2 animate-pulse rounded-full bg-[#F5B749]" />
+              <span>
+                Sincronizando conquistas Steam ({achievementSyncProgress.processed}/
+                {achievementSyncProgress.total})
+                {achievementSyncProgress.current_game_title
+                  ? ` — ${achievementSyncProgress.current_game_title}`
+                  : ''}
+                {' · '}
+                {achievementSyncProgress.unlocked_found.toLocaleString('pt-BR')} desbloqueadas em{' '}
+                {achievementSyncProgress.games_with_achievements} jogos
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => void nexusApi.cancelAchievementSync()}
               className="inline-flex items-center gap-1 rounded border border-[#232B3D] bg-[#090B10]/60 px-2.5 py-1 text-[11px] text-[#EEF2FA] hover:border-[#F05D6C]"
             >
               <X className="h-3 w-3" />

@@ -3274,38 +3274,79 @@ impl NexusDatabase {
         Ok(map)
     }
 
-    /// Returns Steam `(game_id, app_id, canonical_title)` prioritized by recent play / installed / playtime.
+    /// Returns Steam `(game_id, app_id, canonical_title)` prioritized by playtime & installed status.
+    /// When `limit` is `None`, returns ALL non-hidden Steam games in the library (no artificial cap).
     pub async fn list_steam_games_for_achievement_sync(
         &self,
-        limit: i64,
+        limit: Option<i64>,
+        only_unsynced_played: bool,
     ) -> Result<Vec<(Uuid, String, String)>, DatabaseError> {
-        let safe_limit = limit.clamp(1, 200);
-        let rows = sqlx::query(
-            r#"
-            SELECT
-                g.id AS game_id,
-                pg.external_id AS app_id,
-                g.canonical_title,
-                EXISTS (
-                    SELECT 1 FROM installations i
-                    WHERE i.provider_game_id = pg.id AND i.install_state = 'installed'
-                ) AS is_installed
-            FROM provider_games pg
-            JOIN games g ON g.id = pg.game_id
-            WHERE pg.provider_id = 'steam'
-              AND pg.entitlement_type != 'former_subscription'
-              AND g.is_hidden = 0
-            ORDER BY
-                is_installed DESC,
-                g.total_playtime_seconds DESC,
-                COALESCE(g.last_played_at, '') DESC,
-                g.sort_title ASC
-            LIMIT ?1
-            "#,
-        )
-        .bind(safe_limit)
-        .fetch_all(&self.pool)
-        .await?;
+        let rows = if only_unsynced_played {
+            let safe_limit = limit.unwrap_or(5000).clamp(1, 10_000);
+            sqlx::query(
+                r#"
+                SELECT
+                    g.id AS game_id,
+                    pg.external_id AS app_id,
+                    g.canonical_title,
+                    EXISTS (
+                        SELECT 1 FROM installations i
+                        WHERE i.provider_game_id = pg.id AND i.install_state = 'installed'
+                    ) AS is_installed
+                FROM provider_games pg
+                JOIN games g ON g.id = pg.game_id
+                WHERE pg.provider_id = 'steam'
+                  AND pg.entitlement_type != 'former_subscription'
+                  AND g.is_hidden = 0
+                  AND (g.total_playtime_seconds > 0 OR EXISTS (
+                      SELECT 1 FROM installations i2
+                      WHERE i2.provider_game_id = pg.id AND i2.install_state = 'installed'
+                  ))
+                  AND NOT EXISTS (
+                      SELECT 1 FROM achievements a
+                      WHERE a.game_id = g.id AND a.source = 'official_steam'
+                  )
+                ORDER BY
+                    g.total_playtime_seconds DESC,
+                    is_installed DESC,
+                    COALESCE(g.last_played_at, '') DESC,
+                    g.sort_title ASC
+                LIMIT ?1
+                "#,
+            )
+            .bind(safe_limit)
+            .fetch_all(&self.pool)
+            .await?
+        } else {
+            let safe_limit = limit.unwrap_or(10_000).clamp(1, 50_000);
+            sqlx::query(
+                r#"
+                SELECT
+                    g.id AS game_id,
+                    pg.external_id AS app_id,
+                    g.canonical_title,
+                    EXISTS (
+                        SELECT 1 FROM installations i
+                        WHERE i.provider_game_id = pg.id AND i.install_state = 'installed'
+                    ) AS is_installed
+                FROM provider_games pg
+                JOIN games g ON g.id = pg.game_id
+                WHERE pg.provider_id = 'steam'
+                  AND pg.entitlement_type != 'former_subscription'
+                  AND g.is_hidden = 0
+                ORDER BY
+                    CASE WHEN g.total_playtime_seconds > 0 THEN 0 ELSE 1 END ASC,
+                    g.total_playtime_seconds DESC,
+                    is_installed DESC,
+                    COALESCE(g.last_played_at, '') DESC,
+                    g.sort_title ASC
+                LIMIT ?1
+                "#,
+            )
+            .bind(safe_limit)
+            .fetch_all(&self.pool)
+            .await?
+        };
 
         let mut list = Vec::with_capacity(rows.len());
         for r in rows {

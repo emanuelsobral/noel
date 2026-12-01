@@ -1,6 +1,6 @@
 use nexus_domain::{
-    ActiveSessionEvent, BatchArtworkProgressEvent, DiscoverySummary, LaunchStatusEvent,
-    SyncProgressEvent, SyncSummary,
+    AchievementSyncProgressEvent, ActiveSessionEvent, BatchArtworkProgressEvent, DiscoverySummary,
+    LaunchStatusEvent, SyncProgressEvent, SyncSummary,
 };
 use serde::{Deserialize, Serialize};
 
@@ -22,6 +22,7 @@ pub trait EventSink: Send + Sync {
     fn emit_sync_progress(&self, _event: SyncProgressEvent) {}
     fn emit_sync_completed(&self, _summary: SyncSummary) {}
     fn emit_session_updated(&self, _event: ActiveSessionEvent) {}
+    fn emit_achievement_sync_progress(&self, _event: AchievementSyncProgressEvent) {}
 }
 
 #[derive(Debug, Default)]
@@ -35,4 +36,5 @@ impl EventSink for NoopEventSink {
     fn emit_sync_progress(&self, _event: SyncProgressEvent) {}
     fn emit_sync_completed(&self, _summary: SyncSummary) {}
     fn emit_session_updated(&self, _event: ActiveSessionEvent) {}
+    fn emit_achievement_sync_progress(&self, _event: AchievementSyncProgressEvent) {}
 }

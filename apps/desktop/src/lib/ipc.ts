@@ -4,6 +4,7 @@ import { open } from '@tauri-apps/plugin-dialog';
 
 import type {
   AccountView,
+  AchievementSyncProgressEvent,
   AchievementSyncSummary,
   AchievementsOverview,
   ActiveSessionEvent,
@@ -252,6 +253,8 @@ export const nexusApi = {
   syncAllAchievements: (): Promise<AchievementSyncSummary> =>
     invoke<AchievementSyncSummary>('sync_all_achievements'),
 
+  cancelAchievementSync: (): Promise<void> => invoke<void>('cancel_achievement_sync'),
+
   getGamerStatistics: (): Promise<GamerStatisticsOverview> =>
     invoke<GamerStatisticsOverview>('get_gamer_statistics'),
 
@@ -306,4 +309,9 @@ export const nexusApi = {
 
   onSessionUpdated: (cb: (event: ActiveSessionEvent) => void): Promise<UnlistenFn> =>
     listen<ActiveSessionEvent>('nexus://session-updated', (e) => cb(e.payload)),
+
+  onAchievementSyncProgress: (
+    cb: (event: AchievementSyncProgressEvent) => void,
+  ): Promise<UnlistenFn> =>
+    listen<AchievementSyncProgressEvent>('nexus://achievement-sync-progress', (e) => cb(e.payload)),
 };

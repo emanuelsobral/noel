@@ -116,6 +116,18 @@ pub struct AchievementSyncSummary {
     pub warning: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AchievementSyncProgressEvent {
+    pub processed: usize,
+    pub total: usize,
+    pub games_with_achievements: usize,
+    pub achievements_upserted: usize,
+    pub unlocked_found: usize,
+    pub current_game_title: Option<String>,
+    pub done: bool,
+    pub cancelled: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PlaySessionStatus {

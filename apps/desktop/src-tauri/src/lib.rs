@@ -6,14 +6,14 @@ use nexus_core::events::{DiscoveryProgressEvent, EventSink};
 use nexus_core::logging::init_logging;
 use nexus_core::{NexusCore, NexusPaths};
 use nexus_domain::{
-    AccountView, AchievementSyncSummary, AchievementsOverview, ActiveSessionEvent, ArtworkKind,
-    BatchArtworkProgressEvent, BatchArtworkSummary, ConflictResolutionAction, DashboardSummary,
-    DiscoverySummary, GameAchievementSummary, GameCardSummary, GameDetail, GameWaveCatalogView,
-    GamerStatisticsOverview, ImportConflictView, LaunchStatusEvent, LibraryFilter,
-    MAX_ARTWORK_BYTES, ManualGameInput, OAuthStartResult, PlaySessionView, ProviderStatusView,
-    SteamGridDbAsset, SteamGridDbGame, SteamGridDbStatus, SteamWebApiStatus,
-    SteamWebApiSyncSummary, StorageOverview, SyncProgressEvent, SyncProviderResult, SyncRunView,
-    SyncSummary, UpdateGameUserData,
+    AccountView, AchievementSyncProgressEvent, AchievementSyncSummary, AchievementsOverview,
+    ActiveSessionEvent, ArtworkKind, BatchArtworkProgressEvent, BatchArtworkSummary,
+    ConflictResolutionAction, DashboardSummary, DiscoverySummary, GameAchievementSummary,
+    GameCardSummary, GameDetail, GameWaveCatalogView, GamerStatisticsOverview, ImportConflictView,
+    LaunchStatusEvent, LibraryFilter, MAX_ARTWORK_BYTES, ManualGameInput, OAuthStartResult,
+    PlaySessionView, ProviderStatusView, SteamGridDbAsset, SteamGridDbGame, SteamGridDbStatus,
+    SteamWebApiStatus, SteamWebApiSyncSummary, StorageOverview, SyncProgressEvent,
+    SyncProviderResult, SyncRunView, SyncSummary, UpdateGameUserData,
 };
 use serde::Serialize;
 use tauri::http::{Response, StatusCode};
@@ -57,6 +57,10 @@ impl EventSink for TauriEventSink {
 
     fn emit_session_updated(&self, event: ActiveSessionEvent) {
         let _ = self.app.emit("nexus://session-updated", event);
+    }
+
+    fn emit_achievement_sync_progress(&self, event: AchievementSyncProgressEvent) {
+        let _ = self.app.emit("nexus://achievement-sync-progress", event);
     }
 }
 
@@ -816,6 +820,12 @@ async fn sync_all_achievements(
 }
 
 #[tauri::command]
+async fn cancel_achievement_sync(state: State<'_, AppState>) -> Result<(), String> {
+    state.core.cancel_achievement_sync().await;
+    Ok(())
+}
+
+#[tauri::command]
 async fn get_gamer_statistics(
     state: State<'_, AppState>,
 ) -> Result<GamerStatisticsOverview, String> {
@@ -1044,6 +1054,9 @@ pub fn run() {
                 if let Err(err) = bg_core.sync_all_accounts("startup").await {
                     error!(error = %err, "Erro durante sincronização automática de contas no boot");
                 }
+                if let Err(err) = bg_core.sync_missing_played_achievements().await {
+                    error!(error = %err, "Erro durante sincronização automática de conquistas Steam no boot");
+                }
 
                 // Periodic automatic account synchronization every 30 minutes while running
                 let mut ticker = tokio::time::interval(std::time::Duration::from_secs(30 * 60));
@@ -1122,6 +1135,7 @@ pub fn run() {
             sync_local_achievements,
             sync_steam_game_achievements,
             sync_all_achievements,
+            cancel_achievement_sync,
             get_gamer_statistics,
             list_recent_sessions,
             get_active_session,
