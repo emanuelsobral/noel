@@ -223,6 +223,12 @@ export const nexusApi = {
   listRecentSyncRuns: (limit = 20): Promise<SyncRunView[]> =>
     invoke<SyncRunView[]>('list_recent_sync_runs', { limit }),
 
+  connectBattleNetAuto: (): Promise<SyncProviderResult> =>
+    invoke<SyncProviderResult>('connect_battlenet_auto'),
+
+  importBattleNetJson: (rawJson: string): Promise<SyncProviderResult> =>
+    invoke<SyncProviderResult>('import_battlenet_json', { rawJson }),
+
   pickExecutableFile: async (): Promise<string | null> => {
     const selected = await open({
       multiple: false,

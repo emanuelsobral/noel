@@ -300,6 +300,145 @@ impl LoopbackCallbackServer {
             return Ok(params);
         }
     }
+
+    /// Waits for a single validated `POST /battlenet-import?state=<expected_state>` form submission
+    /// carrying `payload=<urlencoded_json>` (up to 4 MB) from the isolated incognito login window.
+    pub async fn wait_for_post_payload(
+        self,
+        expected_path: &str,
+        expected_state: &str,
+        timeout: Duration,
+        cancel: CancellationToken,
+    ) -> Result<String, CoreError> {
+        const MAX_POST_BYTES: usize = 4 * 1024 * 1024;
+        let deadline = tokio::time::sleep(timeout);
+        tokio::pin!(deadline);
+
+        loop {
+            let accept_res = tokio::select! {
+                _ = cancel.cancelled() => {
+                    return Err(CoreError::Config("Importação Battle.net cancelada.".into()));
+                }
+                _ = &mut deadline => {
+                    return Err(CoreError::Config(
+                        "Tempo limite de login Battle.net esgotado.".into(),
+                    ));
+                }
+                res = self.listener.accept() => res,
+            };
+
+            let (mut stream, _addr) = accept_res.map_err(|e| {
+                CoreError::Config(format!("erro na conexão de importação local: {e}"))
+            })?;
+
+            // Read HTTP headers + full Content-Length body up to MAX_POST_BYTES
+            let mut data: Vec<u8> = Vec::with_capacity(16 * 1024);
+            let mut chunk = [0u8; 8192];
+            let mut header_end: Option<usize> = None;
+            let mut content_length: usize = 0;
+
+            loop {
+                let n = match tokio::time::timeout(Duration::from_secs(10), stream.read(&mut chunk))
+                    .await
+                {
+                    Ok(Ok(0)) => break,
+                    Ok(Ok(n)) => n,
+                    _ => break,
+                };
+                if data.len() + n > MAX_POST_BYTES {
+                    let _ = write_http_html(
+                        &mut stream,
+                        "413 Payload Too Large",
+                        "Payload excede o limite permitido.",
+                    )
+                    .await;
+                    return Err(CoreError::Config(
+                        "Payload recebido excede o limite de 4 MB.".into(),
+                    ));
+                }
+                data.extend_from_slice(&chunk[..n]);
+
+                if header_end.is_none()
+                    && let Some(pos) = data.windows(4).position(|w| w == b"\r\n\r\n")
+                {
+                    header_end = Some(pos + 4);
+                    let headers_str = String::from_utf8_lossy(&data[..pos]);
+                    for line in headers_str.lines().skip(1) {
+                        if let Some((k, v)) = line.split_once(':')
+                            && k.trim().eq_ignore_ascii_case("content-length")
+                        {
+                            content_length = v.trim().parse::<usize>().unwrap_or(0);
+                        }
+                    }
+                }
+                if let Some(h_end) = header_end
+                    && data.len() >= h_end.saturating_add(content_length)
+                {
+                    break;
+                }
+            }
+
+            let Some(h_end) = header_end else {
+                continue;
+            };
+            let header_text = String::from_utf8_lossy(&data[..h_end]);
+            let first_line = header_text.lines().next().unwrap_or_default();
+            let mut parts = first_line.split_whitespace();
+            let method = parts.next().unwrap_or_default();
+            let raw_target = parts.next().unwrap_or_default();
+
+            if method != "POST" {
+                let _ = write_http_html(
+                    &mut stream,
+                    "405 Method Not Allowed",
+                    "Método não permitido.",
+                )
+                .await;
+                continue;
+            }
+
+            let Ok(parsed_url) = Url::parse(&format!("http://127.0.0.1{raw_target}")) else {
+                let _ =
+                    write_http_html(&mut stream, "400 Bad Request", "Requisição inválida.").await;
+                continue;
+            };
+
+            if parsed_url.path() != expected_path {
+                let _ = write_http_html(&mut stream, "404 Not Found", "Rota não encontrada.").await;
+                continue;
+            }
+
+            let actual_state = parsed_url
+                .query_pairs()
+                .find_map(|(k, v)| (k == "state").then(|| v.into_owned()))
+                .unwrap_or_default();
+
+            if actual_state != expected_state {
+                let _ = write_http_html(
+                    &mut stream,
+                    "400 Bad Request",
+                    "Token de segurança inválido.",
+                )
+                .await;
+                return Err(CoreError::Config(
+                    "Parâmetro de segurança (state) inválido na importação Battle.net.".into(),
+                ));
+            }
+
+            let body_slice = &data[h_end..data.len().min(h_end.saturating_add(content_length))];
+            let payload = url::form_urlencoded::parse(body_slice)
+                .find_map(|(k, v)| (k == "payload").then(|| v.into_owned()))
+                .unwrap_or_else(|| String::from_utf8_lossy(body_slice).to_string());
+
+            let _ = write_http_html(
+                &mut stream,
+                "200 OK",
+                "Biblioteca Battle.net recebida com sucesso! Esta janela será fechada automaticamente.",
+            )
+            .await;
+            return Ok(payload);
+        }
+    }
 }
 
 async fn write_http_html(

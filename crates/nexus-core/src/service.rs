@@ -563,6 +563,96 @@ impl NexusCore {
     pub async fn list_recent_sync_runs(&self, limit: i64) -> Result<Vec<SyncRunView>, CoreError> {
         self.sync_manager.list_recent_sync_runs(limit).await
     }
+
+    /// Imports Battle.net owned games parsed from Blizzard's `account.battle.net/api/games-and-subs`
+    /// JSON payload (either captured automatically after isolated incognito login or pasted by user).
+    pub async fn import_battlenet_games_json(
+        &self,
+        raw_json: &str,
+    ) -> Result<SyncProviderResult, CoreError> {
+        let started = std::time::Instant::now();
+        let games = crate::battlenet_import::parse_battlenet_games_and_subs_json(raw_json)?;
+        let existing_ids = self.db.list_external_ids_for_provider("battlenet").await?;
+
+        let run_id = Uuid::new_v4();
+        let _ = self
+            .db
+            .start_sync_run(run_id, "battlenet", None, "battlenet_account_import")
+            .await;
+
+        let mut added = 0usize;
+        let mut updated = 0usize;
+        for item in &games {
+            let is_new = !existing_ids.contains(&item.external_id);
+            if self.db.upsert_discovered_installation(item).await.is_ok() {
+                if is_new {
+                    added += 1;
+                } else {
+                    updated += 1;
+                }
+            }
+        }
+
+        // Record account connected status (zero cookies/tokens stored in SQLite or disk!)
+        let _ = self
+            .db
+            .upsert_account(&nexus_domain::UpsertAccountRecord {
+                provider_id: "battlenet".into(),
+                external_account_id: "battlenet-account".into(),
+                display_name: "Conta Battle.net".into(),
+                avatar_url: None,
+                auth_method: nexus_domain::AuthMethod::OpenId,
+                credential_ref: "ephemeral_no_secret".into(),
+                status: nexus_domain::AccountConnectionStatus::Connected,
+                scopes: vec!["games_and_subs:import".into()],
+                expires_at: None,
+            })
+            .await;
+        let _ = self
+            .db
+            .update_account_status(
+                "battlenet",
+                nexus_domain::AccountConnectionStatus::Connected,
+                None,
+                true,
+            )
+            .await;
+        let _ = self.db.mark_provider_synced("battlenet", None).await;
+
+        // Auto-populate missing covers from SteamGridDB asynchronously if configured
+        let art = self.artwork.clone();
+        tokio::spawn(async move {
+            let cancel = CancellationToken::new();
+            let _ = art
+                .auto_fill_provider_missing_artwork("battlenet", &cancel)
+                .await;
+        });
+
+        let result = SyncProviderResult {
+            provider_id: "battlenet".into(),
+            status: nexus_domain::SyncRunStatus::Completed,
+            items_synced: added + updated,
+            items_added: added,
+            items_updated: updated,
+            attempts: 1,
+            duration_ms: started.elapsed().as_millis() as u64,
+            warning: (added + updated == 0).then(|| {
+                "Nenhum jogo adquirido foi encontrado no JSON retornado pela Battle.net.".into()
+            }),
+            error: None,
+        };
+        let _ = self.db.finish_sync_run(run_id, &result).await;
+        self.events.emit_sync_completed(SyncSummary {
+            run_id: run_id.to_string(),
+            status: result.status,
+            total_synced: result.items_synced,
+            total_added: result.items_added,
+            duration_ms: result.duration_ms,
+            providers: vec![result.clone()],
+        });
+
+        Ok(result)
+    }
 }
 
 fn compute_dir_size_safe(path: &std::path::Path, depth: u8) -> u64 {

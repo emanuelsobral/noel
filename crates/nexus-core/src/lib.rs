@@ -1,5 +1,6 @@
 pub mod artwork;
 pub mod auth;
+pub mod battlenet_import;
 pub mod discovery;
 pub mod error;
 pub mod events;

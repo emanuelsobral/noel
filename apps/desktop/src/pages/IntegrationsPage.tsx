@@ -84,6 +84,8 @@ export function IntegrationsPage() {
   const [gogCodeOpen, setGogCodeOpen] = useState(false);
   const [gogAuthUrl, setGogAuthUrl] = useState<string | null>(null);
   const [gogCodeDraft, setGogCodeDraft] = useState('');
+  const [bnetManualOpen, setBnetManualOpen] = useState(false);
+  const [bnetJsonDraft, setBnetJsonDraft] = useState('');
 
   const invalidateAll = () => {
     void queryClient.invalidateQueries({ queryKey: ['providers'] });
@@ -225,10 +227,52 @@ export function IntegrationsPage() {
     },
   });
 
+  const connectBattleNetMutation = useMutation({
+    mutationFn: () => nexusApi.connectBattleNetAuto(),
+    onSuccess: (res) => {
+      setFeedback({
+        kind: res.error ? 'err' : 'ok',
+        text:
+          res.error ??
+          res.warning ??
+          `Battle.net importado automaticamente: ${res.items_synced} jogos encontrados (${res.items_added} novos). Capas serão preenchidas em segundo plano.`,
+      });
+      invalidateAll();
+    },
+    onError: (err) => {
+      setFeedback({ kind: 'err', text: err instanceof Error ? err.message : String(err) });
+    },
+  });
+
+  const importBattleNetJsonMutation = useMutation({
+    mutationFn: (rawJson: string) => nexusApi.importBattleNetJson(rawJson),
+    onSuccess: (res) => {
+      setBnetJsonDraft('');
+      setBnetManualOpen(false);
+      setFeedback({
+        kind: res.error ? 'err' : 'ok',
+        text:
+          res.error ??
+          res.warning ??
+          `Battle.net importado: ${res.items_synced} jogos encontrados (${res.items_added} novos).`,
+      });
+      invalidateAll();
+    },
+    onError: (err) => {
+      setFeedback({ kind: 'err', text: err instanceof Error ? err.message : String(err) });
+    },
+  });
+
   const handleSubmitGogCode = (e: FormEvent) => {
     e.preventDefault();
     if (!gogCodeDraft.trim()) return;
     completeGogMutation.mutate(gogCodeDraft.trim());
+  };
+
+  const handleSubmitBnetJson = (e: FormEvent) => {
+    e.preventDefault();
+    if (!bnetJsonDraft.trim()) return;
+    importBattleNetJsonMutation.mutate(bnetJsonDraft.trim());
   };
 
   const providers = providersQuery.data ?? [];
@@ -239,6 +283,7 @@ export function IntegrationsPage() {
 
   const steamAccount = accounts.find((a) => a.provider_id === 'steam');
   const gogAccount = accounts.find((a) => a.provider_id === 'gog');
+  const bnetAccount = accounts.find((a) => a.provider_id === 'battlenet');
   const steamWebConfigured = Boolean(steamWebQuery.data?.configured);
 
   return (
@@ -544,6 +589,110 @@ export function IntegrationsPage() {
                   </button>
                 </>
               )}
+            </div>
+          </article>
+
+          {/* Battle.net Isolated Incognito Login + Automatic JSON Import Card */}
+          <article className="rounded-xl border border-[#232B3D] bg-[#11151E] p-5 lg:col-span-2">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-semibold text-[#EEF2FA]">
+                  Battle.net (Importação automática após login isolado)
+                </h3>
+                <p className="mt-0.5 text-xs text-[#94A0B8]">
+                  Abre uma janela isolada e anônima (sem IPC e sem salvar cookies) direto em{' '}
+                  <span className="font-mono text-[#CBD5E8]">account.battle.net/games</span>. Assim
+                  que você concluir o login/MFA da Blizzard, o NEXUS importa automaticamente sua
+                  biblioteca completa de jogos adquiridos e fecha a janela.
+                </p>
+              </div>
+              {bnetAccount ? (
+                <span className="shrink-0 rounded border border-[#2FD187]/40 bg-[#2FD187]/15 px-2 py-0.5 text-[11px] font-medium text-[#2FD187]">
+                  Sincronizada
+                </span>
+              ) : (
+                <span className="shrink-0 rounded border border-[#232B3D] bg-[#0D1017] px-2 py-0.5 text-[11px] text-[#94A0B8]">
+                  Apenas instalados
+                </span>
+              )}
+            </div>
+
+            {bnetAccount && (
+              <p className="mt-2 text-[11px] text-[#6E7C99]">
+                Última importação Battle.net: {formatDateTimePtBr(bnetAccount.last_synced_at)} ·
+                Nenhum cookie ou senha é persistido pelo NEXUS.
+              </p>
+            )}
+
+            {bnetManualOpen && (
+              <form
+                onSubmit={handleSubmitBnetJson}
+                className="mt-3 space-y-2 rounded-lg border border-[#4C82FF]/35 bg-[#0D1017] p-3"
+              >
+                <label className="block text-[11px] font-medium text-[#CFE0FF]">
+                  Alternativa manual: cole o JSON copiado de{' '}
+                  <span className="font-mono">https://account.battle.net/api/games-and-subs</span>
+                  <textarea
+                    rows={4}
+                    value={bnetJsonDraft}
+                    onChange={(e) => setBnetJsonDraft(e.target.value)}
+                    placeholder='{"gameAccounts":[...],"classicGames":[...]}'
+                    className="mt-1.5 w-full rounded-md border border-[#232B3D] bg-[#11151E] px-2.5 py-1.5 font-mono text-xs text-[#EEF2FA] placeholder:text-[#5B6780] focus:border-[#4C82FF] focus:outline-none"
+                  />
+                </label>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="submit"
+                    disabled={importBattleNetJsonMutation.isPending || !bnetJsonDraft.trim()}
+                    className="rounded-md bg-[#4C82FF] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
+                  >
+                    {importBattleNetJsonMutation.isPending ? 'Importando...' : 'Importar JSON'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void nexusApi.openExternalUrl(
+                        'https://account.battle.net/api/games-and-subs',
+                      );
+                    }}
+                    className="rounded-md border border-[#232B3D] bg-[#181E2B] px-2.5 py-1.5 text-xs text-[#EEF2FA] hover:border-[#3A4868]"
+                  >
+                    Abrir URL no navegador padrão
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBnetManualOpen(false);
+                      setBnetJsonDraft('');
+                    }}
+                    className="rounded-md border border-[#232B3D] px-2.5 py-1.5 text-xs text-[#94A0B8] hover:text-[#EEF2FA]"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              </form>
+            )}
+
+            <div className="mt-4 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={connectBattleNetMutation.isPending}
+                onClick={() => connectBattleNetMutation.mutate()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#4C82FF] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
+              >
+                <CloudDownload className="h-3.5 w-3.5" />
+                {connectBattleNetMutation.isPending
+                  ? 'Aguardando login na janela Battle.net...'
+                  : 'Conectar e importar Battle.net (automático)'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setBnetManualOpen((v) => !v)}
+                className="rounded-lg border border-[#232B3D] bg-[#181E2B] px-3 py-1.5 text-xs font-medium text-[#EEF2FA] hover:border-[#3A4868]"
+              >
+                {bnetManualOpen ? 'Ocultar modo manual' : 'Ou colar JSON manualmente'}
+              </button>
             </div>
           </article>
         </div>

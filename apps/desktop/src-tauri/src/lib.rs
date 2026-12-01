@@ -1,6 +1,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use nexus_core::auth::{LoopbackCallbackServer, generate_pkce_session};
 use nexus_core::events::{DiscoveryProgressEvent, EventSink};
 use nexus_core::logging::init_logging;
 use nexus_core::{NexusCore, NexusPaths};
@@ -640,6 +641,114 @@ async fn list_recent_sync_runs(
         .map_err(|e| e.to_string())
 }
 
+/// Opens an isolated, incognito secondary window (ZERO Tauri IPC capabilities, ZERO persistent
+/// cookies) at `https://account.battle.net/games`. Right after the user finishes logging in on
+/// Blizzard's real HTTPS site (with MFA/Authenticator), automatically fetches the same-origin
+/// `/api/games-and-subs` JSON, posts it to our one-shot loopback receiver (`127.0.0.1:<port>`
+/// with CSPRNG `state`), closes the incognito window, and imports all owned Battle.net games.
+#[tauri::command]
+async fn connect_battlenet_auto(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<SyncProviderResult, String> {
+    // Close any lingering previous isolated login window
+    if let Some(prev) = app.get_webview_window("battlenet-sync") {
+        let _ = prev.close();
+    }
+
+    let server = LoopbackCallbackServer::bind()
+        .await
+        .map_err(|e| e.to_string())?;
+    let port = server.port();
+    let nonce = generate_pkce_session().state;
+    let cancel = tokio_util::sync::CancellationToken::new();
+
+    let post_url = format!("http://127.0.0.1:{port}/battlenet-import?state={nonce}");
+    let inject_script = format!(
+        r#"(async () => {{
+            try {{
+                if (window.__nexusBnetSent) return;
+                const resp = await fetch('https://account.battle.net/api/games-and-subs', {{ credentials: 'include' }});
+                if (!resp.ok) return;
+                const txt = await resp.text();
+                if (!txt || (!txt.includes('gameAccounts') && !txt.includes('classicGames'))) return;
+                window.__nexusBnetSent = true;
+                const form = document.createElement('form');
+                form.method = 'POST';
+                form.action = '{post_url}';
+                const inp = document.createElement('input');
+                inp.type = 'hidden';
+                inp.name = 'payload';
+                inp.value = txt;
+                form.appendChild(inp);
+                document.body.appendChild(form);
+                form.submit();
+            }} catch (_) {{}}
+        }})();"#
+    );
+
+    let target_url = tauri::Url::parse("https://account.battle.net/games")
+        .map_err(|e| format!("URL Battle.net inválida: {e}"))?;
+
+    let win = tauri::WebviewWindowBuilder::new(
+        &app,
+        "battlenet-sync",
+        tauri::WebviewUrl::External(target_url),
+    )
+    .title("Conectar Battle.net (Anônimo e Isolado) — NEXUS")
+    .inner_size(980.0, 760.0)
+    .incognito(true)
+    .on_page_load(move |window, payload| {
+        if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished)
+            && payload.url().host_str() == Some("account.battle.net")
+            && payload.url().path().starts_with("/games")
+        {
+            let _ = window.eval(&inject_script);
+        }
+    })
+    .build()
+    .map_err(|e| format!("falha ao abrir janela isolada Battle.net: {e}"))?;
+
+    let cancel_on_close = cancel.clone();
+    win.on_window_event(move |event| {
+        if matches!(event, tauri::WindowEvent::Destroyed) {
+            cancel_on_close.cancel();
+        }
+    });
+
+    let payload_res = server
+        .wait_for_post_payload(
+            "/battlenet-import",
+            &nonce,
+            std::time::Duration::from_secs(300),
+            cancel,
+        )
+        .await;
+
+    if let Some(open_win) = app.get_webview_window("battlenet-sync") {
+        let _ = open_win.close();
+    }
+
+    let raw_json = payload_res.map_err(|e| e.to_string())?;
+    state
+        .core
+        .import_battlenet_games_json(&raw_json)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn import_battlenet_json(
+    state: State<'_, AppState>,
+    raw_json: String,
+) -> Result<SyncProviderResult, String> {
+    state
+        .core
+        .import_battlenet_games_json(&raw_json)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 async fn get_app_diagnostics(state: State<'_, AppState>) -> Result<DiagnosticsSnapshot, String> {
     let all_games = state
@@ -902,6 +1011,8 @@ pub fn run() {
             sync_all_accounts,
             cancel_sync,
             list_recent_sync_runs,
+            connect_battlenet_auto,
+            import_battlenet_json,
             get_app_diagnostics,
         ]);
 
