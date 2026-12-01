@@ -61,6 +61,44 @@ struct LauncherInstalledEntry {
     app_version: Option<String>,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CatCacheCategory {
+    path: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CatCacheReleaseInfo {
+    app_id: Option<String>,
+    #[serde(default)]
+    platform: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CatCacheKeyImage {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    url: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CatCacheItem {
+    id: Option<String>,
+    namespace: Option<String>,
+    title: Option<String>,
+    description: Option<String>,
+    developer: Option<String>,
+    #[serde(default)]
+    categories: Vec<CatCacheCategory>,
+    #[serde(default)]
+    release_info: Vec<CatCacheReleaseInfo>,
+    #[serde(default)]
+    key_images: Vec<CatCacheKeyImage>,
+}
+
 #[derive(Debug, Default)]
 pub struct EpicProvider {
     override_snapshot: Option<EpicEnvironmentSnapshot>,
@@ -366,6 +404,234 @@ impl EpicProvider {
         }))
     }
 
+    fn resolve_catcache_path(
+        snap: &EpicEnvironmentSnapshot,
+        allow_env_fallback: bool,
+    ) -> Option<PathBuf> {
+        for base in [&snap.hklm_64_app_data_path, &snap.hklm_32_app_data_path]
+            .into_iter()
+            .flatten()
+        {
+            let cand = base.join("Catalog").join("catcache.bin");
+            if cand.is_file() {
+                return Some(cand);
+            }
+        }
+        if allow_env_fallback && let Ok(program_data) = std::env::var("ProgramData") {
+            let cand = PathBuf::from(program_data)
+                .join("Epic")
+                .join("EpicGamesLauncher")
+                .join("Data")
+                .join("Catalog")
+                .join("catcache.bin");
+            if cand.is_file() {
+                return Some(cand);
+            }
+        }
+        None
+    }
+
+    fn decode_base64(input: &str) -> Option<Vec<u8>> {
+        fn val(b: u8) -> Option<u8> {
+            match b {
+                b'A'..=b'Z' => Some(b - b'A'),
+                b'a'..=b'z' => Some(b - b'a' + 26),
+                b'0'..=b'9' => Some(b - b'0' + 52),
+                b'+' => Some(62),
+                b'/' => Some(63),
+                _ => None,
+            }
+        }
+        let bytes: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+        if !bytes.len().is_multiple_of(4) {
+            return None;
+        }
+        let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
+        for chunk in bytes.as_chunks::<4>().0 {
+            let a = val(chunk[0])?;
+            let b = val(chunk[1])?;
+            out.push((a << 2) | (b >> 4));
+            if chunk[2] != b'=' {
+                let c = val(chunk[2])?;
+                out.push((b << 4) | (c >> 2));
+                if chunk[3] != b'=' {
+                    let d = val(chunk[3])?;
+                    out.push((c << 6) | d);
+                }
+            }
+        }
+        Some(out)
+    }
+
+    /// Parses Epic Games Launcher's local `catcache.bin` (Base64-encoded JSON catalog synced by
+    /// the Epic client) to discover owned-uninstalled base games without touching credentials.
+    fn parse_catcache_bin(
+        catcache_path: &Path,
+        already_seen: &mut HashSet<String>,
+    ) -> Vec<DiscoveredInstallation> {
+        let Ok(raw_text) = std::fs::read_to_string(catcache_path) else {
+            return Vec::new();
+        };
+        let trimmed = raw_text.trim();
+        let json_bytes = if trimmed.starts_with('[') {
+            trimmed.as_bytes().to_vec()
+        } else {
+            let Some(decoded) = Self::decode_base64(trimmed) else {
+                warn!(path = %catcache_path.display(), "Falha ao decodificar Base64 do catcache.bin da Epic");
+                return Vec::new();
+            };
+            decoded
+        };
+
+        let items = match serde_json::from_slice::<Vec<CatCacheItem>>(&json_bytes) {
+            Ok(v) => v,
+            Err(err) => {
+                warn!(path = %catcache_path.display(), error = %err, "Falha ao analisar JSON do catcache.bin da Epic");
+                return Vec::new();
+            }
+        };
+
+        let mut owned = Vec::new();
+        for item in items {
+            let cats: Vec<&str> = item
+                .categories
+                .iter()
+                .filter_map(|c| c.path.as_deref())
+                .collect();
+
+            let is_game = cats.iter().any(|c| c.eq_ignore_ascii_case("games"));
+            let is_excluded = cats.iter().any(|c| {
+                c.eq_ignore_ascii_case("addons")
+                    || c.eq_ignore_ascii_case("engines")
+                    || c.eq_ignore_ascii_case("software")
+                    || c.eq_ignore_ascii_case("plugins")
+            });
+            if !is_game || is_excluded {
+                continue;
+            }
+
+            let app_id = item
+                .release_info
+                .iter()
+                .find(|r| {
+                    r.app_id.as_deref().is_some_and(|a| !a.trim().is_empty())
+                        && (r.platform.is_empty()
+                            || r.platform.iter().any(|p| p.eq_ignore_ascii_case("Windows")))
+                })
+                .or_else(|| {
+                    item.release_info
+                        .iter()
+                        .find(|r| r.app_id.as_deref().is_some_and(|a| !a.trim().is_empty()))
+                })
+                .and_then(|r| r.app_id.as_deref())
+                .map(str::trim);
+
+            let Some(app_name) = app_id else {
+                continue;
+            };
+            if !already_seen.insert(app_name.to_string()) {
+                continue;
+            }
+
+            let Some(title) = item
+                .title
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+            else {
+                continue;
+            };
+
+            let ns = item.namespace.as_deref().unwrap_or_default().trim();
+            let item_id = item.id.as_deref().unwrap_or_default().trim();
+            let raw_uri = if !ns.is_empty() && !item_id.is_empty() {
+                format!(
+                    "com.epicgames.launcher://apps/{ns}%3A{item_id}%3A{app_name}?action=install"
+                )
+            } else {
+                format!("com.epicgames.launcher://apps/{app_name}?action=install")
+            };
+            let Ok(uri) = validate_launcher_uri(&raw_uri) else {
+                continue;
+            };
+
+            let cover_url = item
+                .key_images
+                .iter()
+                .find(|img| {
+                    img.kind
+                        .as_deref()
+                        .is_some_and(|k| k.eq_ignore_ascii_case("DieselGameBoxTall"))
+                })
+                .and_then(|img| img.url.clone());
+            let banner_url = item
+                .key_images
+                .iter()
+                .find(|img| {
+                    img.kind
+                        .as_deref()
+                        .is_some_and(|k| k.eq_ignore_ascii_case("DieselGameBox"))
+                })
+                .and_then(|img| img.url.clone());
+
+            let description = item
+                .description
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let developer = item
+                .developer
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+
+            owned.push(DiscoveredInstallation {
+                provider_id: "epic".into(),
+                external_id: app_name.to_string(),
+                title,
+                game_kind: GameKind::LauncherDependent,
+                commercial_origin: Some("epic".into()),
+                entitlement_type: EntitlementType::OwnedPermanent,
+                install_path: String::new(),
+                volume_root: None,
+                size_bytes: None,
+                install_state: InstallState::Uninstalled,
+                discovery_source: "epic:catcache.bin".into(),
+                cover_local_path: None,
+                banner_local_path: None,
+                icon_local_path: None,
+                description,
+                developer,
+                publisher: None,
+                release_date: None,
+                genres: vec![],
+                playtime_seconds: None,
+                cross_platform_aliases: vec![],
+                last_played_at: None,
+                launch_target: DiscoveredLaunchTarget {
+                    target_kind: LaunchTargetKind::ProtocolUri,
+                    target_value: uri,
+                    working_dir: None,
+                    allowed_args: vec![],
+                    monitor_process_name: None,
+                },
+                source_metadata_json: serde_json::json!({
+                    "epic_app_name": app_name,
+                    "catalog_namespace": ns,
+                    "catalog_item_id": item_id,
+                    "epic_cover_url": cover_url,
+                    "epic_banner_url": banner_url,
+                })
+                .to_string(),
+            });
+        }
+
+        owned
+    }
+
     fn parse_launcher_installed_dat(
         dat_path: &Path,
         already_seen: &mut HashSet<String>,
@@ -500,9 +766,9 @@ impl GameProvider for EpicProvider {
                 },
                 ProviderCapability {
                     key: CapabilityKey::FetchOwnedLibrary,
-                    status: CapabilityStatus::Unsupported,
+                    status: CapabilityStatus::Supported,
                     notes: Some(
-                        "Biblioteca não instalada da Epic requer API privada não oficial (não suportada sem contrato estável)".into(),
+                        "Leitura offline do catálogo local catcache.bin sincronizado pelo Epic Games Launcher (sem captura de tokens)".into(),
                     ),
                 },
             ],
@@ -573,6 +839,12 @@ impl GameProvider for EpicProvider {
 
         if let Some(ref dat_path) = snap.launcher_installed_dat_path {
             discovered.extend(Self::parse_launcher_installed_dat(dat_path, &mut seen_apps));
+        }
+
+        if let Some(catcache_path) =
+            Self::resolve_catcache_path(&snap, self.override_snapshot.is_none())
+        {
+            discovered.extend(Self::parse_catcache_bin(&catcache_path, &mut seen_apps));
         }
 
         Ok(OperationOutcome::Supported(discovered))
@@ -694,6 +966,65 @@ mod tests {
                 .target_value
                 .starts_with("com.epicgames.launcher://apps/6a8dfa6e441e4f2f9048a98776c6077d%3A2385966a381140848a0d55e185b35761%3A076207fa2b5c4803a636af606c3c28b7?action=launch")
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn parses_epic_catcache_owned_games_and_filters_addons_and_engines()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TempDir::new()?;
+        let data_dir = dir.path().join("EpicData");
+        let catalog_dir = data_dir.join("Catalog");
+        std::fs::create_dir_all(&catalog_dir)?;
+
+        let json = r#"[
+            {
+                "id": "26f79209063d435d8988647a5e2e14c2",
+                "namespace": "5c0d568c71174cff8026db2606771d96",
+                "title": "Into The Breach",
+                "developer": "Subset Games",
+                "categories": [{"path": "games"}, {"path": "applications"}],
+                "releaseInfo": [{"appId": "Blobfish", "platform": ["Windows"]}],
+                "keyImages": [
+                    {"type": "DieselGameBoxTall", "url": "https://cdn1.epicgames.com/item/tall.jpg"},
+                    {"type": "DieselGameBox", "url": "https://cdn1.epicgames.com/item/wide.jpg"}
+                ]
+            },
+            {
+                "id": "dlc-1",
+                "namespace": "ns-dlc",
+                "title": "Some DLC",
+                "categories": [{"path": "games"}, {"path": "addons"}],
+                "releaseInfo": [{"appId": "DlcApp", "platform": ["Windows"]}]
+            },
+            {
+                "id": "ue5",
+                "namespace": "ue",
+                "title": "Unreal Engine 5",
+                "categories": [{"path": "engines"}],
+                "releaseInfo": [{"appId": "UE_5.4", "platform": ["Windows"]}]
+            }
+        ]"#;
+        std::fs::write(catalog_dir.join("catcache.bin"), json)?;
+
+        let provider = EpicProvider::with_snapshot_for_tests(EpicEnvironmentSnapshot {
+            hklm_64_app_data_path: Some(data_dir),
+            ..Default::default()
+        });
+
+        let ctx = DiscoveryContext::new(CancellationToken::new());
+        let OperationOutcome::Supported(items) = provider.discover_installations(&ctx).await?
+        else {
+            return Err("Epic discovery returned Unsupported".into());
+        };
+
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].external_id, "Blobfish");
+        assert_eq!(items[0].title, "Into The Breach");
+        assert_eq!(items[0].install_state, InstallState::Uninstalled);
+        assert_eq!(items[0].developer.as_deref(), Some("Subset Games"));
+        assert!(items[0].source_metadata_json.contains("tall.jpg"));
+        assert!(items[0].source_metadata_json.contains("wide.jpg"));
         Ok(())
     }
 }

@@ -220,6 +220,37 @@ pub fn validate_amazon_artwork_url(raw: &str) -> Result<String, DomainError> {
     Ok(parsed.to_string())
 }
 
+/// Validates an official Epic Games CDN artwork URL (`cdn1.epicgames.com`, `*.epicgames.com`, `*.unrealengine.com`).
+pub fn validate_epic_artwork_url(raw: &str) -> Result<String, DomainError> {
+    let trimmed = raw.trim();
+    if trimmed.chars().any(|c| c.is_control()) {
+        return Err(DomainError::Validation(
+            "URL de arte Epic contém caracteres de controle inválidos".into(),
+        ));
+    }
+    let parsed = Url::parse(trimmed)
+        .map_err(|e| DomainError::Validation(format!("URL de arte Epic malformada: {e}")))?;
+    if parsed.scheme() != "https" {
+        return Err(DomainError::DisallowedUriScheme(
+            parsed.scheme().to_string(),
+        ));
+    }
+    let host = parsed
+        .host_str()
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    let allowed = host == "cdn1.epicgames.com"
+        || host == "cdn2.unrealengine.com"
+        || host.ends_with(".epicgames.com")
+        || host.ends_with(".unrealengine.com");
+    if !allowed {
+        return Err(DomainError::Validation(format!(
+            "host remoto não autorizado para arte Epic: {host}"
+        )));
+    }
+    Ok(parsed.to_string())
+}
+
 /// Maximum allowed size in bytes for downloaded or user-uploaded artwork (including animated WebM/APNG).
 pub const MAX_ARTWORK_BYTES: usize = 100 * 1024 * 1024;
 

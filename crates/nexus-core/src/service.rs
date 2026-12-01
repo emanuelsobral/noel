@@ -110,6 +110,12 @@ impl NexusCore {
                     let _ = art.auto_fill_amazon_official_covers().await;
                 });
             }
+            if provider_filter.is_none() || provider_filter == Some("epic") {
+                let art = self.artwork.clone();
+                tokio::spawn(async move {
+                    let _ = art.auto_fill_epic_official_covers().await;
+                });
+            }
         }
 
         let mut slot = self.active_discovery_cancel.lock().await;
