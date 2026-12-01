@@ -146,10 +146,14 @@ export function GameGrid({
                 </button>
 
                 <div className="flex shrink-0 items-center gap-5 text-xs text-[#94A0B8]">
-                  <span className="w-28 truncate">
+                  <span className="w-40 truncate">
                     {game.provider_ids.length > 1
                       ? `${providerDisplayName(game.primary_provider_id)} +${game.provider_ids.length - 1}`
-                      : providerDisplayName(game.primary_provider_id)}
+                      : game.primary_provider_id === 'classics' && game.system_name
+                        ? game.emulator_name
+                          ? `${game.system_name} · ${game.emulator_name}`
+                          : game.system_name
+                        : providerDisplayName(game.primary_provider_id)}
                   </span>
                   <span className="hidden w-28 truncate md:inline">
                     {BACKLOG_LABELS[game.backlog_status]}
@@ -383,7 +387,11 @@ export function GameGrid({
                           <span className="truncate">
                             {game.provider_ids.length > 1
                               ? `${providerDisplayName(game.primary_provider_id)} +${game.provider_ids.length - 1}`
-                              : providerDisplayName(game.primary_provider_id)}
+                              : game.primary_provider_id === 'classics' && game.system_name
+                                ? game.emulator_name
+                                  ? `${game.system_name} · ${game.emulator_name}`
+                                  : game.system_name
+                                : providerDisplayName(game.primary_provider_id)}
                           </span>
                           {game.size_bytes != null && game.size_bytes > 0 && (
                             <span className="tabular-nums text-[#6E7C99]">

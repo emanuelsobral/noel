@@ -217,6 +217,12 @@ pub struct GameCardSummary {
     pub last_played_at: Option<DateTime<Utc>>,
     #[serde(default)]
     pub is_former_subscription: bool,
+    #[serde(default)]
+    pub system_name: Option<String>,
+    #[serde(default)]
+    pub emulator_id: Option<String>,
+    #[serde(default)]
+    pub emulator_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

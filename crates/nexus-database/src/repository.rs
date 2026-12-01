@@ -1871,7 +1871,9 @@ impl NexusDatabase {
                         AND SUM(CASE WHEN pg.entitlement_type != 'former_subscription' THEN 1 ELSE 0 END) = 0
                     THEN 1
                     ELSE 0
-                END AS is_former_subscription
+                END AS is_former_subscription,
+                MAX(pg.commercial_origin) AS commercial_origin,
+                MAX(pg.source_metadata_json) AS source_metadata_json
             FROM games g
             LEFT JOIN provider_games pg ON pg.game_id = g.id
             LEFT JOIN installations i ON i.provider_game_id = pg.id
@@ -2054,6 +2056,21 @@ impl NexusDatabase {
             .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
             .map(|dt| dt.with_timezone(&Utc));
 
+        let commercial_origin: Option<String> = row
+            .try_get::<Option<String>, _>("commercial_origin")
+            .ok()
+            .flatten()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let source_meta_raw: Option<String> = row
+            .try_get::<Option<String>, _>("source_metadata_json")
+            .ok()
+            .flatten();
+        let (system_name, emulator_id, emulator_name) = extract_card_platform_metadata(
+            source_meta_raw.as_deref(),
+            commercial_origin.as_deref(),
+        );
+
         Ok(GameCardSummary {
             id: Uuid::parse_str(&id_str)?,
             canonical_title: row.try_get("canonical_title")?,
@@ -2076,6 +2093,9 @@ impl NexusDatabase {
             total_playtime_seconds: row.try_get("total_playtime_seconds")?,
             last_played_at,
             is_former_subscription: row.try_get::<i64, _>("is_former_subscription")? != 0,
+            system_name,
+            emulator_id,
+            emulator_name,
         })
     }
 
@@ -2166,7 +2186,9 @@ impl NexusDatabase {
                         AND SUM(CASE WHEN pg.entitlement_type != 'former_subscription' THEN 1 ELSE 0 END) = 0
                     THEN 1
                     ELSE 0
-                END AS is_former_subscription
+                END AS is_former_subscription,
+                MAX(pg.commercial_origin) AS commercial_origin,
+                MAX(pg.source_metadata_json) AS source_metadata_json
             FROM games g
             LEFT JOIN provider_games pg ON pg.game_id = g.id
             LEFT JOIN installations i ON i.provider_game_id = pg.id
@@ -4868,6 +4890,77 @@ fn build_fts_prefix_query(input: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join(" AND ")
+}
+
+fn extract_card_platform_metadata(
+    source_meta_raw: Option<&str>,
+    commercial_origin: Option<&str>,
+) -> (Option<String>, Option<String>, Option<String>) {
+    let mut system_name: Option<String> = None;
+    let mut emulator_id: Option<String> = None;
+    let mut emulator_name: Option<String> = None;
+
+    if let Some(raw) = source_meta_raw
+        && let Ok(val) = serde_json::from_str::<serde_json::Value>(raw)
+    {
+        let get_str = |key: &str| -> Option<String> {
+            val.get(key)
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        };
+
+        system_name = get_str("system_name").or_else(|| get_str("source_platform"));
+        emulator_id = get_str("emulator_id");
+        emulator_name = get_str("emulator_name");
+
+        if emulator_name.is_none()
+            && let Some(emu_label) = get_str("emulator")
+        {
+            let lower = emu_label.to_ascii_lowercase();
+            emulator_id = Some(lower.clone());
+            emulator_name = Some(emu_label);
+            if system_name.is_none() {
+                system_name = match lower.as_str() {
+                    "shadps4" => Some("PlayStation 4".into()),
+                    "rpcs3" => Some("PlayStation 3".into()),
+                    "pcsx2" => Some("PlayStation 2".into()),
+                    "duckstation" => Some("PlayStation 1".into()),
+                    "ppsspp" => Some("PSP".into()),
+                    _ => None,
+                };
+            }
+        }
+    }
+
+    if system_name.is_none()
+        && let Some(origin) = commercial_origin
+    {
+        let lower = origin.to_ascii_lowercase();
+        let is_storefront_slug = matches!(
+            lower.as_str(),
+            "steam"
+                | "epic"
+                | "gog"
+                | "xbox"
+                | "ea"
+                | "ubisoft"
+                | "battlenet"
+                | "amazon"
+                | "rockstar"
+                | "hydra"
+                | "manual"
+                | "hytale"
+                | "horizon"
+                | "gamewave"
+        );
+        if !is_storefront_slug {
+            system_name = Some(origin.to_string());
+        }
+    }
+
+    (system_name, emulator_id, emulator_name)
 }
 
 #[cfg(test)]

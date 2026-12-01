@@ -241,6 +241,9 @@ export interface GameCardSummary {
   total_playtime_seconds: number;
   last_played_at: string | null;
   is_former_subscription?: boolean;
+  system_name?: string | null;
+  emulator_id?: string | null;
+  emulator_name?: string | null;
 }
 
 export interface ProviderGameView {
