@@ -174,6 +174,218 @@ function HytaleDetailsCard({ meta }: { meta: HytaleMetadata }) {
   );
 }
 
+interface HorizonMetadata {
+  version?: string;
+  channel?: string;
+  minecraft_dir?: string;
+  installed_versions?: string[];
+  saves_count?: number;
+  save_names?: string[];
+  saves_size_bytes?: number;
+  mods_count?: number;
+  mod_names?: string[];
+  mods_size_bytes?: number;
+  resourcepacks_count?: number;
+  resourcepack_names?: string[];
+  resourcepacks_size_bytes?: number;
+  shaderpacks_count?: number;
+  shaderpack_names?: string[];
+  shaderpacks_size_bytes?: number;
+}
+
+function HorizonDetailsCard({ meta }: { meta: HorizonMetadata }) {
+  const [packSearch, setPackSearch] = useState('');
+  const [showAllPacks, setShowAllPacks] = useState(false);
+
+  const saves = meta.save_names ?? [];
+  const mods = meta.mod_names ?? [];
+  const resourcepacks = meta.resourcepack_names ?? [];
+  const shaderpacks = meta.shaderpack_names ?? [];
+
+  const filteredPacks = useMemo(() => {
+    const q = packSearch.trim().toLowerCase();
+    if (!q) return resourcepacks;
+    return resourcepacks.filter((p) => p.toLowerCase().includes(q));
+  }, [resourcepacks, packSearch]);
+
+  const visiblePacks =
+    showAllPacks || packSearch.trim() ? filteredPacks : filteredPacks.slice(0, 10);
+
+  return (
+    <div className="rounded-xl border border-[#232B3D] bg-[#11151E] p-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className="text-sm font-semibold text-[#EEF2FA]">
+            Mundos, Mods e Pacotes do Horizon (Minecraft)
+          </h2>
+          {meta.channel && (
+            <span className="rounded border border-[#4C82FF]/40 bg-[#4C82FF]/10 px-2 py-0.5 text-[10px] font-medium text-[#CFE0FF]">
+              Canal {meta.channel}
+            </span>
+          )}
+          {meta.version && (
+            <span className="rounded border border-[#232B3D] bg-[#0D1017] px-2 py-0.5 font-mono text-[10px] text-[#94A0B8]">
+              {meta.version}
+            </span>
+          )}
+        </div>
+        <span className="text-[11px] text-[#6E7C99]">Leitura somente leitura</span>
+      </div>
+
+      <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
+        <div className="rounded-lg border border-[#232B3D] bg-[#0D1017] p-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#EEF2FA]">
+              <Globe className="h-3.5 w-3.5 text-[#2FD187]" />
+              Mundos salvos ({meta.saves_count ?? saves.length})
+            </span>
+            {typeof meta.saves_size_bytes === 'number' && meta.saves_size_bytes > 0 && (
+              <span className="tabular-nums text-[11px] text-[#94A0B8]">
+                {formatBytes(meta.saves_size_bytes)}
+              </span>
+            )}
+          </div>
+          {saves.length === 0 ? (
+            <p className="mt-2 text-xs text-[#6E7C99]">Nenhum mundo encontrado em saves.</p>
+          ) : (
+            <div className="mt-2.5 flex flex-wrap gap-1.5">
+              {saves.map((w) => (
+                <span
+                  key={w}
+                  className="inline-flex items-center rounded-md border border-[#2FD187]/30 bg-[#2FD187]/10 px-2.5 py-1 text-xs font-medium text-[#BCEFD6]"
+                >
+                  {w}
+                </span>
+              ))}
+            </div>
+          )}
+
+          <div className="mt-4 border-t border-[#232B3D]/60 pt-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#EEF2FA]">
+                <Package className="h-3.5 w-3.5 text-[#4C82FF]" />
+                Mods ({meta.mods_count ?? mods.length})
+              </span>
+              {typeof meta.mods_size_bytes === 'number' && meta.mods_size_bytes > 0 && (
+                <span className="tabular-nums text-[11px] text-[#94A0B8]">
+                  {formatBytes(meta.mods_size_bytes)}
+                </span>
+              )}
+            </div>
+            {mods.length === 0 ? (
+              <p className="mt-1.5 text-xs text-[#6E7C99]">Nenhum mod instalado.</p>
+            ) : (
+              <ul className="mt-2 space-y-1 text-[11px] text-[#CBD5E8]">
+                {mods.map((m) => (
+                  <li
+                    key={m}
+                    title={m}
+                    className="truncate rounded border border-[#232B3D]/60 bg-[#11151E] px-2.5 py-1"
+                  >
+                    {m}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <div className="mt-4 border-t border-[#232B3D]/60 pt-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-[#EEF2FA]">
+                Shaders ({meta.shaderpacks_count ?? shaderpacks.length})
+              </span>
+              {typeof meta.shaderpacks_size_bytes === 'number' &&
+                meta.shaderpacks_size_bytes > 0 && (
+                  <span className="tabular-nums text-[11px] text-[#94A0B8]">
+                    {formatBytes(meta.shaderpacks_size_bytes)}
+                  </span>
+                )}
+            </div>
+            {shaderpacks.length === 0 ? (
+              <p className="mt-1.5 text-xs text-[#6E7C99]">Nenhum shader pack detectado.</p>
+            ) : (
+              <ul className="mt-2 space-y-1 text-[11px] text-[#CBD5E8]">
+                {shaderpacks.map((s) => (
+                  <li
+                    key={s}
+                    title={s}
+                    className="truncate rounded border border-[#232B3D]/60 bg-[#11151E] px-2.5 py-1"
+                  >
+                    {s}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-[#232B3D] bg-[#0D1017] p-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-[#EEF2FA]">
+              Resource Packs ({meta.resourcepacks_count ?? resourcepacks.length})
+            </span>
+            {typeof meta.resourcepacks_size_bytes === 'number' &&
+              meta.resourcepacks_size_bytes > 0 && (
+                <span className="tabular-nums text-[11px] text-[#94A0B8]">
+                  {formatBytes(meta.resourcepacks_size_bytes)}
+                </span>
+              )}
+          </div>
+
+          {resourcepacks.length > 6 && (
+            <div className="relative mt-2.5">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3 w-3 -translate-y-1/2 text-[#6E7C99]" />
+              <input
+                type="search"
+                value={packSearch}
+                onChange={(e) => setPackSearch(e.target.value)}
+                placeholder="Filtrar resource packs..."
+                aria-label="Filtrar resource packs do Horizon"
+                className="w-full rounded-md border border-[#232B3D] bg-[#11151E] py-1 pl-7 pr-2.5 text-xs text-[#EEF2FA] placeholder:text-[#5B6780] focus:border-[#4C82FF] focus:outline-none"
+              />
+            </div>
+          )}
+
+          {resourcepacks.length === 0 ? (
+            <p className="mt-2 text-xs text-[#6E7C99]">Nenhum resource pack detectado.</p>
+          ) : (
+            <>
+              <ul className="mt-2.5 max-h-64 space-y-1 overflow-y-auto pr-1 text-[11px] text-[#CBD5E8]">
+                {visiblePacks.map((rp) => (
+                  <li
+                    key={rp}
+                    title={rp}
+                    className="truncate rounded border border-[#232B3D]/60 bg-[#11151E] px-2.5 py-1"
+                  >
+                    {rp}
+                  </li>
+                ))}
+              </ul>
+              {filteredPacks.length > 10 && !packSearch.trim() && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllPacks((v) => !v)}
+                  className="mt-2 text-[11px] font-medium text-[#7AA2FF] hover:underline"
+                >
+                  {showAllPacks
+                    ? 'Mostrar menos'
+                    : `Ver todos os ${filteredPacks.length} resource packs`}
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+
+      {meta.minecraft_dir && (
+        <p className="mt-3 truncate text-[11px] text-[#6E7C99]">
+          Pasta Minecraft: <span className="font-mono text-[#94A0B8]">{meta.minecraft_dir}</span>
+        </p>
+      )}
+    </div>
+  );
+}
+
 const BACKLOG_OPTIONS: BacklogStatus[] = [
   'never_played',
   'plan_to_play',
@@ -664,6 +876,19 @@ export function GameDetailPage() {
             try {
               const parsed = JSON.parse(hytalePg.source_metadata_json) as HytaleMetadata;
               return <HytaleDetailsCard meta={parsed} />;
+            } catch {
+              return null;
+            }
+          })()}
+
+          {(() => {
+            const horizonPg = game.provider_games.find(
+              (pg) => pg.provider_id === 'horizon' && pg.source_metadata_json,
+            );
+            if (!horizonPg?.source_metadata_json) return null;
+            try {
+              const parsed = JSON.parse(horizonPg.source_metadata_json) as HorizonMetadata;
+              return <HorizonDetailsCard meta={parsed} />;
             } catch {
               return null;
             }

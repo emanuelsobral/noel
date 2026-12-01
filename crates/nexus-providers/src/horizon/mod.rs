@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -115,6 +115,59 @@ impl HorizonProvider {
 
         (detection, exe_path, appdata_dir)
     }
+
+    fn list_visible_entries(dir: &Path) -> Vec<String> {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return Vec::new();
+        };
+        let mut names = Vec::new();
+        for entry in entries.flatten() {
+            if let Some(name) = entry.file_name().to_str()
+                && !name.starts_with('.')
+            {
+                names.push(name.to_string());
+            }
+        }
+        names.sort();
+        names
+    }
+
+    /// Bounded read-only recursive directory size calculation.
+    /// Strictly skips account/credential files (`accounts.json`, `account-session.lock`, `launcher_accounts*`, `launcher_msa_credentials*`).
+    fn compute_dir_size_bytes(root: &Path) -> u64 {
+        if !root.is_dir() {
+            return 0;
+        }
+        let mut total = 0u64;
+        let mut stack = vec![root.to_path_buf()];
+        let mut visited = 0usize;
+        const MAX_ENTRIES: usize = 25_000;
+
+        while let Some(dir) = stack.pop() {
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                visited += 1;
+                if visited > MAX_ENTRIES {
+                    return total;
+                }
+                let lower = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                if lower.contains("account") || lower.contains("credential") {
+                    continue;
+                }
+                let Ok(meta) = entry.metadata() else {
+                    continue;
+                };
+                if meta.is_dir() {
+                    stack.push(entry.path());
+                } else if meta.is_file() {
+                    total = total.saturating_add(meta.len());
+                }
+            }
+        }
+        total
+    }
 }
 
 #[async_trait]
@@ -204,6 +257,29 @@ impl GameProvider for HorizonProvider {
             .filter(|p| p.is_dir())
             .unwrap_or_else(|| hz_dir.clone());
 
+        let saves_dir = default_install_dir.join("saves");
+        let mods_dir = default_install_dir.join("mods");
+        let resourcepacks_dir = default_install_dir.join("resourcepacks");
+        let shaderpacks_dir = default_install_dir.join("shaderpacks");
+        let versions_dir = hz_dir.join("versions");
+
+        let save_names = Self::list_visible_entries(&saves_dir);
+        let mod_names = Self::list_visible_entries(&mods_dir);
+        let resourcepack_names = Self::list_visible_entries(&resourcepacks_dir);
+        let shaderpack_names = Self::list_visible_entries(&shaderpacks_dir);
+        let installed_versions = Self::list_visible_entries(&versions_dir);
+
+        let saves_size_bytes = Self::compute_dir_size_bytes(&saves_dir);
+        let mods_size_bytes = Self::compute_dir_size_bytes(&mods_dir);
+        let resourcepacks_size_bytes = Self::compute_dir_size_bytes(&resourcepacks_dir);
+        let shaderpacks_size_bytes = Self::compute_dir_size_bytes(&shaderpacks_dir);
+        let versions_size_bytes = Self::compute_dir_size_bytes(&versions_dir);
+        let total_size_bytes = versions_size_bytes
+            .saturating_add(saves_size_bytes)
+            .saturating_add(mods_size_bytes)
+            .saturating_add(resourcepacks_size_bytes)
+            .saturating_add(shaderpacks_size_bytes);
+
         let mut results = Vec::new();
         let exe_str = valid_exe.to_string_lossy().to_string();
         let exe_wd = valid_exe.parent().map(|p| p.to_string_lossy().to_string());
@@ -238,6 +314,11 @@ impl GameProvider for HorizonProvider {
                 .filter(|&ts| ts > 0)
                 .and_then(|ts| DateTime::<Utc>::from_timestamp(ts, 0));
 
+            let saves_count = save_names.len();
+            let mods_count = mod_names.len();
+            let rp_count = resourcepack_names.len();
+            let sp_count = shaderpack_names.len();
+
             results.push(DiscoveredInstallation {
                 provider_id: "horizon".into(),
                 external_id: format!("horizon-{key}"),
@@ -247,14 +328,16 @@ impl GameProvider for HorizonProvider {
                 entitlement_type: EntitlementType::LocalUnmanaged,
                 install_path: install_path.clone(),
                 volume_root: extract_volume_root(&install_path),
-                size_bytes: None,
+                size_bytes: (total_size_bytes > 0).then_some(total_size_bytes as i64),
                 install_state: InstallState::Installed,
                 discovery_source: "horizon:instances.json".into(),
                 cover_local_path: None,
                 banner_local_path: None,
                 icon_local_path: None,
                 description: Some(format!(
-                    "Instância Minecraft gerenciada pelo Horizon Launcher (versão {version}, canal {channel})."
+                    "Instância Minecraft gerenciada pelo Horizon Launcher (versão {version}, canal {channel}) · {saves_count} {}, {mods_count} {}, {rp_count} resource packs e {sp_count} shaders (somente leitura).",
+                    if saves_count == 1 { "mundo" } else { "mundos" },
+                    if mods_count == 1 { "mod" } else { "mods" }
                 )),
                 developer: Some("Mojang Studios".into()),
                 publisher: Some("Horizon Launcher".into()),
@@ -274,6 +357,20 @@ impl GameProvider for HorizonProvider {
                     "instance_key": key,
                     "version": version,
                     "channel": channel,
+                    "minecraft_dir": install_path,
+                    "installed_versions": installed_versions,
+                    "saves_count": saves_count,
+                    "save_names": save_names,
+                    "saves_size_bytes": saves_size_bytes,
+                    "mods_count": mods_count,
+                    "mod_names": mod_names,
+                    "mods_size_bytes": mods_size_bytes,
+                    "resourcepacks_count": rp_count,
+                    "resourcepack_names": resourcepack_names,
+                    "resourcepacks_size_bytes": resourcepacks_size_bytes,
+                    "shaderpacks_count": sp_count,
+                    "shaderpack_names": shaderpack_names,
+                    "shaderpacks_size_bytes": shaderpacks_size_bytes,
                 })
                 .to_string(),
             });
