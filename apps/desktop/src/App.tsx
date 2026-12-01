@@ -5,7 +5,9 @@ import { HashRouter, Route, Routes } from 'react-router-dom';
 import { AppShell } from './components/AppShell';
 import { isTauriRuntime, nexusApi } from './lib/ipc';
 import { GameDetailPage } from './pages/GameDetailPage';
+import { GameWavePage } from './pages/GameWavePage';
 import { HomePage } from './pages/HomePage';
+import { HydraPage } from './pages/HydraPage';
 import { IntegrationsPage } from './pages/IntegrationsPage';
 import { LibraryPage } from './pages/LibraryPage';
 import { SettingsPage } from './pages/SettingsPage';
@@ -106,6 +108,8 @@ export function App() {
             <Route path="/library" element={<LibraryPage />} />
             <Route path="/installed" element={<LibraryPage installedOnly />} />
             <Route path="/storage" element={<StoragePage />} />
+            <Route path="/hydra" element={<HydraPage />} />
+            <Route path="/gamewave" element={<GameWavePage />} />
             <Route path="/game/:gameId" element={<GameDetailPage />} />
             <Route path="/integrations" element={<IntegrationsPage />} />
             <Route path="/settings" element={<SettingsPage />} />

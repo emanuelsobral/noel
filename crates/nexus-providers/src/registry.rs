@@ -4,7 +4,11 @@ use std::sync::Arc;
 use nexus_domain::ProviderDescriptor;
 
 use crate::epic::EpicProvider;
+use crate::gamewave::GameWaveProvider;
 use crate::gog::GogProvider;
+use crate::horizon::HorizonProvider;
+use crate::hydra::HydraProvider;
+use crate::hytale::HytaleProvider;
 use crate::manual::ManualProvider;
 use crate::planned::planned_providers;
 use crate::steam::SteamProvider;
@@ -22,14 +26,17 @@ impl ProviderRegistry {
         Self::default()
     }
 
-    /// Builds the Phase 2A default registry: Steam, Epic Games, GOG GALAXY, and Manual (implemented),
-    /// plus transparent planned descriptors for the remaining 10 ecosystems so the UI accurately
-    /// separates planned vs implemented vs validated status.
-    pub fn with_phase2a_defaults() -> Self {
+    /// Builds the Phase 2B default registry: Steam, Epic, GOG, Hydra, Hytale, GameWave, Horizon,
+    /// and Manual (implemented), plus transparent planned descriptors for the remaining 6 ecosystems.
+    pub fn with_phase2b_defaults() -> Self {
         let mut registry = Self::new();
         registry.register(Arc::new(SteamProvider::new()));
         registry.register(Arc::new(EpicProvider::new()));
         registry.register(Arc::new(GogProvider::new()));
+        registry.register(Arc::new(HydraProvider::new()));
+        registry.register(Arc::new(HytaleProvider::new()));
+        registry.register(Arc::new(GameWaveProvider::new()));
+        registry.register(Arc::new(HorizonProvider::new()));
         registry.register(Arc::new(ManualProvider::new()));
         for planned in planned_providers() {
             registry.register(planned);
@@ -37,9 +44,13 @@ impl ProviderRegistry {
         registry
     }
 
-    /// Backwards-compatible alias kept for existing callers/tests.
+    /// Backwards-compatible aliases kept for existing callers/tests.
+    pub fn with_phase2a_defaults() -> Self {
+        Self::with_phase2b_defaults()
+    }
+
     pub fn with_phase1_defaults() -> Self {
-        Self::with_phase2a_defaults()
+        Self::with_phase2b_defaults()
     }
 
     pub fn register(&mut self, provider: Arc<dyn GameProvider>) {

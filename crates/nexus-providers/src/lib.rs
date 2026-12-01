@@ -1,6 +1,10 @@
 pub mod epic;
 pub mod error;
+pub mod gamewave;
 pub mod gog;
+pub mod horizon;
+pub mod hydra;
+pub mod hytale;
 pub mod manual;
 pub mod planned;
 pub mod registry;
@@ -9,7 +13,11 @@ pub mod traits;
 
 pub use epic::EpicProvider;
 pub use error::ProviderError;
+pub use gamewave::GameWaveProvider;
 pub use gog::GogProvider;
+pub use horizon::HorizonProvider;
+pub use hydra::HydraProvider;
+pub use hytale::HytaleProvider;
 pub use manual::ManualProvider;
 pub use registry::ProviderRegistry;
 pub use steam::SteamProvider;

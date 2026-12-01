@@ -183,78 +183,56 @@
 
 ---
 
-## 10. Hydra Launcher (`provider_id = "hydra"`)
+## 10. Hydra Launcher (`provider_id = "hydra"`) — **Implementada e Validada (Fase 2B · Aba Dedicada `/hydra`)**
 
 ### Evidências Locais Verificadas (2026-11-30)
-- **Executável:** `C:\Program Files\Hydra\Hydra.exe` (v`4.2.0.0`), localizado via registro `Uninstall` (`DisplayName = Hydra`, `DisplayVersion = 4.2.0`, `DisplayIcon = C:\Program Files\Hydra\Hydra.exe,0`).
-- **Dados locais:** `%APPDATA%\hydra\hydra.db` (arquivo único de `1.470.464` bytes) e `%APPDATA%\hydra\logs\achievements.txt`.
-- **Biblioteca local verificada:** `D:\Hydra\` contendo `Mega Man 8-Bit Deathmatch` (`Mega Man 8-Bit Deathmatch.exe`, `zandronum.exe`).
-
-### Estratégia Técnica e Limite Ético/Legal
-- Foco exclusivo em **organização de jogos locais autorizados** pelo usuário.
-- Na Fase 2B, inspecionar o cabeçalho e formato somente leitura de `hydra.db` (LevelDB/SQLite/bincode) para importar jogos cadastrados, caminhos de executáveis, tempo registrado localmente e conquistas Hydra.
-- **Regras obrigatórias:**
-  - Marcar `entitlement_type = LocalUnmanaged` (nunca comprovação de licença comercial).
-  - Marcar conquistas importadas como `source = ThirdPartyHydra` (nunca misturadas a conquistas oficiais).
-  - Zero suporte a fontes de download, torrents, cracks, ativadores ou contorno de DRM.
+- **Executável:** `C:\Program Files\Hydra\Hydra.exe` (v`4.2.0.0`), localizado via registro `Uninstall` (`DisplayName = Hydra`, `DisplayIcon = C:\Program Files\Hydra\Hydra.exe,0`).
+- **Schema real verificado em `%APPDATA%\hydra\hydra.db` (`1.470.464` bytes — SQLite 3):**
+  - Tabela `game` (`22` linhas totais: `3` ativas com `isDeleted = 0`, `19` marcadas como deletadas): campos lidos estritamente limitados a `id`, `objectID`, `title`, `executablePath`, `playTimeInMilliseconds` (armazenado como float/REAL em SQLite), `lastTimePlayed`, `fileSize`, `isDeleted`, `launchOptions`.
+  - Tabela `user_preferences`: lido exclusivamente `downloadsPath` (nulo na máquina real; diretórios locais como `D:\Hydra` são inferidos dinamicamente a partir do diretório-pai dos `executablePath` cadastrados, sem caminhos hardcoded).
+  - Tabela `game_achievement` (`38` linhas): reservada para a Fase 4 com rótulo explícito `ThirdPartyHydra`.
+  - **Estreito limite ético e de privacidade:** tabelas/colunas `download_source`, `user_auth`, `uri`, `magnet`, `repackId`, `realDebridApiToken` e afins são **completamente ignoradas**.
+- **Biblioteca local validada:** `4` jogos na aba dedicada `/hydra` (`3` registros ativos do `hydra.db` + `1` jogo portátil instalado em `D:\Hydra\Mega Man 8-Bit Deathmatch\Mega Man 8-Bit Deathmatch.exe`), isolados da biblioteca comercial principal e marcados com `entitlement_type = LocalUnmanaged`.
 
 ---
 
-## 11. Hytale Launcher (`provider_id = "hytale"`)
+## 11. Hytale Launcher (`provider_id = "hytale"`) — **Implementada e Validada (Fase 2B)**
 
 ### Evidências Locais Verificadas (2026-11-30)
 - **Executável:** `C:\Program Files\Hypixel Studios\Hytale Launcher\hytale-launcher.exe` (v`2026.10.09-4e41671`).
 - **Dados locais (`%APPDATA%\Hytale\`):**
-  - Metadados estruturados: `manifest.json` (`Id`, `Name`, `Version`, `Description`), `patchline.json` (`patchline`, `user_data`), `settings.json` (`language`).
-  - Instalação do jogo: `install\release\package\game\latest\Client\HytaleClient.exe`, `Server\HytaleServer.jar`, `Assets.zip`, `install\release\package\jre\`.
-  - Dados do jogador: `UserData\Saves\` (**1 mundo local**), `UserData\Mods\` (**45 mods instalados**), `UserData\Settings.json`.
-  - Arquivos sensíveis a **IGNORAR completamente**: `.keys\*` e `account.dat`.
-
-### Estratégia Técnica
-- Descoberta 100% somente leitura de `manifest.json`, `patchline.json` e verificação de `HytaleClient.exe`.
-- Indexar contagem/localização de mundos (`UserData\Saves`) e mods (`UserData\Mods`) em modo somente leitura, preparando a arquitetura para backup/gerenciamento de mundos na Fase 8.
-- Nunca modificar arquivos de mundos, mods ou chaves durante a descoberta. Lançamento preferencial via `hytale-launcher.exe` (ou fluxo autorizado pelo launcher).
+  - `patchline.json`: `{"patchline":"release","user_data":"...\\Hytale\\UserData"}`. *(Nota empírica: `%APPDATA%\Hytale\manifest.json` pode conter manifesto de pacote de tradução comunitário como `BrazilianTales`, portanto a detecção usa `patchline.json` + `HytaleClient.exe`.)*
+  - Instalação do jogo: `install\release\package\game\latest\Client\HytaleClient.exe`.
+  - Dados do jogador (somente leitura): `UserData\Saves\` (**1 mundo local**: `Chap1`), `UserData\Mods\` (**45 mods instalados**).
+  - Arquivos sensíveis **estritamente ignorados**: `.keys\*` e `account.dat`.
+- **Implementação validada (`crates/nexus-providers/src/hytale/mod.rs`):** importa `Hytale` (`canal release`, `1 mundo salvo`, `45 mods`, `Installed`), lançamento validado via `hytale-launcher.exe` (sem modificar saves ou mods).
 
 ---
 
-## 12. GameWave (`provider_id = "gamewave"`)
+## 12. GameWave (`provider_id = "gamewave"`) — **Implementada e Validada (Fase 2B · Aba Dedicada `/gamewave`)**
 
 ### Evidências Locais Verificadas (2026-11-30)
-- **Aplicação:** `%LOCALAPPDATA%\Programs\GameWave\GameWave.exe` (v`1.3.0-alpha16`, app desktop .NET + Avalonia UI).
-- **Componente auxiliar:** `%LOCALAPPDATA%\Programs\GameWave\WebGameHost\GameWave.WebGameHost.exe`.
-- **Preferências (`%LOCALAPPDATA%\GameWave\Launcher\preferences.json`):**
-  - `gamesFolder = C:\Users\gamer\AppData\Local\GameWave\Games`
-  - `catalogUrl = https://gamewave.digital/ports/catalog.json`
-  - `webGamesUrl = https://gamewave.digital/ports/webgames.json`
-- **Catálogos estruturados:**
-  - `%LOCALAPPDATA%\Programs\GameWave\catalog.json` (**8,8 MB**, **2.943 entradas** de ports open-source / recompilações comunitárias; campos úteis: `id`, `name`, `folderName`, `executableName`, `category`, `platforms`, `tags`, `coverUrl`, `steamGridDbGameId`, `installation`).
-  - `%LOCALAPPDATA%\GameWave\Launcher\webgames-cache.json` (**237 jogos web**; campos: `id`, `name`, `playUrl`, `browserTech`, `playMode`, `coverUrl`, `steamGridDbGameId`).
-  - Cache de capas: `%LOCALAPPDATA%\GameWave\Launcher\artwork-cache\`.
-
-### Estratégia Técnica e Segurança
-- **Separação rigorosa (Seção 10.12):** os 2.943 itens de `catalog.json` e 237 itens de `webgames-cache.json` são um **catálogo de descoberta**, **NÃO** jogos adquiridos nem instalados!
-- Somente pastas realmente presentes em `preferences.json -> gamesFolder` com executável válido entram como `Installation` instalada. Jogos web podem ser importados opcionalmente (opt-in) como tipo `WebGame` com status `CatalogAvailable` / `Bookmarked`.
-- **Isolamento de segurança:** jogos web **jamais** serão abertos na WebView privilegiada do NEXUS. Valida-se na Fase 2B se `GameWave.exe` / `GameWave.WebGameHost.exe` aceita abertura autorizada; caso contrário, abre-se a `playUrl` validada (`https://`) no navegador padrão do Windows.
+- **Aplicação:** `%LOCALAPPDATA%\Programs\GameWave\GameWave.exe` (v`1.3.0-alpha16`, .NET + Avalonia UI).
+- **Preferências (`%LOCALAPPDATA%\GameWave\Launcher\preferences.json`):** `gamesFolder` configurável (atualmente `0` ports instalados no disco).
+- **Schemas reais verificados:**
+  - `%LOCALAPPDATA%\Programs\GameWave\catalog.json`: objeto raiz com array **`apps`** (**2.943 entradas totais**, **2.941 ports ativos** após filtrar `enabled = false` / `deprecated = true`; campos: `id`, `name`, `folderName`, `executableName`, `category`, `sourcePlatform`, `description`, `descriptionEn`, `projectUrl`, `coverUrl`, `tags`).
+  - `%LOCALAPPDATA%\GameWave\Launcher\webgames-cache.json`: objeto raiz com array **`games`** (**237 entradas totais**, **223 jogos web ativos**; campos: `id`, `name`, `category`, `sourcePlatform`, `browserTech`, `playMode`, `playUrl`, `projectUrl`, `description`, `descriptionEn`, `coverUrl`, `tags`).
+- **Separação rigorosa e isolamento de segurança validados:**
+  - `discover_installations` importa **exclusivamente** subpastas reais em `gamesFolder` contendo executável `.exe` válido (`0` falsos positivos na máquina real + **teste de regressão #4** em `gamewave/mod.rs`).
+  - A aba dedicada `/gamewave` separa explicitamente **Instalados**, **Catálogo de Ports (2.941)** e **Jogos Web (223)**.
+  - Todo jogo web abre sua `playUrl` validada (`https://` apenas via `validate_external_https_url` + comando IPC `open_external_url`) **exclusivamente no navegador padrão externo do Windows** — **NUNCA** na WebView privilegiada do Tauri.
 
 ---
 
-## 13. Horizon Launcher (`provider_id = "horizon"`)
+## 13. Horizon Launcher (`provider_id = "horizon"`) — **Implementada e Validada (Experimental · Fase 2B)**
 
 ### Evidências Locais Verificadas (2026-11-30)
-- **Executável:** `%LOCALAPPDATA%\Programs\Horizon Launcher\horizon-launcher.exe` (v`0.2.0`, launcher de Minecraft escrito em Rust — `horizon-rust/horizon`).
-- **Dados locais:**
-  - `%APPDATA%\horizon-launcher\`:
-    - `instances.json` (1 instância configurada atualmente: chave `horizon`).
-    - `settings.json` (`minecraft_dir`, `server_dir`, `game_architecture`, `install_new_versions`, `while_playing`, etc.).
-    - `versions\` (`native-2b77287-64adaec171f6`, `native-2b77287-c92eb0ccb802`, `nightly-2026-11-22-2b77287`, `nightly-2026-11-22-f1bb66f`).
-    - `minecraft\version_manifest_v2.json`, `benchmarks\launcher-*-session.json`.
-    - Arquivos sensíveis a **IGNORAR completamente**: `accounts.json` e `account-session.lock`.
-  - `%APPDATA%\horizon-launcher-location\`: `migration.lock` (indica suporte a migração de diretório de dados; checar se existir arquivo de redirecionamento de localização).
-
-### Estratégia Técnica
-- Parser JSON estritamente defensivo (tolerante a campos desconhecidos e mudanças de versão pós `0.2.0`).
-- Importar instâncias de Minecraft gerenciadas pelo Horizon (vinculadas ao jogo canônico Minecraft ou instâncias distintas conforme preferência do usuário).
-- Lançamento delegado via `horizon-launcher.exe` (respeitando a autenticação Microsoft/Minecraft gerenciada pelo próprio Horizon).
+- **Executável:** `%LOCALAPPDATA%\Programs\Horizon Launcher\horizon-launcher.exe` (v`0.2.0`, launcher de Minecraft escrito em Rust).
+- **Schema real verificado em `%APPDATA%\horizon-launcher\`:**
+  - `instances.json`: `{"instances":{"horizon":{"name":"Horizon","version":"native-2b77287-c92eb0ccb802","channel":"stable","played_secs":3098,"last_played":1795223242}}}`.
+  - `settings.json`: `selected`, `minecraft_dir`.
+  - Arquivos sensíveis **estritamente ignorados**: `accounts.json` e `account-session.lock`.
+- **Implementação validada (`crates/nexus-providers/src/horizon/mod.rs`):** parser JSON defensivo tolerante a mudanças pós-`0.2.0`, importa instância `Minecraft — Horizon (Horizon)` com tempo de jogo (`played_secs = 3098` → `51 min`) e inicialização delegada ao `horizon-launcher.exe` validado.
 
 ---
 

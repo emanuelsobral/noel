@@ -4,6 +4,22 @@ Todas as alterações relevantes do **NEXUS Gaming Hub** serão registradas nest
 
 ---
 
+## [0.3.0-phase2b] — 2026-11-30
+
+### Adicionado (Fase 2B — Descoberta Local Especializada + Abas Dedicadas Hydra & GameWave)
+- **Hydra Launcher Provider (`crates/nexus-providers/src/hydra/mod.rs`) e Aba Dedicada `/hydra` (`HydraPage.tsx`):** detecção via Registro Uninstall/executável/`%APPDATA%\hydra\hydra.db`; cópia temporária somente leitura de `hydra.db` (SQLite 3) lendo exclusivamente `user_preferences.downloadsPath` e registros ativos (`isDeleted = 0`) da tabela `game`, com inferência dinâmica da pasta raiz local a partir de `executablePath` (sem caminhos hardcoded) e parsing de `playTimeInMilliseconds` (`f64`/`i64`). Estrito limite ético: marca `EntitlementType::LocalUnmanaged`, ignora completamente fontes de download/magnets/repacks/tokens e mantém todos os jogos isolados na aba dedicada **Hydra**.
+- **GameWave Provider (`crates/nexus-providers/src/gamewave/mod.rs`) e Aba Dedicada `/gamewave` (`GameWavePage.tsx`):** detecção de `GameWave.exe`, `preferences.json`, `catalog.json` (`apps`: **2.941 ports ativos** de 2.943) e `webgames-cache.json` (`games`: **223 jogos web ativos** de 237). Separação estrita comprovada pelo **teste de regressão #4**: itens de catálogo **jamais** são importados como instalados ou adquiridos; apenas pastas reais em `gamesFolder` com executável `.exe` válido entram como instalados. Jogos web abrem sua `playUrl` (`https://` validada via `open_external_url`) **exclusivamente no navegador padrão externo do Windows** — nunca na WebView privilegiada do Tauri.
+- **Hytale Launcher Provider (`crates/nexus-providers/src/hytale/mod.rs`):** detecção de `hytale-launcher.exe` e `%APPDATA%\Hytale\patchline.json` + `HytaleClient.exe`, indexação somente leitura de mundos em `UserData\Saves` (`1` mundo real: `Chap1`) e mods em `UserData\Mods` (`45` mods reais), ignorando estritamente `.keys\*` e `account.dat`.
+- **Horizon Launcher Provider (`crates/nexus-providers/src/horizon/mod.rs`):** adaptador experimental defensivo para `horizon-launcher.exe` e `%APPDATA%\horizon-launcher\instances.json` + `settings.json`, importando instâncias Minecraft e `played_secs` (`3.098 s` reais), ignorando estritamente `accounts.json` e `account-session.lock`.
+- **Core Rust, SQLite WAL e IPC Tauri:**
+  - Adicionado `write_lock` (`Arc<tokio::sync::Mutex<()>>`) nas transações de escrita do `NexusDatabase` eliminando contenção `SQLITE_BUSY` em upgrades `DEFERRED -> WRITE` durante descoberta concorrente de múltiplos provedores, mantendo leituras paralelas intactas.
+  - Adicionados comandos IPC tipados e validados: `open_external_url` (`https://` apenas), `launch_provider_client` (apenas executável detectado e validado no banco) e `get_gamewave_catalog`, além de `LibraryFilter.exclude_providers` para isolar Hydra e GameWave da biblioteca comercial principal.
+  - Sidebar em `AppShell.tsx` reorganizada com seção dedicada **Especializados** (`Hydra` `/hydra`, `GameWave` `/gamewave`).
+- **Armazenamento por Unidade (`/storage`, commit `3f665d6`):** tela dedicada `StoragePage.tsx` agrupando jogos instalados por unidade (`H:\`, `D:\`), tamanho total em GB por unidade, recálculo assíncrono seguro de tamanhos ausentes, chips clicáveis de filtro por unidade na Biblioteca e badges de unidade nos cards.
+- **Validação Real (2026-11-30):** `30/30` testes Rust + `2/2` Vitest + validação real combinada com **7 provedores ativos**: **`225` descobertos em `1.425 ms`** → **`219` canônicos** na Biblioteca principal (`Hytale` + `Horizon` + Steam + Epic x64 + GOG deduplicado), **`4` jogos na aba Hydra** (`1` instalado: `Mega Man 8-Bit Deathmatch`), e **`2.941` ports + `223` jogos web** na aba GameWave (`0` falsos instalados).
+
+---
+
 ## [0.2.0-phase2a] — 2026-11-30
 
 ### Adicionado (Fase 2A — Epic Games, GOG GALAXY, Deduplicação Multiplataforma e Melhorias UX)

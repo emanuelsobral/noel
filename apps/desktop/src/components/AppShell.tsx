@@ -1,6 +1,8 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   CheckCircle2,
+  Compass,
+  FolderGit2,
   HardDrive,
   Home,
   Library,
@@ -24,11 +26,19 @@ interface AppShellProps {
   children: ReactNode;
 }
 
-const NAV_ITEMS = [
+const PRIMARY_NAV_ITEMS = [
   { to: '/', label: 'Início', icon: Home },
   { to: '/library', label: 'Biblioteca', icon: Library },
   { to: '/installed', label: 'Instalados', icon: CheckCircle2 },
   { to: '/storage', label: 'Armazenamento', icon: HardDrive },
+];
+
+const SPECIALIZED_NAV_ITEMS = [
+  { to: '/hydra', label: 'Hydra', icon: FolderGit2 },
+  { to: '/gamewave', label: 'GameWave', icon: Compass },
+];
+
+const SYSTEM_NAV_ITEMS = [
   { to: '/integrations', label: 'Integrações', icon: Plug },
   { to: '/settings', label: 'Configurações', icon: Settings },
 ];
@@ -86,8 +96,9 @@ export function AppShell({ children }: AppShellProps) {
     <div className="flex h-screen w-screen overflow-hidden bg-[#090B10] text-[#EEF2FA]">
       <aside
         aria-label="Navegação principal"
-        className={`flex shrink-0 flex-col border-r border-[#232B3D] bg-[#11151E] transition-[width] duration-150 ${sidebarCollapsed ? 'w-16' : 'w-56'
-          }`}
+        className={`flex shrink-0 flex-col border-r border-[#232B3D] bg-[#11151E] transition-[width] duration-150 ${
+          sidebarCollapsed ? 'w-16' : 'w-56'
+        }`}
       >
         <div className="flex h-14 items-center justify-between border-b border-[#232B3D] px-3">
           {!sidebarCollapsed && (
@@ -117,29 +128,77 @@ export function AppShell({ children }: AppShellProps) {
           </button>
         </div>
 
-        <nav className="flex-1 space-y-1 p-2">
-          {NAV_ITEMS.map(({ to, label, icon: Icon }) => (
-            <NavLink
-              key={to}
-              to={to}
-              end={to === '/'}
-              title={sidebarCollapsed ? label : undefined}
-              className={({ isActive }) =>
-                `flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${isActive
-                  ? 'bg-[#4C82FF]/15 text-[#EEF2FA]'
-                  : 'text-[#94A0B8] hover:bg-[#181E2B] hover:text-[#EEF2FA]'
-                }`
-              }
-            >
-              <Icon className="h-4 w-4 shrink-0" />
-              {!sidebarCollapsed && <span className="truncate">{label}</span>}
-            </NavLink>
-          ))}
+        <nav className="flex-1 space-y-4 overflow-y-auto p-2">
+          <div className="space-y-1">
+            {PRIMARY_NAV_ITEMS.map(({ to, label, icon: Icon }) => (
+              <NavLink
+                key={to}
+                to={to}
+                end={to === '/'}
+                title={sidebarCollapsed ? label : undefined}
+                className={({ isActive }) =>
+                  `flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+                    isActive
+                      ? 'bg-[#4C82FF]/15 text-[#EEF2FA]'
+                      : 'text-[#94A0B8] hover:bg-[#181E2B] hover:text-[#EEF2FA]'
+                  }`
+                }
+              >
+                <Icon className="h-4 w-4 shrink-0" />
+                {!sidebarCollapsed && <span className="truncate">{label}</span>}
+              </NavLink>
+            ))}
+          </div>
+
+          <div className="space-y-1 border-t border-[#232B3D] pt-3">
+            {!sidebarCollapsed && (
+              <div className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[#6E7C99]">
+                Especializados
+              </div>
+            )}
+            {SPECIALIZED_NAV_ITEMS.map(({ to, label, icon: Icon }) => (
+              <NavLink
+                key={to}
+                to={to}
+                title={sidebarCollapsed ? label : undefined}
+                className={({ isActive }) =>
+                  `flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+                    isActive
+                      ? 'bg-[#4C82FF]/15 text-[#EEF2FA]'
+                      : 'text-[#94A0B8] hover:bg-[#181E2B] hover:text-[#EEF2FA]'
+                  }`
+                }
+              >
+                <Icon className="h-4 w-4 shrink-0" />
+                {!sidebarCollapsed && <span className="truncate">{label}</span>}
+              </NavLink>
+            ))}
+          </div>
+
+          <div className="space-y-1 border-t border-[#232B3D] pt-3">
+            {SYSTEM_NAV_ITEMS.map(({ to, label, icon: Icon }) => (
+              <NavLink
+                key={to}
+                to={to}
+                title={sidebarCollapsed ? label : undefined}
+                className={({ isActive }) =>
+                  `flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+                    isActive
+                      ? 'bg-[#4C82FF]/15 text-[#EEF2FA]'
+                      : 'text-[#94A0B8] hover:bg-[#181E2B] hover:text-[#EEF2FA]'
+                  }`
+                }
+              >
+                <Icon className="h-4 w-4 shrink-0" />
+                {!sidebarCollapsed && <span className="truncate">{label}</span>}
+              </NavLink>
+            ))}
+          </div>
         </nav>
 
         {!sidebarCollapsed && (
           <div className="border-t border-[#232B3D] p-3 text-[11px] text-[#6E7C99]">
-            NEXUS Gaming Hub · Fase 2A
+            NEXUS Gaming Hub · Fase 2B
           </div>
         )}
       </aside>
@@ -192,8 +251,9 @@ export function AppShell({ children }: AppShellProps) {
               className="inline-flex items-center gap-1.5 rounded-lg bg-[#4C82FF] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
             >
               <RefreshCw
-                className={`h-3.5 w-3.5 ${isDiscovering || rescanMutation.isPending ? 'animate-spin' : ''
-                  }`}
+                className={`h-3.5 w-3.5 ${
+                  isDiscovering || rescanMutation.isPending ? 'animate-spin' : ''
+                }`}
               />
               Reescanear
             </button>

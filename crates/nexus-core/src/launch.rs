@@ -351,6 +351,46 @@ impl LaunchEngine {
         info!(game_id = %game_id, provider_id, "Solicitação oficial de desinstalação enviada ao launcher");
         Ok(uri)
     }
+
+    /// Opens a validated external `https://` URL (e.g. a GameWave web game or project page)
+    /// strictly in the user's default browser — NEVER inside NEXUS's privileged WebView.
+    pub fn open_external_url(&self, raw_url: &str) -> Result<String, CoreError> {
+        let validated = validate_external_https_url(raw_url)?;
+        self.spawner.open_protocol_uri(&validated)?;
+        info!(url = %validated, "URL HTTPS externa aberta no navegador padrão");
+        Ok(validated)
+    }
+
+    /// Launches the detected client executable of a registered provider (e.g., `gamewave`, `hydra`),
+    /// strictly resolved from SQLite (`providers.client_exe_path`) and validated as an `.exe`.
+    pub async fn launch_provider_client(&self, provider_id: &str) -> Result<u32, CoreError> {
+        let providers = self.db.list_provider_statuses().await?;
+        let provider = providers
+            .into_iter()
+            .find(|p| p.id == provider_id)
+            .ok_or_else(|| CoreError::Launch(format!("provedor desconhecido: {provider_id}")))?;
+
+        let exe_raw = provider.client_exe_path.ok_or_else(|| {
+            CoreError::Launch(format!(
+                "executável do cliente {} não foi detectado",
+                provider.display_name
+            ))
+        })?;
+        let exe = validate_executable_path(&exe_raw)?;
+        if !exe.is_file() {
+            return Err(CoreError::Launch(format!(
+                "executável do cliente não encontrado no disco: {}",
+                exe.display()
+            )));
+        }
+        let wd = exe.parent();
+        let pid = self.spawner.spawn_executable(&exe, wd, &[])?;
+        info!(
+            provider_id,
+            pid, "Cliente do provedor iniciado com segurança"
+        );
+        Ok(pid)
+    }
 }
 
 #[cfg(test)]

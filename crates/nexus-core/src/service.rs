@@ -3,11 +3,12 @@ use std::sync::Arc;
 use nexus_database::NexusDatabase;
 use nexus_domain::{
     ArtworkKind, BatchArtworkSummary, ConflictResolutionAction, DashboardSummary, DiscoverySummary,
-    GameCardSummary, GameDetail, ImportConflictView, LaunchStatusEvent, LibraryFilter,
-    ManualGameInput, ProviderStatusView, SteamGridDbAsset, SteamGridDbGame, SteamGridDbStatus,
-    SteamWebApiStatus, SteamWebApiSyncSummary, StorageOverview, UpdateGameUserData,
+    GameCardSummary, GameDetail, GameWaveCatalogView, ImportConflictView, LaunchStatusEvent,
+    LibraryFilter, ManualGameInput, ProviderStatusView, SteamGridDbAsset, SteamGridDbGame,
+    SteamGridDbStatus, SteamWebApiStatus, SteamWebApiSyncSummary, StorageOverview,
+    UpdateGameUserData,
 };
-use nexus_providers::{ManualProvider, ProviderRegistry};
+use nexus_providers::{GameWaveProvider, ManualProvider, ProviderRegistry};
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -255,6 +256,22 @@ impl NexusCore {
         self.launcher
             .open_installation_folder(game_id, installation_id)
             .await
+    }
+
+    pub fn open_external_url(&self, raw_url: &str) -> Result<String, CoreError> {
+        self.launcher.open_external_url(raw_url)
+    }
+
+    pub async fn launch_provider_client(&self, provider_id: &str) -> Result<u32, CoreError> {
+        self.launcher.launch_provider_client(provider_id).await
+    }
+
+    /// Loads GameWave's read-only local catalog (`catalog.json` + `webgames-cache.json`)
+    /// off the async executor so the dedicated GameWave tab stays responsive.
+    pub async fn get_gamewave_catalog(&self) -> Result<GameWaveCatalogView, CoreError> {
+        tokio::task::spawn_blocking(|| GameWaveProvider::new().load_catalog_view())
+            .await
+            .map_err(|e| CoreError::Config(format!("falha ao ler catálogo GameWave: {e}")))
     }
 
     pub async fn get_preference(&self, key: &str) -> Result<Option<String>, CoreError> {

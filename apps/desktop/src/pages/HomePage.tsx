@@ -417,6 +417,14 @@ export function HomePage() {
                   key={pc.provider_id}
                   type="button"
                   onClick={() => {
+                    if (pc.provider_id === 'hydra') {
+                      navigate('/hydra');
+                      return;
+                    }
+                    if (pc.provider_id === 'gamewave') {
+                      navigate('/gamewave');
+                      return;
+                    }
                     resetFilters();
                     setProviderFilter(pc.provider_id);
                     navigate('/library');

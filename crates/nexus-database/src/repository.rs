@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::str::FromStr;
+use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use nexus_domain::{
@@ -24,6 +25,7 @@ static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 #[derive(Debug, Clone)]
 pub struct NexusDatabase {
     pool: SqlitePool,
+    write_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl NexusDatabase {
@@ -39,7 +41,7 @@ impl NexusDatabase {
             .journal_mode(SqliteJournalMode::Wal)
             .synchronous(SqliteSynchronous::Normal)
             .foreign_keys(true)
-            .busy_timeout(std::time::Duration::from_secs(5));
+            .busy_timeout(std::time::Duration::from_secs(10));
 
         let pool = SqlitePoolOptions::new()
             .max_connections(8)
@@ -47,7 +49,10 @@ impl NexusDatabase {
             .await?;
 
         MIGRATOR.run(&pool).await?;
-        Ok(Self { pool })
+        Ok(Self {
+            pool,
+            write_lock: Arc::new(tokio::sync::Mutex::new(())),
+        })
     }
 
     /// Opens an in-memory SQLite database for fast unit and integration testing.
@@ -60,7 +65,10 @@ impl NexusDatabase {
             .await?;
 
         MIGRATOR.run(&pool).await?;
-        Ok(Self { pool })
+        Ok(Self {
+            pool,
+            write_lock: Arc::new(tokio::sync::Mutex::new(())),
+        })
     }
 
     pub fn pool(&self) -> &SqlitePool {
@@ -80,6 +88,7 @@ impl NexusDatabase {
             .trim_matches('"')
             .to_string();
 
+        let _write_guard = self.write_lock.lock().await;
         let mut tx = self.pool.begin().await?;
 
         sqlx::query(
@@ -138,6 +147,7 @@ impl NexusDatabase {
         detection: &ClientDetection,
         error: Option<&str>,
     ) -> Result<(), DatabaseError> {
+        let _write_guard = self.write_lock.lock().await;
         let now = Utc::now().to_rfc3339();
         sqlx::query(
             r#"
@@ -169,6 +179,7 @@ impl NexusDatabase {
         provider_id: &str,
         error: Option<&str>,
     ) -> Result<(), DatabaseError> {
+        let _write_guard = self.write_lock.lock().await;
         let now = Utc::now().to_rfc3339();
         sqlx::query(
             r#"
@@ -204,6 +215,7 @@ impl NexusDatabase {
             Some(serde_json::to_string(&item.genres)?)
         };
 
+        let _write_guard = self.write_lock.lock().await;
         let mut tx = self.pool.begin().await?;
 
         // 1. Check if this (provider_id, external_id) already exists
@@ -643,7 +655,9 @@ impl NexusDatabase {
             }
         }
 
-        if item.provider_id == "manual" {
+        // Keep manual, Hydra (LocalUnmanaged), and GameWave (community ports) cleanly isolated
+        // from commercial storefronts unless explicitly merged by the user.
+        if matches!(item.provider_id.as_str(), "manual" | "hydra" | "gamewave") {
             return Ok(None);
         }
 
@@ -1455,6 +1469,24 @@ impl NexusDatabase {
             )
             .push_bind(provider_id.trim())
             .push(")");
+        }
+        if !filter.exclude_providers.is_empty() {
+            let valid_exclusions: Vec<&str> = filter
+                .exclude_providers
+                .iter()
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .collect();
+            if !valid_exclusions.is_empty() {
+                qb.push(
+                    " AND EXISTS (SELECT 1 FROM provider_games pge WHERE pge.game_id = g.id AND pge.provider_id NOT IN (",
+                );
+                let mut separated = qb.separated(", ");
+                for ex in valid_exclusions {
+                    separated.push_bind(ex);
+                }
+                qb.push("))");
+            }
         }
         if filter.installed_only {
             qb.push(

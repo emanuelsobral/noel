@@ -80,6 +80,8 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
     () => ({
       search: search.trim() ? search.trim() : null,
       provider_id: providerFilter,
+      // Hydra and GameWave live in their own dedicated tabs so they don't clutter main Library
+      exclude_providers: providerFilter ? [] : ['hydra', 'gamewave'],
       installed_only: installedOnly || installFilter === 'installed',
       not_installed_only: !installedOnly && installFilter === 'not_installed',
       favorites_only: favoritesOnly,
@@ -234,7 +236,12 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
   const activeProviders = useMemo(
     () =>
       (providersQuery.data ?? []).filter(
-        (p) => p.implementation_status === 'implemented' || p.total_games_count > 0,
+        (p) =>
+          p.id !== 'hydra' &&
+          p.id !== 'gamewave' &&
+          (p.implementation_status === 'implemented' ||
+            p.implementation_status === 'experimental' ||
+            p.total_games_count > 0),
       ),
     [providersQuery.data],
   );

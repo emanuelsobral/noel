@@ -6,10 +6,10 @@ use nexus_core::logging::init_logging;
 use nexus_core::{NexusCore, NexusPaths};
 use nexus_domain::{
     ArtworkKind, BatchArtworkProgressEvent, BatchArtworkSummary, ConflictResolutionAction,
-    DashboardSummary, DiscoverySummary, GameCardSummary, GameDetail, ImportConflictView,
-    LaunchStatusEvent, LibraryFilter, ManualGameInput, ProviderStatusView, SteamGridDbAsset,
-    SteamGridDbGame, SteamGridDbStatus, SteamWebApiStatus, SteamWebApiSyncSummary, StorageOverview,
-    UpdateGameUserData,
+    DashboardSummary, DiscoverySummary, GameCardSummary, GameDetail, GameWaveCatalogView,
+    ImportConflictView, LaunchStatusEvent, LibraryFilter, ManualGameInput, ProviderStatusView,
+    SteamGridDbAsset, SteamGridDbGame, SteamGridDbStatus, SteamWebApiStatus,
+    SteamWebApiSyncSummary, StorageOverview, UpdateGameUserData,
 };
 use serde::Serialize;
 use tauri::http::{Response, StatusCode};
@@ -321,6 +321,35 @@ async fn open_installation_folder(
     state
         .core
         .open_installation_folder(g_id, inst_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn open_external_url(state: State<'_, AppState>, url: String) -> Result<String, String> {
+    state
+        .core
+        .open_external_url(&url)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn launch_provider_client(
+    state: State<'_, AppState>,
+    provider_id: String,
+) -> Result<u32, String> {
+    state
+        .core
+        .launch_provider_client(provider_id.trim())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn get_gamewave_catalog(state: State<'_, AppState>) -> Result<GameWaveCatalogView, String> {
+    state
+        .core
+        .get_gamewave_catalog()
         .await
         .map_err(|e| e.to_string())
 }
@@ -688,6 +717,9 @@ pub fn run() {
             request_install_game,
             request_uninstall_game,
             open_installation_folder,
+            open_external_url,
+            launch_provider_client,
+            get_gamewave_catalog,
             get_preference,
             set_preference,
             get_steam_web_api_status,

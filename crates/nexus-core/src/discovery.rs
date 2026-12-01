@@ -245,6 +245,7 @@ async fn discover_single_provider(
     match tokio::time::timeout(PROVIDER_TIMEOUT, provider.discover_installations(&ctx)).await {
         Ok(Ok(OperationOutcome::Supported(items))) => {
             let mut persisted = 0usize;
+            let mut last_persist_err: Option<String> = None;
             for item in items {
                 if cancel.is_cancelled() {
                     break;
@@ -252,22 +253,26 @@ async fn discover_single_provider(
                 match db.upsert_discovered_installation(&item).await {
                     Ok(_) => persisted += 1,
                     Err(err) => {
+                        let safe_err = redact_sensitive_text(&err.to_string());
                         warn!(
                             provider = %provider_id,
                             external_id = %item.external_id,
-                            error = %err,
+                            error = %safe_err,
                             "Falha ao persistir instalação descoberta"
                         );
+                        last_persist_err = Some(safe_err);
                     }
                 }
             }
-            let _ = db.mark_provider_synced(&provider_id, None).await;
+            let _ = db
+                .mark_provider_synced(&provider_id, last_persist_err.as_deref())
+                .await;
             ProviderDiscoveryOutcome {
                 provider_id,
                 client_detected: true,
                 discovered_count: persisted,
                 duration_ms: started.elapsed().as_millis() as u64,
-                error: None,
+                error: last_persist_err,
             }
         }
         Ok(Ok(OperationOutcome::Unsupported { .. })) => {

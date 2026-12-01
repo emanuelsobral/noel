@@ -300,6 +300,8 @@ pub struct LibraryFilter {
     pub search: Option<String>,
     pub provider_id: Option<String>,
     #[serde(default)]
+    pub exclude_providers: Vec<String>,
+    #[serde(default)]
     pub installed_only: bool,
     #[serde(default)]
     pub not_installed_only: bool,
@@ -377,6 +379,50 @@ pub struct StorageOverview {
     pub total_installed_games: i64,
     pub total_size_bytes: i64,
     pub volumes: Vec<StorageVolumeGroup>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GameWavePortItem {
+    pub id: String,
+    pub name: String,
+    pub category: Option<String>,
+    pub source_platform: Option<String>,
+    pub description: Option<String>,
+    pub project_url: Option<String>,
+    pub cover_url: Option<String>,
+    pub tags: Vec<String>,
+    pub folder_name: Option<String>,
+    pub executable_name: Option<String>,
+    pub installed: bool,
+    pub install_path: Option<String>,
+    pub executable_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GameWaveWebGameItem {
+    pub id: String,
+    pub name: String,
+    pub category: Option<String>,
+    pub source_platform: Option<String>,
+    pub browser_tech: Option<String>,
+    pub play_mode: Option<String>,
+    pub play_url: Option<String>,
+    pub project_url: Option<String>,
+    pub description: Option<String>,
+    pub cover_url: Option<String>,
+    pub tags: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GameWaveCatalogView {
+    pub detected: bool,
+    pub client_exe_path: Option<String>,
+    pub games_folder: Option<String>,
+    pub installed_count: usize,
+    pub total_ports: usize,
+    pub total_web_games: usize,
+    pub ports: Vec<GameWavePortItem>,
+    pub web_games: Vec<GameWaveWebGameItem>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

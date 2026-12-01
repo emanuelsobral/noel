@@ -44,6 +44,7 @@ A partir da Fase 1, todas as medições devem reportar **separadamente**:
 | `2026-11-30` | Fase 0 (`20f6878`) | N/A | *N/A* | *N/A* | *N/A* | *N/A* | Baseline documental |
 | `2026-11-30` | Fase 1 (MVP) | **36 jogos Steam reais** (`H:\` + `D:\`) + **5.000 sintéticos** (Vitest) | **`937 ms`** frio / **`146 ms`** quente | **`1,32 ms`** (`1.321 µs`) | *A medir em execução UI real* | *A medir em execução UI real* | Virtualização de 5.000 itens validada (`< 120` nós DOM); build `dist/` em `10,25 s` |
 | `2026-11-30` | Fase 2A | **216 descobertos → 214 jogos canônicos reais** (33 Steam + 0 Epic + 183 GOG, 2 agrupados) | **`1.345 ms`** total (Steam + Epic x64 + cópia temporária 17,9 MB GOG DB + WebCache) | **`< 2 ms`** | *A medir em execução UI real* | *A medir em execução UI real* | `214/214` capas locais (`100%` offline); modo hover `.webm` disponível para economizar GPU; build `dist/` em `6,06 s` |
+| `2026-11-30` | Fase 2B | **225 descobertos → 219 canônicos na Biblioteca + 4 na aba Hydra + 2.941 ports / 223 web games no catálogo GameWave** (7 provedores reais ativos) | **`1.425 ms`** total (Steam + Epic + GOG + Hydra SQLite/pasta + Hytale + GameWave + Horizon + serialização segura de escritas SQLite WAL) | **`< 2 ms`** | *A medir em execução UI real* | *A medir em execução UI real* | `write_lock` no `NexusDatabase` eliminou contenção `SQLITE_BUSY` durante descoberta paralela (recuperando 3 registros perdidos anteriormente); build `dist/` em `8,32 s` |
 
 ---
 

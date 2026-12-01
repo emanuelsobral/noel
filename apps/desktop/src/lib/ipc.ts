@@ -13,6 +13,7 @@ import type {
   DiscoverySummary,
   GameCardSummary,
   GameDetail,
+  GameWaveCatalogView,
   ImportConflictView,
   LaunchStatusEvent,
   LibraryFilter,
@@ -120,6 +121,14 @@ export const nexusApi = {
       gameId,
       installationId: installationId ?? null,
     }),
+
+  openExternalUrl: (url: string): Promise<string> => invoke<string>('open_external_url', { url }),
+
+  launchProviderClient: (providerId: string): Promise<number> =>
+    invoke<number>('launch_provider_client', { providerId }),
+
+  getGameWaveCatalog: (): Promise<GameWaveCatalogView> =>
+    invoke<GameWaveCatalogView>('get_gamewave_catalog'),
 
   getPreference: (key: string): Promise<string | null> =>
     invoke<string | null>('get_preference', { key }),
