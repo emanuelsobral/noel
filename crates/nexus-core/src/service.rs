@@ -34,7 +34,7 @@ pub struct NexusCore {
     artwork: ArtworkService,
     steam_api: Arc<SteamWebApiService>,
     auth: AuthService,
-    sync_manager: SyncManager,
+    sync_manager: Arc<SyncManager>,
     active_discovery_cancel: Mutex<Option<CancellationToken>>,
     active_batch_art_cancel: Mutex<Option<CancellationToken>>,
     active_sync_cancel: Mutex<Option<CancellationToken>>,
@@ -59,13 +59,13 @@ impl NexusCore {
         let artwork = ArtworkService::new(db.clone(), paths.clone())?;
         let steam_api = Arc::new(SteamWebApiService::new(db.clone())?);
         let auth = AuthService::new(db.clone())?;
-        let sync_manager = SyncManager::new(
+        let sync_manager = Arc::new(SyncManager::new(
             db.clone(),
             auth.clone(),
             Arc::clone(&steam_api),
             Arc::clone(&discovery),
             Arc::clone(&events),
-        )?;
+        )?);
 
         Ok(Self {
             paths,
@@ -154,6 +154,28 @@ impl NexusCore {
                 let art = self.artwork.clone();
                 tokio::spawn(async move {
                     let _ = art.auto_fill_xbox_official_covers().await;
+                });
+            }
+            if trigger_kind == "manual" {
+                let sm = Arc::clone(&self.sync_manager);
+                let pf = provider_filter.map(str::to_string);
+                tokio::spawn(async move {
+                    let sync_cancel = CancellationToken::new();
+                    match pf.as_deref() {
+                        None => {
+                            let _ = sm
+                                .sync_all_connected("discovery_refresh", sync_cancel)
+                                .await;
+                        }
+                        Some("steam") | Some("gog") => {
+                            if let Some(pid) = pf {
+                                let _ = sm
+                                    .sync_provider(&pid, "discovery_refresh", sync_cancel)
+                                    .await;
+                            }
+                        }
+                        _ => {}
+                    }
                 });
             }
         }

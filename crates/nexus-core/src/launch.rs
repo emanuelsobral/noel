@@ -31,10 +31,38 @@ pub struct WindowsProcessSpawner;
 
 impl ProcessSpawner for WindowsProcessSpawner {
     fn open_protocol_uri(&self, uri: &str) -> Result<(), CoreError> {
-        // Invokes explorer.exe directly via CreateProcessW argv (never cmd.exe /C).
-        Command::new("explorer.exe").arg(uri).spawn().map_err(|e| {
-            CoreError::Launch(format!("falha ao acionar protocolo autorizado: {e}"))
-        })?;
+        let trimmed = uri.trim();
+        // On Windows, `explorer.exe` frequently misinterprets long `https://` URLs containing
+        // query strings (`?`, `&`, `=`) and opens File Explorer instead of the default browser.
+        // Resolve the real default browser executable from `UrlAssociations\https\UserChoice`
+        // and launch it directly via `CreateProcessW` (never `cmd.exe /C`).
+        if trimmed.starts_with("https://") || trimmed.starts_with("http://") {
+            if let Some(browser_exe) = resolve_default_windows_browser() {
+                Command::new(&browser_exe)
+                    .arg(trimmed)
+                    .spawn()
+                    .map_err(|e| {
+                        CoreError::Launch(format!("falha ao abrir URL no navegador padrão: {e}"))
+                    })?;
+                return Ok(());
+            }
+            Command::new("rundll32.exe")
+                .arg("url.dll,FileProtocolHandler")
+                .arg(trimmed)
+                .spawn()
+                .map_err(|e| {
+                    CoreError::Launch(format!("falha ao abrir URL no navegador padrão: {e}"))
+                })?;
+            return Ok(());
+        }
+
+        // Launcher protocols (`steam://`, `uplay://`, `shell:AppsFolder\...`, etc.)
+        Command::new("explorer.exe")
+            .arg(trimmed)
+            .spawn()
+            .map_err(|e| {
+                CoreError::Launch(format!("falha ao acionar protocolo autorizado: {e}"))
+            })?;
         Ok(())
     }
 
@@ -62,6 +90,62 @@ impl ProcessSpawner for WindowsProcessSpawner {
             .map_err(|e| CoreError::Launch(format!("falha ao abrir pasta no Explorer: {e}")))?;
         Ok(())
     }
+}
+
+/// Resolves the user's configured default HTTPS browser executable on Windows via
+/// `HKCU\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice`.
+fn resolve_default_windows_browser() -> Option<std::path::PathBuf> {
+    #[cfg(windows)]
+    {
+        use winreg::RegKey;
+        use winreg::enums::{HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, KEY_READ};
+
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        let prog_id: String = hkcu
+            .open_subkey_with_flags(
+                "Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\https\\UserChoice",
+                KEY_READ,
+            )
+            .ok()?
+            .get_value("ProgId")
+            .ok()?;
+
+        let hkcr = RegKey::predef(HKEY_CLASSES_ROOT);
+        let cmd_template: String = hkcr
+            .open_subkey_with_flags(format!("{prog_id}\\shell\\open\\command"), KEY_READ)
+            .ok()?
+            .get_value("")
+            .ok()?;
+
+        let exe = parse_command_executable(&cmd_template)?;
+        let path = std::path::PathBuf::from(exe);
+        if path.is_file()
+            && path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+        {
+            return Some(path);
+        }
+    }
+    None
+}
+
+/// Extracts the leading executable path from a Windows registry shell open command template
+/// such as `"C:\Users\gamer\AppData\Local\Programs\Opera\opera.exe" -noautoupdate -- "%1"`.
+pub fn parse_command_executable(template: &str) -> Option<String> {
+    let trimmed = template.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(rest) = trimmed.strip_prefix('"') {
+        let end = rest.find('"')?;
+        let exe = rest[..end].trim();
+        return (!exe.is_empty()).then(|| exe.to_string());
+    }
+    let end = trimmed.find(char::is_whitespace).unwrap_or(trimmed.len());
+    let exe = trimmed[..end].trim();
+    (!exe.is_empty()).then(|| exe.to_string())
 }
 
 pub struct LaunchEngine {
@@ -521,5 +605,28 @@ mod tests {
         let recorded = spawner.uris.lock().map_err(|_| "lock poisoned")?;
         assert_eq!(recorded.as_slice(), &["steam://rungameid/105600"]);
         Ok(())
+    }
+
+    #[test]
+    fn parses_default_browser_command_templates() {
+        assert_eq!(
+            parse_command_executable(
+                "\"C:\\Users\\gamer\\AppData\\Local\\Programs\\Opera\\opera.exe\" -noautoupdate -- \"%1\""
+            )
+            .as_deref(),
+            Some("C:\\Users\\gamer\\AppData\\Local\\Programs\\Opera\\opera.exe")
+        );
+        assert_eq!(
+            parse_command_executable(
+                "\"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe\" --single-argument %1"
+            )
+            .as_deref(),
+            Some("C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe")
+        );
+        assert_eq!(
+            parse_command_executable("C:\\Browser\\firefox.exe -url %1").as_deref(),
+            Some("C:\\Browser\\firefox.exe")
+        );
+        assert_eq!(parse_command_executable("   "), None);
     }
 }

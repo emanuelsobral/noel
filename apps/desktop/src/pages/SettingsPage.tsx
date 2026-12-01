@@ -116,13 +116,20 @@ export function SettingsPage() {
   const saveSteamApiMutation = useMutation({
     mutationFn: () =>
       nexusApi.configureSteamWebApi(steamApiKeyDraft.trim() || null, steamIdDraft.trim() || null),
-    onSuccess: () => {
+    onSuccess: (status) => {
       setSteamApiKeyDraft('');
       setSteamMessage({
         kind: 'ok',
-        text: 'Configuração da Steam Web API salva com segurança no Windows Credential Manager.',
+        text: status.configured
+          ? 'Configuração salva no Windows Credential Manager. Iniciando sincronização automática da conta Steam...'
+          : 'Configuração da Steam salva.',
       });
       void queryClient.invalidateQueries({ queryKey: ['steam-web-api-status'] });
+      void queryClient.invalidateQueries({ queryKey: ['accounts'] });
+      void queryClient.invalidateQueries({ queryKey: ['providers'] });
+      if (status.configured) {
+        syncSteamOwnedMutation.mutate();
+      }
     },
     onError: (err) => {
       setSteamMessage({

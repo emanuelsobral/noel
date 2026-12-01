@@ -822,11 +822,24 @@ pub fn run() {
                 .map_err(|e| Box::new(e) as Box<dyn std::error::Error>)?;
             let core = Arc::new(core);
 
-            // Trigger initial incremental discovery asynchronously so UI opens without blocking
+            // Trigger initial incremental discovery + automatic account sync asynchronously so UI opens without blocking
             let bg_core = Arc::clone(&core);
             tauri::async_runtime::spawn(async move {
                 if let Err(err) = bg_core.run_discovery("startup", None).await {
                     error!(error = %err, "Erro durante descoberta inicial em segundo plano");
+                }
+                if let Err(err) = bg_core.sync_all_accounts("startup").await {
+                    error!(error = %err, "Erro durante sincronização automática de contas no boot");
+                }
+
+                // Periodic automatic account synchronization every 30 minutes while running
+                let mut ticker = tokio::time::interval(std::time::Duration::from_secs(30 * 60));
+                ticker.tick().await; // consume immediate initial tick
+                loop {
+                    ticker.tick().await;
+                    if let Err(err) = bg_core.sync_all_accounts("scheduled").await {
+                        error!(error = %err, "Erro durante sincronização automática periódica");
+                    }
                 }
             });
 

@@ -23,6 +23,7 @@ tracing-appender.workspace = true
 tracing-subscriber.workspace = true
 url.workspace = true
 uuid.workspace = true
+winreg.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -516,6 +516,44 @@ impl SyncManager {
 
         match res {
             Ok((summary, attempts)) => {
+                // Ensure `accounts` row exists and reflects real Steam persona name if API key was saved manually
+                if let Ok(st) = self.steam_api.status().await
+                    && let Some(ref sid) = st.steam_id
+                {
+                    let existing = self
+                        .db
+                        .get_account_for_provider("steam")
+                        .await
+                        .ok()
+                        .flatten();
+                    let (persona_name, avatar_url) =
+                        self.auth.fetch_steam_persona_if_available(sid).await;
+                    let auth_method = existing
+                        .as_ref()
+                        .map(|(a, _)| a.auth_method)
+                        .unwrap_or(nexus_domain::AuthMethod::ApiKey);
+                    let cred_ref = existing
+                        .as_ref()
+                        .map(|(_, r)| r.clone())
+                        .unwrap_or_else(|| "web_api_key".into());
+                    let display_name = persona_name
+                        .or_else(|| existing.as_ref().map(|(a, _)| a.display_name.clone()))
+                        .unwrap_or_else(|| format!("Steam {sid}"));
+                    let _ = self
+                        .db
+                        .upsert_account(&nexus_domain::UpsertAccountRecord {
+                            provider_id: "steam".into(),
+                            external_account_id: sid.clone(),
+                            display_name,
+                            avatar_url,
+                            auth_method,
+                            credential_ref: cred_ref,
+                            status: AccountConnectionStatus::Connected,
+                            scopes: vec!["owned_games:read".into()],
+                            expires_at: None,
+                        })
+                        .await;
+                }
                 let _ = self
                     .db
                     .update_account_status("steam", AccountConnectionStatus::Connected, None, true)

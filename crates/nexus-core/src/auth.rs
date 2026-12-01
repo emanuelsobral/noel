@@ -522,7 +522,7 @@ impl AuthService {
         Ok(account)
     }
 
-    async fn fetch_steam_persona_if_available(
+    pub(crate) async fn fetch_steam_persona_if_available(
         &self,
         steam_id: &str,
     ) -> (Option<String>, Option<String>) {

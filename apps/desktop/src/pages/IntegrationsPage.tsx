@@ -82,6 +82,7 @@ export function IntegrationsPage() {
 
   const [feedback, setFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
   const [gogCodeOpen, setGogCodeOpen] = useState(false);
+  const [gogAuthUrl, setGogAuthUrl] = useState<string | null>(null);
   const [gogCodeDraft, setGogCodeDraft] = useState('');
 
   const invalidateAll = () => {
@@ -167,9 +168,10 @@ export function IntegrationsPage() {
     onSuccess: (acc) => {
       setFeedback({
         kind: 'ok',
-        text: `Conta Steam conectada com sucesso via OpenID 2.0 (${acc.display_name}).`,
+        text: `Conta Steam conectada via OpenID 2.0 (${acc.display_name}). Sincronizando biblioteca automaticamente...`,
       });
       invalidateAll();
+      syncOneMutation.mutate('steam');
     },
     onError: (err) => {
       setFeedback({ kind: 'err', text: err instanceof Error ? err.message : String(err) });
@@ -178,11 +180,12 @@ export function IntegrationsPage() {
 
   const startGogMutation = useMutation({
     mutationFn: () => nexusApi.startGogOAuth(),
-    onSuccess: () => {
+    onSuccess: (res) => {
+      setGogAuthUrl(res.authorize_url);
       setGogCodeOpen(true);
       setFeedback({
         kind: 'ok',
-        text: 'Login oficial da GOG aberto no navegador padrão. Após entrar, cole abaixo a URL de retorno (ou o código ?code=...).',
+        text: 'Login oficial da GOG aberto no seu navegador padrão. Após entrar, cole abaixo a URL de retorno (ou o código ?code=...).',
       });
     },
     onError: (err) => {
@@ -195,11 +198,13 @@ export function IntegrationsPage() {
     onSuccess: (acc) => {
       setGogCodeDraft('');
       setGogCodeOpen(false);
+      setGogAuthUrl(null);
       setFeedback({
         kind: 'ok',
-        text: `Conta GOG conectada (${acc.display_name})! Tokens salvos com segurança no Windows Credential Manager.`,
+        text: `Conta GOG conectada (${acc.display_name})! Sincronizando biblioteca GOG automaticamente...`,
       });
       invalidateAll();
+      syncOneMutation.mutate('gog');
     },
     onError: (err) => {
       setFeedback({ kind: 'err', text: err instanceof Error ? err.message : String(err) });
@@ -469,7 +474,7 @@ export function IntegrationsPage() {
                     className="mt-1.5 w-full rounded-md border border-[#232B3D] bg-[#11151E] px-2.5 py-1.5 font-mono text-xs text-[#EEF2FA] placeholder:text-[#5B6780] focus:border-[#4C82FF] focus:outline-none"
                   />
                 </label>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="submit"
                     disabled={completeGogMutation.isPending || !gogCodeDraft.trim()}
@@ -477,6 +482,21 @@ export function IntegrationsPage() {
                   >
                     {completeGogMutation.isPending ? 'Validando...' : 'Concluir conexão GOG'}
                   </button>
+                  {gogAuthUrl && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(gogAuthUrl);
+                        setFeedback({
+                          kind: 'ok',
+                          text: 'Link de login GOG copiado para a área de transferência.',
+                        });
+                      }}
+                      className="rounded-md border border-[#232B3D] bg-[#181E2B] px-2.5 py-1.5 text-xs text-[#EEF2FA] hover:border-[#3A4868]"
+                    >
+                      Copiar link de login
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
