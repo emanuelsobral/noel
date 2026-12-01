@@ -8,6 +8,8 @@ import type { AchievementSource } from '../types/ipc';
 
 const SOURCE_LABELS: Record<AchievementSource, string> = {
   official_steam: 'Steam Oficial',
+  official_gog: 'GOG Oficial',
+  official_xbox_cache: 'Xbox App Oficial',
   official_galaxy_cache: 'Cache GOG Galaxy',
   third_party_hydra: 'Hydra (Terceiros)',
 };

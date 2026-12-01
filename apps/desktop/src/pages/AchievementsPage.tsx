@@ -13,9 +13,17 @@ const SOURCE_LABELS: Record<AchievementSource, { label: string; tone: string }> 
     label: 'Steam Oficial',
     tone: 'border-[#4C82FF]/40 bg-[#4C82FF]/15 text-[#CFE0FF]',
   },
+  official_gog: {
+    label: 'GOG Oficial',
+    tone: 'border-[#9B7BFF]/40 bg-[#9B7BFF]/15 text-[#E1D4FF]',
+  },
+  official_xbox_cache: {
+    label: 'Xbox App Oficial',
+    tone: 'border-[#2FD187]/40 bg-[#2FD187]/15 text-[#B6F7D8]',
+  },
   official_galaxy_cache: {
     label: 'Cache GOG Galaxy',
-    tone: 'border-[#9B7BFF]/40 bg-[#9B7BFF]/15 text-[#E1D4FF]',
+    tone: 'border-[#6E7C99]/40 bg-[#181E2B] text-[#CBD5E8]',
   },
   third_party_hydra: {
     label: 'Hydra (Terceiros)',
@@ -30,6 +38,7 @@ const PROVIDER_FILTERS = [
   { id: 'xbox', label: 'Xbox' },
   { id: 'ea', label: 'EA' },
   { id: 'ubisoft', label: 'Ubisoft' },
+  { id: 'hydra', label: 'Hydra (Terceiros)' },
 ];
 
 export function AchievementsPage() {
@@ -69,8 +78,8 @@ export function AchievementsPage() {
             Central Universal de Conquistas
           </h1>
           <p className="mt-1 text-sm text-[#94A0B8]">
-            Progresso consolidado de conquistas oficiais (Steam Web API) e cache local verificado
-            (GOG Galaxy 2.0), com identificação clara de origem e raridade.
+            Progresso consolidado de conquistas oficiais (Steam Web API, GOG OAuth, Xbox App nativo
+            e cache GOG Galaxy) e registros locais do Hydra separados como terceiros.
           </p>
         </div>
 

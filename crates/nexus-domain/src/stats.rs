@@ -8,6 +8,8 @@ use crate::BacklogStatus;
 #[serde(rename_all = "snake_case")]
 pub enum AchievementSource {
     OfficialSteam,
+    OfficialGog,
+    OfficialXboxCache,
     OfficialGalaxyCache,
     ThirdPartyHydra,
 }
@@ -16,6 +18,8 @@ impl AchievementSource {
     pub const fn as_str(&self) -> &'static str {
         match self {
             Self::OfficialSteam => "official_steam",
+            Self::OfficialGog => "official_gog",
+            Self::OfficialXboxCache => "official_xbox_cache",
             Self::OfficialGalaxyCache => "official_galaxy_cache",
             Self::ThirdPartyHydra => "third_party_hydra",
         }
@@ -24,6 +28,8 @@ impl AchievementSource {
     pub fn from_db(value: &str) -> Self {
         match value {
             "official_steam" => Self::OfficialSteam,
+            "official_gog" => Self::OfficialGog,
+            "official_xbox_cache" => Self::OfficialXboxCache,
             "third_party_hydra" => Self::ThirdPartyHydra,
             _ => Self::OfficialGalaxyCache,
         }

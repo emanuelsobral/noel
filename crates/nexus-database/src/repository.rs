@@ -3359,6 +3359,63 @@ impl NexusDatabase {
         Ok(list)
     }
 
+    /// Lists all non-hidden GOG games `(game_id, product_id, canonical_title)` for GOG OAuth achievement sync.
+    pub async fn list_gog_games_for_achievement_sync(
+        &self,
+    ) -> Result<Vec<(Uuid, String, String)>, DatabaseError> {
+        let rows = sqlx::query(
+            r#"
+            SELECT g.id AS game_id, pg.external_id AS product_id, g.canonical_title
+            FROM provider_games pg
+            JOIN games g ON g.id = pg.game_id
+            WHERE pg.provider_id = 'gog'
+              AND pg.entitlement_type != 'former_subscription'
+              AND g.is_hidden = 0
+            ORDER BY g.total_playtime_seconds DESC, g.sort_title ASC
+            "#,
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        let mut list = Vec::with_capacity(rows.len());
+        for r in rows {
+            list.push((
+                Uuid::parse_str(&r.try_get::<String, _>("game_id")?)?,
+                r.try_get("product_id")?,
+                r.try_get("canonical_title")?,
+            ));
+        }
+        Ok(list)
+    }
+
+    /// Lists all Hydra local games `(game_id, external_id, source_metadata_json)` for reading
+    /// local Hydra achievements strictly under `ThirdPartyHydra`.
+    pub async fn list_hydra_games_for_achievement_sync(
+        &self,
+    ) -> Result<Vec<(Uuid, String, Option<String>)>, DatabaseError> {
+        let rows = sqlx::query(
+            r#"
+            SELECT g.id AS game_id, pg.external_id, pg.source_metadata_json
+            FROM provider_games pg
+            JOIN games g ON g.id = pg.game_id
+            WHERE pg.provider_id = 'hydra'
+              AND g.is_hidden = 0
+            "#,
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        let mut list = Vec::with_capacity(rows.len());
+        for r in rows {
+            list.push((
+                Uuid::parse_str(&r.try_get::<String, _>("game_id")?)?,
+                r.try_get("external_id")?,
+                r.try_get("source_metadata_json")?,
+            ));
+        }
+        Ok(list)
+    }
+
     pub async fn get_steam_app_id_for_game(
         &self,
         game_id: Uuid,
@@ -3408,7 +3465,8 @@ impl NexusDatabase {
                     unlocked_at = COALESCE(excluded.unlocked_at, achievements.unlocked_at),
                     rarity_percent = COALESCE(excluded.rarity_percent, achievements.rarity_percent),
                     source = CASE
-                        WHEN achievements.source = 'official_steam' AND excluded.source != 'official_steam'
+                        WHEN achievements.source IN ('official_steam', 'official_gog', 'official_xbox_cache')
+                             AND excluded.source = 'official_galaxy_cache'
                             THEN achievements.source
                         ELSE excluded.source
                     END,
@@ -3472,7 +3530,14 @@ impl NexusDatabase {
             if view.is_unlocked {
                 unlocked_count += 1;
             }
-            if primary_source.is_none() || view.source == AchievementSource::OfficialSteam {
+            if primary_source.is_none()
+                || matches!(
+                    view.source,
+                    AchievementSource::OfficialSteam
+                        | AchievementSource::OfficialGog
+                        | AchievementSource::OfficialXboxCache
+                )
+            {
                 primary_source = Some(view.source);
             }
             achievements.push(view);

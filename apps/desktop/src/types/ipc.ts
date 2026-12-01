@@ -514,7 +514,12 @@ export interface DiagnosticsSnapshot {
   providers_count: number;
 }
 
-export type AchievementSource = 'official_steam' | 'official_galaxy_cache' | 'third_party_hydra';
+export type AchievementSource =
+  | 'official_steam'
+  | 'official_gog'
+  | 'official_xbox_cache'
+  | 'official_galaxy_cache'
+  | 'third_party_hydra';
 
 export interface AchievementView {
   id: string;

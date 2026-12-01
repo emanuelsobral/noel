@@ -697,7 +697,7 @@ impl NexusCore {
     }
 
     pub async fn sync_local_achievements(&self) -> Result<AchievementSyncSummary, CoreError> {
-        self.achievements.sync_galaxy_local_achievements().await
+        self.achievements.sync_all_local_achievements().await
     }
 
     pub async fn sync_steam_game_achievements(
@@ -719,7 +719,7 @@ impl NexusCore {
         }
         let result = self
             .achievements
-            .sync_all_achievements(false, Arc::clone(&self.events), token)
+            .sync_all_achievements(&self.auth, false, Arc::clone(&self.events), token)
             .await;
         let mut slot = self.active_ach_sync_cancel.lock().await;
         *slot = None;
@@ -744,7 +744,7 @@ impl NexusCore {
         }
         let result = self
             .achievements
-            .sync_all_achievements(true, Arc::clone(&self.events), token)
+            .sync_all_achievements(&self.auth, true, Arc::clone(&self.events), token)
             .await;
         let mut slot = self.active_ach_sync_cancel.lock().await;
         *slot = None;
