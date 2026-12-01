@@ -21,7 +21,7 @@ use crate::paths::NexusPaths;
 const SGDB_SERVICE_NAME: &str = "com.nexus.gaminghub.steamgriddb";
 const SGDB_ACCOUNT_NAME: &str = "api_key";
 const SGDB_BASE_URL: &str = "https://www.steamgriddb.com/api/v2";
-const MAX_ARTWORK_BYTES: u64 = 25 * 1024 * 1024;
+const MAX_ARTWORK_BYTES: u64 = 100 * 1024 * 1024;
 const CACHE_EXTENSIONS: &[&str] = &["png", "jpg", "webp", "gif", "ico", "webm"];
 
 #[derive(Debug, Deserialize)]
@@ -73,7 +73,7 @@ pub struct ArtworkService {
 impl ArtworkService {
     pub fn new(db: NexusDatabase, paths: NexusPaths) -> Result<Self, CoreError> {
         let http = Client::builder()
-            .timeout(Duration::from_secs(20))
+            .timeout(Duration::from_secs(60))
             .user_agent(concat!("NEXUS-Gaming-Hub/", env!("CARGO_PKG_VERSION")))
             .build()
             .map_err(|e| CoreError::Artwork(format!("falha ao inicializar cliente HTTP: {e}")))?;
@@ -419,15 +419,22 @@ impl ArtworkService {
         if let Some(len) = resp.content_length()
             && len > MAX_ARTWORK_BYTES
         {
-            return Err(CoreError::Artwork(
-                "arte remota excede limite seguro de 25 MB".into(),
-            ));
+            let mb = len as f64 / (1024.0 * 1024.0);
+            return Err(CoreError::Artwork(format!(
+                "arte remota ({mb:.1} MB) excede o limite seguro de 100 MB"
+            )));
         }
 
         let bytes = resp
             .bytes()
             .await
             .map_err(|e| CoreError::Artwork(format!("falha ao ler bytes da arte: {e}")))?;
+        if bytes.len() as u64 > MAX_ARTWORK_BYTES {
+            let mb = bytes.len() as f64 / (1024.0 * 1024.0);
+            return Err(CoreError::Artwork(format!(
+                "arte remota ({mb:.1} MB) excede o limite seguro de 100 MB"
+            )));
+        }
 
         let dest = self.save_validated_bytes(game_id, kind, &bytes)?;
         let dest_str = dest.to_string_lossy().to_string();
@@ -457,9 +464,10 @@ impl ArtworkService {
 
         let meta = std::fs::metadata(src)?;
         if meta.len() > MAX_ARTWORK_BYTES {
-            return Err(CoreError::Artwork(
-                "arquivo de arte excede o limite máximo de 25 MB".into(),
-            ));
+            let mb = meta.len() as f64 / (1024.0 * 1024.0);
+            return Err(CoreError::Artwork(format!(
+                "arquivo de arte ({mb:.1} MB) excede o limite máximo de 100 MB"
+            )));
         }
 
         let bytes = std::fs::read(src)?;

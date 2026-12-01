@@ -20,6 +20,65 @@ type GameWaveTab = 'installed' | 'ports' | 'web';
 
 const PAGE_LIMIT = 60;
 
+function GameWaveCover({
+  coverUrl,
+  title,
+  badge,
+  badgeTone = 'neutral',
+}: {
+  coverUrl: string | null;
+  title: string;
+  badge?: string | null;
+  badgeTone?: 'green' | 'amber' | 'neutral';
+}) {
+  const [failed, setFailed] = useState(false);
+
+  const badgeClass =
+    badgeTone === 'green'
+      ? 'bg-[#2FD187]/90 text-[#090B10]'
+      : badgeTone === 'amber'
+        ? 'bg-[#F5B749]/90 text-[#090B10]'
+        : 'bg-[#090B10]/85 text-[#CBD5E8] border border-[#232B3D]';
+
+  return (
+    <div className="relative aspect-[2/3] w-full overflow-hidden bg-gradient-to-br from-[#161D2E] via-[#101522] to-[#0A0D14]">
+      {coverUrl && !failed ? (
+        <img
+          src={coverUrl}
+          alt={title}
+          loading="lazy"
+          decoding="async"
+          referrerPolicy="no-referrer"
+          onError={() => setFailed(true)}
+          className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+        />
+      ) : (
+        <div className="flex h-full w-full flex-col items-center justify-center p-4 text-center">
+          <span
+            className="line-clamp-3 text-sm font-semibold leading-snug text-[#CBD5E8]"
+            style={{ fontFamily: 'var(--font-display)' }}
+          >
+            {title}
+          </span>
+          <span className="mt-2 rounded bg-[#181E2B] px-2 py-0.5 text-[10px] text-[#6E7C99]">
+            GameWave
+          </span>
+        </div>
+      )}
+
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-[#11151E] via-[#11151E]/50 to-transparent" />
+
+      {badge && (
+        <span
+          className={`absolute right-2 top-2 rounded px-2 py-0.5 text-[10px] font-semibold backdrop-blur-sm ${badgeClass}`}
+        >
+          {badge}
+        </span>
+      )}
+    </div>
+  );
+}
+
 export function GameWavePage() {
   const queryClient = useQueryClient();
   const setLaunchStatus = useUiStore((s) => s.setLaunchStatus);
@@ -392,66 +451,63 @@ export function GameWavePage() {
             </span>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
             {filteredPorts.slice(0, visibleLimit).map((port) => (
               <article
                 key={port.id}
-                className="flex flex-col justify-between rounded-xl border border-[#232B3D] bg-[#11151E] p-4"
+                className="group flex flex-col overflow-hidden rounded-xl border border-[#232B3D] bg-[#11151E] transition-colors hover:border-[#3A4868]"
               >
-                <div>
-                  <div className="flex items-start justify-between gap-2">
-                    <h2 className="text-sm font-semibold text-[#EEF2FA]">{port.name}</h2>
-                    <span
-                      className={`shrink-0 rounded px-2 py-0.5 text-[10px] font-medium ${
-                        port.installed
-                          ? 'bg-[#2FD187]/15 text-[#2FD187]'
-                          : 'bg-[#232B3D] text-[#94A0B8]'
-                      }`}
+                <GameWaveCover
+                  coverUrl={port.cover_url}
+                  title={port.name}
+                  badge={port.installed ? 'Instalado' : port.source_platform}
+                  badgeTone={port.installed ? 'green' : 'neutral'}
+                />
+
+                <div className="flex flex-1 flex-col justify-between p-3">
+                  <div>
+                    <h2
+                      title={port.name}
+                      className="line-clamp-2 text-xs font-semibold leading-snug text-[#EEF2FA]"
                     >
-                      {port.installed ? 'Instalado' : 'Catálogo'}
-                    </span>
+                      {port.name}
+                    </h2>
+
+                    <div className="mt-1.5 flex flex-wrap gap-1 text-[10px]">
+                      {port.category && (
+                        <span className="rounded border border-[#232B3D] bg-[#0D1017] px-1.5 py-0.5 text-[#94A0B8]">
+                          {port.category}
+                        </span>
+                      )}
+                      {port.installed && port.source_platform && (
+                        <span className="rounded border border-[#232B3D] bg-[#0D1017] px-1.5 py-0.5 text-[#CBD5E8]">
+                          {port.source_platform}
+                        </span>
+                      )}
+                    </div>
                   </div>
 
-                  <div className="mt-1.5 flex flex-wrap gap-1.5 text-[10px]">
-                    {port.source_platform && (
-                      <span className="rounded border border-[#232B3D] bg-[#0D1017] px-1.5 py-0.5 text-[#CBD5E8]">
-                        {port.source_platform}
-                      </span>
+                  <div className="mt-2.5 flex items-center gap-1.5 border-t border-[#232B3D]/60 pt-2">
+                    {catalog?.client_exe_path && (
+                      <button
+                        type="button"
+                        onClick={() => openClientMutation.mutate()}
+                        className="flex-1 rounded-md bg-[#4C82FF]/15 px-2 py-1 text-[11px] font-medium text-[#CFE0FF] hover:bg-[#4C82FF]/25"
+                      >
+                        GameWave
+                      </button>
                     )}
-                    {port.category && (
-                      <span className="rounded border border-[#232B3D] bg-[#0D1017] px-1.5 py-0.5 text-[#94A0B8]">
-                        {port.category}
-                      </span>
+                    {port.project_url && (
+                      <button
+                        type="button"
+                        title="Abrir página do projeto no navegador"
+                        onClick={() => openUrlMutation.mutate(port.project_url ?? '')}
+                        className="inline-flex items-center justify-center rounded-md border border-[#232B3D] bg-[#181E2B] p-1.5 text-[#EEF2FA] hover:border-[#3A4868]"
+                      >
+                        <ExternalLink className="h-3 w-3" />
+                      </button>
                     )}
                   </div>
-
-                  {port.description && (
-                    <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-[#94A0B8]">
-                      {port.description}
-                    </p>
-                  )}
-                </div>
-
-                <div className="mt-3 flex flex-wrap items-center justify-end gap-2 border-t border-[#232B3D]/60 pt-2.5">
-                  {port.project_url && (
-                    <button
-                      type="button"
-                      onClick={() => openUrlMutation.mutate(port.project_url ?? '')}
-                      className="inline-flex items-center gap-1 rounded-md border border-[#232B3D] bg-[#181E2B] px-2.5 py-1 text-[11px] font-medium text-[#EEF2FA] hover:border-[#3A4868]"
-                    >
-                      <ExternalLink className="h-3 w-3" />
-                      Projeto
-                    </button>
-                  )}
-                  {catalog?.client_exe_path && (
-                    <button
-                      type="button"
-                      onClick={() => openClientMutation.mutate()}
-                      className="inline-flex items-center gap-1 rounded-md bg-[#4C82FF]/15 px-2.5 py-1 text-[11px] font-medium text-[#CFE0FF] hover:bg-[#4C82FF]/25"
-                    >
-                      Abrir no GameWave
-                    </button>
-                  )}
                 </div>
               </article>
             ))}
@@ -482,63 +538,66 @@ export function GameWavePage() {
             </span>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
             {filteredWebGames.slice(0, visibleLimit).map((wg) => (
               <article
                 key={wg.id}
-                className="flex flex-col justify-between rounded-xl border border-[#232B3D] bg-[#11151E] p-4"
+                className="group flex flex-col overflow-hidden rounded-xl border border-[#232B3D] bg-[#11151E] transition-colors hover:border-[#3A4868]"
               >
-                <div>
-                  <div className="flex items-start justify-between gap-2">
-                    <h2 className="text-sm font-semibold text-[#EEF2FA]">{wg.name}</h2>
-                    {wg.browser_tech && (
-                      <span className="shrink-0 rounded bg-[#F5B749]/15 px-2 py-0.5 text-[10px] font-medium text-[#F5B749]">
-                        {wg.browser_tech}
-                      </span>
-                    )}
+                <GameWaveCover
+                  coverUrl={wg.cover_url}
+                  title={wg.name}
+                  badge={wg.browser_tech ?? wg.source_platform}
+                  badgeTone={wg.browser_tech ? 'amber' : 'neutral'}
+                />
+
+                <div className="flex flex-1 flex-col justify-between p-3">
+                  <div>
+                    <h2
+                      title={wg.name}
+                      className="line-clamp-2 text-xs font-semibold leading-snug text-[#EEF2FA]"
+                    >
+                      {wg.name}
+                    </h2>
+
+                    <div className="mt-1.5 flex flex-wrap gap-1 text-[10px]">
+                      {wg.source_platform && (
+                        <span className="rounded border border-[#232B3D] bg-[#0D1017] px-1.5 py-0.5 text-[#CBD5E8]">
+                          {wg.source_platform}
+                        </span>
+                      )}
+                      {wg.category && (
+                        <span className="rounded border border-[#232B3D] bg-[#0D1017] px-1.5 py-0.5 text-[#94A0B8]">
+                          {wg.category}
+                        </span>
+                      )}
+                    </div>
                   </div>
 
-                  <div className="mt-1.5 flex flex-wrap gap-1.5 text-[10px]">
-                    {wg.source_platform && (
-                      <span className="rounded border border-[#232B3D] bg-[#0D1017] px-1.5 py-0.5 text-[#CBD5E8]">
-                        {wg.source_platform}
-                      </span>
+                  <div className="mt-2.5 flex items-center gap-1.5 border-t border-[#232B3D]/60 pt-2">
+                    {wg.play_url ? (
+                      <button
+                        type="button"
+                        onClick={() => openUrlMutation.mutate(wg.play_url ?? '')}
+                        className="inline-flex flex-1 items-center justify-center gap-1 rounded-md bg-[#4C82FF] px-2 py-1 text-[11px] font-semibold text-white hover:bg-[#3B71EE]"
+                      >
+                        <Play className="h-3 w-3 fill-current" />
+                        Jogar
+                      </button>
+                    ) : (
+                      <span className="flex-1 text-[10px] text-[#6E7C99]">Sem demo pública</span>
                     )}
-                    {wg.category && (
-                      <span className="rounded border border-[#232B3D] bg-[#0D1017] px-1.5 py-0.5 text-[#94A0B8]">
-                        {wg.category}
-                      </span>
+                    {wg.project_url && (
+                      <button
+                        type="button"
+                        title="Abrir repositório no navegador"
+                        onClick={() => openUrlMutation.mutate(wg.project_url ?? '')}
+                        className="inline-flex items-center justify-center rounded-md border border-[#232B3D] bg-[#181E2B] p-1.5 text-[#EEF2FA] hover:border-[#3A4868]"
+                      >
+                        <ExternalLink className="h-3 w-3" />
+                      </button>
                     )}
                   </div>
-
-                  {wg.description && (
-                    <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-[#94A0B8]">
-                      {wg.description}
-                    </p>
-                  )}
-                </div>
-
-                <div className="mt-3 flex flex-wrap items-center justify-end gap-2 border-t border-[#232B3D]/60 pt-2.5">
-                  {wg.project_url && (
-                    <button
-                      type="button"
-                      onClick={() => openUrlMutation.mutate(wg.project_url ?? '')}
-                      className="inline-flex items-center gap-1 rounded-md border border-[#232B3D] bg-[#181E2B] px-2.5 py-1 text-[11px] font-medium text-[#EEF2FA] hover:border-[#3A4868]"
-                    >
-                      <ExternalLink className="h-3 w-3" />
-                      Repositório
-                    </button>
-                  )}
-                  {wg.play_url && (
-                    <button
-                      type="button"
-                      onClick={() => openUrlMutation.mutate(wg.play_url ?? '')}
-                      className="inline-flex items-center gap-1 rounded-md bg-[#4C82FF] px-3 py-1 text-[11px] font-semibold text-white hover:bg-[#3B71EE]"
-                    >
-                      <Play className="h-3 w-3 fill-current" />
-                      Jogar no navegador
-                    </button>
-                  )}
                 </div>
               </article>
             ))}

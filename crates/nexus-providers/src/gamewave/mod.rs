@@ -49,6 +49,7 @@ struct RawGameWavePort {
     description_en: Option<String>,
     project_url: Option<String>,
     cover_url: Option<String>,
+    app_icon_url: Option<String>,
     #[serde(default)]
     tags: Vec<String>,
     #[serde(default = "default_true")]
@@ -81,6 +82,7 @@ struct RawGameWaveWebGame {
     description: Option<String>,
     description_en: Option<String>,
     cover_url: Option<String>,
+    app_icon_url: Option<String>,
     #[serde(default)]
     tags: Vec<String>,
     #[serde(default = "default_true")]
@@ -324,6 +326,12 @@ impl GameWaveProvider {
                         let safe_cover_url = item
                             .cover_url
                             .as_deref()
+                            .filter(|u| !u.trim().is_empty())
+                            .or_else(|| {
+                                item.app_icon_url
+                                    .as_deref()
+                                    .filter(|u| !u.trim().is_empty())
+                            })
                             .and_then(|u| validate_external_https_url(u).ok());
 
                         ports.push(GameWavePortItem {
@@ -403,6 +411,12 @@ impl GameWaveProvider {
                         let safe_cover_url = item
                             .cover_url
                             .as_deref()
+                            .filter(|u| !u.trim().is_empty())
+                            .or_else(|| {
+                                item.app_icon_url
+                                    .as_deref()
+                                    .filter(|u| !u.trim().is_empty())
+                            })
                             .and_then(|u| validate_external_https_url(u).ok());
 
                         web_games.push(GameWaveWebGameItem {
