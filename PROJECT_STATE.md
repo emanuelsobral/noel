@@ -1,7 +1,7 @@
 # PROJECT_STATE.md — Estado Vivo do Projeto
 
-**Última atualização:** `2026-12-01`  
-**Fase atual:** **FASE 5 — Organização Avançada & Experiência Steam (CONCLUÍDA!)** (**Aguardando revisão e autorização para Fase 6**)
+**Última atualização:** `2026-12-02`  
+**Fase atual:** **FASE 5 — Organização Avançada & Experiência Steam (CONCLUÍDA!)** + **Redesign Estatísticas/Hall da Fama & Curadoria Real** (**Pronto para Fase 6**)
 
 ---
 
@@ -12,7 +12,7 @@
 - [x] Implementar **Redesign estilo Steam da Página de Detalhes** (`GameDetailContent.tsx` reutilizável em `/game/:gameId` e no Split-View): Hero Banner full-bleed com ambient glow, **Action Bar** fixa (`▶ JOGAR`, `TEMPO DE JOGO`, `ÚLTIMA SESSÃO`, `ARMAZENAMENTO`, `CONQUISTAS`, popover `Coleções` e menu `⚙ Gerenciar`), **Vitrine de Conquistas** (últimas desbloqueadas + próxima conquista recomendada), **Tags & Coleções** editáveis no local e **Diário de Sessões do Jogo** (`list_game_play_sessions`).
 - [x] Implementar **Sorteador Determinístico ("O que jogar agora?" / Play Next)** (`RandomizerModal.tsx` + `SplitMix64`): filtros combináveis (instalados, nunca jogados, limite de tempo, coleção, tag, disco), semente reproduzível e 3 sugestões alternativas.
 - [x] Implementar **Wishlist Local (`/wishlist`)** (`WishlistPage.tsx`), **Barra Segmentada de Armazenamento estilo Steam** em `StoragePage.tsx` (barra proporcional colorida por plataforma por disco) e **Exportação & Backup Seguro** em `SettingsPage.tsx` (JSON legível sem credenciais/tokens + backup online SQLite via `VACUUM INTO`).
-- [x] Melhorias de UX pré-Fase 5 também entregues e validadas nesta sessão: suporte a **ROMs Multi-Disco** (`multidisc.rs` + playlists `.m3u`), **Central de Conquistas** em 4 níveis (Galeria 100%, 75–99%, <75%, Recentes), **correção global de rolagem** preservando `StatisticsPage` unificada, **Recomps** (`.exe`/`.py`/`.bat`, verificação FS, realocação, remoção segura com `reimport_exclusions`) e **Home estilo Netflix** (com badge de unidade instalada).
+- [x] Melhorias pós-Fase 5 concluídas: correção de serialização `BacklogStatus::Completed100` (`completed_100` + alias `completed100`) e `AuthMethod::OpenId` (`openid`), **redesign completo de Estatísticas e Perfil Gamer (`StatisticsPage.tsx`)** com Hall da Fama em proporção `2:3` sem cortes (`GameArtwork fit="contain"` + ambient blur), plataformas interativas, DNA Gamer e curadoria real inicial da biblioteca (`23` em `completed_100`, `12` em `playing`, `147` em `paused`, com backups e logs de reversão).
 
 ---
 
