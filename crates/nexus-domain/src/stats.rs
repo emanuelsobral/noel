@@ -231,6 +231,18 @@ pub struct TopPlayedGameItem {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WeeklyPlayedGameItem {
+    pub game_id: Uuid,
+    pub canonical_title: String,
+    pub primary_provider_id: Option<String>,
+    pub weekly_playtime_seconds: i64,
+    pub weekly_sessions_count: i64,
+    pub total_playtime_seconds: i64,
+    pub last_played_at: Option<DateTime<Utc>>,
+    pub cover_cache_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GamerStatisticsOverview {
     pub total_owned_games: i64,
     pub installed_games: i64,
@@ -242,6 +254,12 @@ pub struct GamerStatisticsOverview {
     pub total_sessions_count: i64,
     pub unlocked_achievements: i64,
     pub total_achievements: i64,
+    #[serde(default)]
+    pub weekly_total_seconds: i64,
+    #[serde(default)]
+    pub weekly_sessions_count: i64,
+    #[serde(default)]
+    pub weekly_top_games: Vec<WeeklyPlayedGameItem>,
     pub top_played_games: Vec<TopPlayedGameItem>,
     pub platform_breakdown: Vec<PlatformStatItem>,
     pub backlog_breakdown: Vec<BacklogStatItem>,

@@ -20,8 +20,8 @@ use nexus_domain::{
     StorageOverview, StorageVolumeGroup, SyncProviderResult, SyncRunStatus, SyncRunView, TagView,
     TopPlayedGameItem, UpdateGameUserData, UpdateLocalLaunchInput, UpsertAccountRecord,
     UpsertAchievementRecord, UpsertGameDiscInput, ValidationStatus, VolumeStorageSummary,
-    WishlistItemView, extract_volume_root, normalize_dedup_title, normalize_sort_title,
-    normalize_windows_path, title_token_similarity,
+    WeeklyPlayedGameItem, WishlistItemView, extract_volume_root, normalize_dedup_title,
+    normalize_sort_title, normalize_windows_path, title_token_similarity,
 };
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 use sqlx::{QueryBuilder, Row, Sqlite, SqlitePool};
@@ -4507,6 +4507,87 @@ impl NexusDatabase {
         let recent_sessions = self.list_recent_play_sessions(25).await?;
         let active_session = self.get_active_play_session().await?;
 
+        let week_cutoff = (Utc::now() - chrono::Duration::days(7)).to_rfc3339();
+        let weekly_agg_row = sqlx::query(
+            r#"
+            SELECT
+                COUNT(*) AS weekly_sessions_count,
+                COALESCE(SUM(duration_seconds), 0) AS weekly_total_seconds
+            FROM play_sessions
+            WHERE started_at >= ?1
+            "#,
+        )
+        .bind(&week_cutoff)
+        .fetch_one(&self.pool)
+        .await?;
+
+        let weekly_rows = sqlx::query(
+            r#"
+            SELECT
+                g.id AS game_id,
+                g.canonical_title,
+                COALESCE(
+                    g.preferred_provider_id,
+                    (SELECT pg.provider_id FROM provider_games pg WHERE pg.game_id = g.id ORDER BY pg.created_at ASC LIMIT 1)
+                ) AS primary_provider_id,
+                COALESCE((
+                    SELECT SUM(ps.duration_seconds)
+                    FROM play_sessions ps
+                    WHERE ps.game_id = g.id AND ps.started_at >= ?1
+                ), 0) AS weekly_playtime_seconds,
+                COALESCE((
+                    SELECT COUNT(*)
+                    FROM play_sessions ps
+                    WHERE ps.game_id = g.id AND ps.started_at >= ?1
+                ), 0) AS weekly_sessions_count,
+                g.total_playtime_seconds,
+                g.last_played_at,
+                g.cover_cache_path
+            FROM games g
+            WHERE g.is_hidden = 0
+              AND COALESCE(g.is_removed_from_launcher, 0) = 0
+              AND EXISTS (
+                  SELECT 1 FROM provider_games pg
+                  WHERE pg.game_id = g.id AND pg.entitlement_type != 'former_subscription'
+              )
+              AND (
+                  EXISTS (
+                      SELECT 1 FROM play_sessions ps
+                      WHERE ps.game_id = g.id AND ps.started_at >= ?1
+                  )
+                  OR (g.last_played_at IS NOT NULL AND g.last_played_at >= ?1)
+              )
+            ORDER BY
+                weekly_playtime_seconds DESC,
+                weekly_sessions_count DESC,
+                g.last_played_at DESC,
+                g.total_playtime_seconds DESC
+            LIMIT 6
+            "#,
+        )
+        .bind(&week_cutoff)
+        .fetch_all(&self.pool)
+        .await?;
+
+        let mut weekly_top_games = Vec::with_capacity(weekly_rows.len());
+        for r in weekly_rows {
+            let last_played_at = r
+                .try_get::<Option<String>, _>("last_played_at")?
+                .as_deref()
+                .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+                .map(|dt| dt.with_timezone(&Utc));
+            weekly_top_games.push(WeeklyPlayedGameItem {
+                game_id: Uuid::parse_str(&r.try_get::<String, _>("game_id")?)?,
+                canonical_title: r.try_get("canonical_title")?,
+                primary_provider_id: r.try_get("primary_provider_id")?,
+                weekly_playtime_seconds: r.try_get("weekly_playtime_seconds")?,
+                weekly_sessions_count: r.try_get("weekly_sessions_count")?,
+                total_playtime_seconds: r.try_get("total_playtime_seconds")?,
+                last_played_at,
+                cover_cache_path: r.try_get("cover_cache_path")?,
+            });
+        }
+
         Ok(GamerStatisticsOverview {
             total_owned_games: kpi_row.try_get("total_owned_games")?,
             installed_games: kpi_row
@@ -4524,6 +4605,9 @@ impl NexusDatabase {
             total_sessions_count: sess_row.try_get("total_sessions_count")?,
             unlocked_achievements: ach_row.try_get("unlocked_achievements")?,
             total_achievements: ach_row.try_get("total_achievements")?,
+            weekly_total_seconds: weekly_agg_row.try_get("weekly_total_seconds")?,
+            weekly_sessions_count: weekly_agg_row.try_get("weekly_sessions_count")?,
+            weekly_top_games,
             top_played_games,
             platform_breakdown,
             backlog_breakdown,

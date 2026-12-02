@@ -693,6 +693,17 @@ export interface TopPlayedGameItem {
   cover_cache_path: string | null;
 }
 
+export interface WeeklyPlayedGameItem {
+  game_id: string;
+  canonical_title: string;
+  primary_provider_id: string | null;
+  weekly_playtime_seconds: number;
+  weekly_sessions_count: number;
+  total_playtime_seconds: number;
+  last_played_at: string | null;
+  cover_cache_path: string | null;
+}
+
 export interface GamerStatisticsOverview {
   total_owned_games: number;
   installed_games: number;
@@ -704,6 +715,9 @@ export interface GamerStatisticsOverview {
   total_sessions_count: number;
   unlocked_achievements: number;
   total_achievements: number;
+  weekly_total_seconds?: number;
+  weekly_sessions_count?: number;
+  weekly_top_games?: WeeklyPlayedGameItem[];
   top_played_games: TopPlayedGameItem[];
   platform_breakdown: PlatformStatItem[];
   backlog_breakdown: BacklogStatItem[];

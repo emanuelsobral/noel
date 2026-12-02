@@ -3,6 +3,7 @@ import {
   Activity,
   ArrowUpRight,
   Award,
+  CalendarDays,
   Clock,
   Compass,
   Crown,
@@ -113,6 +114,13 @@ export function StatisticsPage() {
   const achOverview = achievementsQuery.data;
 
   const topGames = stats?.top_played_games ?? [];
+  const weeklyTopGames = stats?.weekly_top_games ?? [];
+  const weeklyTotalSeconds = stats?.weekly_total_seconds ?? 0;
+  const weeklySessionsCount = stats?.weekly_sessions_count ?? 0;
+  const maxWeeklySeconds = useMemo(
+    () => weeklyTopGames.reduce((m, g) => Math.max(m, g.weekly_playtime_seconds), 0),
+    [weeklyTopGames],
+  );
   const topOne = topGames[0] ?? null;
   const podiumGames = topGames.slice(0, 3);
   const remainingTopGames = topGames.slice(3, 10);
@@ -484,6 +492,136 @@ export function StatisticsPage() {
           </div>
         ) : (
           <>
+            {/* Mais Jogados da Semana (Últimos 7 dias) — logo após os big numbers */}
+            <section className="rounded-2xl border border-[#232B3D] bg-[#11151E] p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <CalendarDays className="h-4 w-4 text-[#2FD187]" />
+                  <h2 className="text-sm font-semibold text-[#EEF2FA]">Mais jogados da semana</h2>
+                  <span className="rounded-full border border-[#232B3D] bg-[#0D1017] px-2 py-0.5 text-[10px] font-medium text-[#94A0B8]">
+                    Últimos 7 dias
+                  </span>
+                </div>
+                <div className="flex items-center gap-3 text-[11px] tabular-nums text-[#94A0B8]">
+                  {weeklyTotalSeconds > 0 ? (
+                    <span>
+                      <strong className="text-[#2FD187]">
+                        {formatDurationCompact(weeklyTotalSeconds)}
+                      </strong>{' '}
+                      em {weeklySessionsCount} {weeklySessionsCount === 1 ? 'sessão' : 'sessões'}{' '}
+                      nesta semana
+                    </span>
+                  ) : (
+                    <span className="text-[#6E7C99]">
+                      Baseado nas sessões NEXUS e atividade recente
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {weeklyTopGames.length === 0 ? (
+                <div className="mt-4 rounded-xl border border-[#232B3D] bg-[#0D1017] p-6 text-center text-xs text-[#94A0B8]">
+                  Nenhum jogo iniciado nos últimos 7 dias. Assim que você jogar com o NEXUS aberto
+                  ou sincronizar sua atividade recente, seus destaques da semana aparecerão aqui.
+                </div>
+              ) : (
+                <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  {weeklyTopGames.map((g, idx) => {
+                    const hasWeeklyTime = g.weekly_playtime_seconds > 0;
+                    const barPct =
+                      hasWeeklyTime && maxWeeklySeconds > 0
+                        ? Math.max(
+                            8,
+                            Math.round((g.weekly_playtime_seconds / maxWeeklySeconds) * 100),
+                          )
+                        : 0;
+                    const color = platformColor(g.primary_provider_id);
+
+                    return (
+                      <Link
+                        key={g.game_id}
+                        to={`/game/${g.game_id}`}
+                        className="group flex items-center gap-3.5 rounded-xl border border-[#232B3D]/80 bg-[#0D1017] p-3 transition hover:border-[#2FD187]/60 hover:bg-[#131926]"
+                      >
+                        <div className="relative aspect-[2/3] w-14 shrink-0 overflow-hidden rounded-lg border border-[#232B3D] bg-[#0A0D14]">
+                          {g.cover_cache_path && (
+                            <div className="pointer-events-none absolute inset-0 scale-110 opacity-35 blur-sm">
+                              <GameArtwork
+                                gameId={g.game_id}
+                                title={g.canonical_title}
+                                providerId={g.primary_provider_id}
+                                hasArtwork
+                                artworkPath={g.cover_cache_path}
+                                kind="cover"
+                                fit="cover"
+                              />
+                            </div>
+                          )}
+                          <GameArtwork
+                            gameId={g.game_id}
+                            title={g.canonical_title}
+                            providerId={g.primary_provider_id}
+                            hasArtwork={Boolean(g.cover_cache_path)}
+                            artworkPath={g.cover_cache_path}
+                            kind="cover"
+                            fit="contain"
+                            className="relative z-10"
+                          />
+                          <span className="absolute left-1 top-1 z-20 rounded bg-[#090B10]/85 px-1.5 py-0.5 text-[10px] font-bold text-[#EEF2FA] backdrop-blur-xs">
+                            #{idx + 1}
+                          </span>
+                        </div>
+
+                        <div className="min-w-0 flex-1">
+                          <p
+                            title={g.canonical_title}
+                            className="line-clamp-1 text-xs font-semibold text-[#EEF2FA] group-hover:text-[#7AA2FF]"
+                          >
+                            {g.canonical_title}
+                          </p>
+                          <p className="mt-0.5 text-[11px] text-[#6E7C99]">
+                            {providerDisplayName(g.primary_provider_id)}
+                            {g.last_played_at ? ` · ${formatDateTimePtBr(g.last_played_at)}` : ''}
+                          </p>
+
+                          <div className="mt-2 flex items-center justify-between gap-2 text-[11px]">
+                            {hasWeeklyTime ? (
+                              <span className="font-bold tabular-nums text-[#2FD187]">
+                                {formatDurationCompact(g.weekly_playtime_seconds)} na semana
+                              </span>
+                            ) : (
+                              <span className="font-medium text-[#7AA2FF]">
+                                Atividade nesta semana
+                              </span>
+                            )}
+                            {g.weekly_sessions_count > 0 ? (
+                              <span className="tabular-nums text-[10px] text-[#6E7C99]">
+                                {g.weekly_sessions_count}{' '}
+                                {g.weekly_sessions_count === 1 ? 'sessão' : 'sessões'}
+                              </span>
+                            ) : g.total_playtime_seconds > 0 ? (
+                              <span className="tabular-nums text-[10px] text-[#6E7C99]">
+                                Total: {formatPlaytime(g.total_playtime_seconds)}
+                              </span>
+                            ) : null}
+                          </div>
+
+                          {hasWeeklyTime && (
+                            <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[#1C2436]">
+                              <div
+                                className="h-full rounded-full"
+                                style={{ width: `${barPct}%`, backgroundColor: color }}
+                              />
+                            </div>
+                          )}
+                        </div>
+                      </Link>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+
             {/* Row 1: Hall of Fame (Top Played with Real Covers) + Platforms Breakdown */}
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
               {/* Hall da Fama — Top 10 Mais Jogados */}
