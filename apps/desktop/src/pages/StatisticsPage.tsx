@@ -312,7 +312,20 @@ export function StatisticsPage() {
                 to={`/game/${topOne.game_id}`}
                 className="group flex shrink-0 items-center gap-4 rounded-xl border border-[#F5B749]/35 bg-[#0D1017]/90 p-3.5 backdrop-blur-md transition hover:border-[#F5B749]/75 lg:w-80"
               >
-                <div className="h-24 w-16 shrink-0 overflow-hidden rounded-lg border border-[#2A344B] bg-[#141925] shadow-lg">
+                <div className="relative aspect-[2/3] w-16 shrink-0 overflow-hidden rounded-lg border border-[#2A344B] bg-[#141925] shadow-lg">
+                  {topOne.cover_cache_path && (
+                    <div className="pointer-events-none absolute inset-0 scale-110 opacity-35 blur-md">
+                      <GameArtwork
+                        gameId={topOne.game_id}
+                        title={topOne.canonical_title}
+                        providerId={topOne.primary_provider_id}
+                        hasArtwork
+                        artworkPath={topOne.cover_cache_path}
+                        kind="cover"
+                        fit="cover"
+                      />
+                    </div>
+                  )}
                   <GameArtwork
                     gameId={topOne.game_id}
                     title={topOne.canonical_title}
@@ -320,6 +333,8 @@ export function StatisticsPage() {
                     hasArtwork={Boolean(topOne.cover_cache_path)}
                     artworkPath={topOne.cover_cache_path}
                     kind="cover"
+                    fit="contain"
+                    className="relative z-10"
                   />
                 </div>
                 <div className="min-w-0 flex-1">
@@ -492,31 +507,52 @@ export function StatisticsPage() {
                   </div>
                 ) : (
                   <div className="mt-4 space-y-5">
-                    {/* Podium #1 #2 #3 */}
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    {/* Podium #1 #2 #3 — True 2:3 Trophy Gallery with Zero-Crop Cover & Horizontal Support */}
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                       {podiumGames.map((g, idx) => {
                         const rankStyles =
                           idx === 0
                             ? {
-                                badge: 'bg-[#F5B749]/20 text-[#F5B749] border-[#F5B749]/50',
-                                border: 'border-[#F5B749]/40 hover:border-[#F5B749]',
+                                badge:
+                                  'border-[#F5B749]/70 bg-[#1B1508]/90 text-[#F5B749] shadow-lg shadow-[#F5B749]/15',
+                                border:
+                                  'border-[#F5B749]/50 shadow-lg shadow-[#F5B749]/10 hover:border-[#F5B749]',
+                                accent: '#F5B749',
+                                label: '1º Lugar',
                               }
                             : idx === 1
                               ? {
-                                  badge: 'bg-[#CBD5E8]/15 text-[#E2E8F4] border-[#94A0B8]/40',
-                                  border: 'border-[#2B354C] hover:border-[#94A0B8]',
+                                  badge: 'border-[#CBD5E8]/55 bg-[#121722]/90 text-[#E2E8F4]',
+                                  border: 'border-[#33415E] hover:border-[#94A0B8]',
+                                  accent: '#CBD5E8',
+                                  label: '2º Lugar',
                                 }
                               : {
-                                  badge: 'bg-[#FB923C]/15 text-[#FDBA74] border-[#FB923C]/40',
-                                  border: 'border-[#2B354C] hover:border-[#FB923C]',
+                                  badge: 'border-[#FB923C]/55 bg-[#1D130B]/90 text-[#FDBA74]',
+                                  border: 'border-[#3B2E26] hover:border-[#FB923C]',
+                                  accent: '#FB923C',
+                                  label: '3º Lugar',
                                 };
                         return (
                           <Link
                             key={g.game_id}
                             to={`/game/${g.game_id}`}
-                            className={`group flex flex-col overflow-hidden rounded-xl border bg-[#0D1017] transition ${rankStyles.border}`}
+                            className={`group flex flex-col overflow-hidden rounded-xl border bg-[#0D1017] transition duration-200 hover:-translate-y-0.5 ${rankStyles.border}`}
                           >
-                            <div className="relative h-36 w-full overflow-hidden bg-[#141925]">
+                            <div className="relative aspect-[2/3] w-full overflow-hidden bg-[#0A0D14]">
+                              {g.cover_cache_path && (
+                                <div className="pointer-events-none absolute -inset-3 scale-110 opacity-40 blur-xl">
+                                  <GameArtwork
+                                    gameId={g.game_id}
+                                    title={g.canonical_title}
+                                    providerId={g.primary_provider_id}
+                                    hasArtwork
+                                    artworkPath={g.cover_cache_path}
+                                    kind="cover"
+                                    fit="cover"
+                                  />
+                                </div>
+                              )}
                               <GameArtwork
                                 gameId={g.game_id}
                                 title={g.canonical_title}
@@ -524,21 +560,27 @@ export function StatisticsPage() {
                                 hasArtwork={Boolean(g.cover_cache_path)}
                                 artworkPath={g.cover_cache_path}
                                 kind="cover"
-                                className="transition-transform duration-300 group-hover:scale-105"
+                                fit="contain"
+                                className="relative z-10 transition-transform duration-300 group-hover:scale-[1.03]"
                               />
-                              <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0D1017] via-transparent to-black/30" />
                               <span
-                                className={`absolute left-2.5 top-2.5 rounded-md border px-2 py-0.5 text-[11px] font-bold backdrop-blur-sm ${rankStyles.badge}`}
+                                className={`absolute left-2.5 top-2.5 z-20 inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-bold backdrop-blur-md ${rankStyles.badge}`}
                               >
-                                #{idx + 1}
+                                {idx === 0 && <Crown className="h-3 w-3" />}#{idx + 1}
                               </span>
                             </div>
-                            <div className="flex flex-1 flex-col justify-between p-3">
-                              <p className="line-clamp-1 text-xs font-semibold text-[#EEF2FA] group-hover:text-[#7AA2FF]">
+                            <div className="flex flex-1 flex-col justify-between gap-2 border-t border-[#232B3D]/70 bg-[#0D1017] p-3">
+                              <p
+                                title={g.canonical_title}
+                                className="line-clamp-2 min-h-[2rem] text-xs font-semibold leading-snug text-[#EEF2FA] group-hover:text-[#7AA2FF]"
+                              >
                                 {g.canonical_title}
                               </p>
-                              <div className="mt-1.5 flex items-center justify-between text-[11px]">
-                                <span className="font-bold tabular-nums text-[#2FD187]">
+                              <div className="flex items-center justify-between gap-2 border-t border-[#232B3D]/50 pt-2 text-[11px]">
+                                <span
+                                  className="font-bold tabular-nums"
+                                  style={{ color: rankStyles.accent }}
+                                >
                                   {formatPlaytime(g.total_playtime_seconds)}
                                 </span>
                                 <span className="truncate text-[#6E7C99]">
@@ -570,7 +612,20 @@ export function StatisticsPage() {
                               <span className="w-6 shrink-0 text-center text-xs font-bold tabular-nums text-[#6E7C99]">
                                 #{rank}
                               </span>
-                              <div className="h-10 w-7 shrink-0 overflow-hidden rounded border border-[#232B3D] bg-[#141925]">
+                              <div className="relative aspect-[2/3] w-10 shrink-0 overflow-hidden rounded border border-[#232B3D] bg-[#0A0D14]">
+                                {g.cover_cache_path && (
+                                  <div className="pointer-events-none absolute inset-0 scale-110 opacity-35 blur-sm">
+                                    <GameArtwork
+                                      gameId={g.game_id}
+                                      title={g.canonical_title}
+                                      providerId={g.primary_provider_id}
+                                      hasArtwork
+                                      artworkPath={g.cover_cache_path}
+                                      kind="cover"
+                                      fit="cover"
+                                    />
+                                  </div>
+                                )}
                                 <GameArtwork
                                   gameId={g.game_id}
                                   title={g.canonical_title}
@@ -578,6 +633,8 @@ export function StatisticsPage() {
                                   hasArtwork={Boolean(g.cover_cache_path)}
                                   artworkPath={g.cover_cache_path}
                                   kind="cover"
+                                  fit="contain"
+                                  className="relative z-10"
                                 />
                               </div>
                               <div className="min-w-0 flex-1">

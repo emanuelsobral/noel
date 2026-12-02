@@ -13,6 +13,8 @@ interface GameArtworkProps {
   artworkPath?: string | null;
   kind: ArtworkKind;
   className?: string;
+  /** Override object-fit behavior (defaults to `contain` for logo/icon and `cover` for cover/banner). */
+  fit?: 'cover' | 'contain';
   /** Optional hover state from parent card so `.webm` honors `hover` animation preference. */
   isHovered?: boolean;
   /** Always animate regardless of hover mode (e.g. hero banner on detail/home page). */
@@ -37,6 +39,7 @@ export function GameArtwork({
   artworkPath,
   kind,
   className = '',
+  fit,
   isHovered = false,
   forceAnimate = false,
 }: GameArtworkProps) {
@@ -68,7 +71,14 @@ export function GameArtwork({
   }, [isVideo, shouldPlayVideo]);
 
   if (canRenderMedia) {
-    const objectClass = kind === 'logo' || kind === 'icon' ? 'object-contain' : 'object-cover';
+    const objectClass =
+      fit === 'contain'
+        ? 'object-contain'
+        : fit === 'cover'
+          ? 'object-cover'
+          : kind === 'logo' || kind === 'icon'
+            ? 'object-contain'
+            : 'object-cover';
     const src = buildGameArtworkUrl(gameId, kind, artworkRevision);
 
     if (isVideo) {
