@@ -89,7 +89,7 @@ export function FranchiseShelfSection({ shelves, onQuickLaunch }: FranchiseShelf
   })();
 
   return (
-    <section className="space-y-4 border-t border-[#232B3D]/60 pt-6">
+    <section className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <div className="flex items-center gap-2">

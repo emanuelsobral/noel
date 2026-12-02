@@ -597,6 +597,12 @@ export function HomePage() {
           </div>
         )}
 
+        {/* SUAS FRANQUIAS E SAGAS (Acima de Continuar jogando) */}
+        <FranchiseShelfSection
+          shelves={franchiseShelves}
+          onQuickLaunch={(g) => launchMutation.mutate(g)}
+        />
+
         {/* ROW 1 — 4.1. CONTINUAR JOGANDO */}
         <HorizontalCarouselRow
           title="Continuar jogando"
@@ -659,12 +665,6 @@ export function HomePage() {
             ))}
           </div>
         )}
-
-        {/* ROW 5 — SUAS FRANQUIAS E SAGAS (Cards com Sub-séries + Gaveta Expandida) */}
-        <FranchiseShelfSection
-          shelves={franchiseShelves}
-          onQuickLaunch={(g) => launchMutation.mutate(g)}
-        />
 
         {/* Compact Library Overview Footer Strip */}
         <section className="grid grid-cols-2 gap-3 border-t border-[#232B3D]/60 pt-6 md:grid-cols-4">
