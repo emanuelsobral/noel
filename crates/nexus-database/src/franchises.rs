@@ -94,8 +94,8 @@ pub fn build_franchise_shelves(
             continue;
         }
 
-        // Sort chronologically / sequentially within the franchise
-        items.sort_by(|a, b| compare_chronological(&a.1, &b.1));
+        // Sort chronologically / sequentially within the franchise using a strict total-order key
+        items.sort_by_cached_key(|(_, c)| chronological_sort_key(c));
 
         // Build sub-series buckets if >= 2 distinct named sub-series exist
         let mut sub_map: HashMap<String, Vec<FranchiseCandidate>> = HashMap::new();
@@ -112,7 +112,7 @@ pub fn build_franchise_shelves(
             let mut list: Vec<(i64, usize, FranchiseSubSeries)> = sub_map
                 .into_iter()
                 .map(|(sub_name, mut sub_items)| {
-                    sub_items.sort_by(compare_chronological);
+                    sub_items.sort_by_cached_key(chronological_sort_key);
                     let pt: i64 = sub_items
                         .iter()
                         .map(|c| c.card.total_playtime_seconds)
@@ -188,38 +188,22 @@ fn shelf_relevance_score(s: &FranchiseShelf) -> i64 {
     playtime_hours * 10 + installed_bonus + completed_bonus + size_bonus
 }
 
-fn compare_chronological(a: &FranchiseCandidate, b: &FranchiseCandidate) -> std::cmp::Ordering {
-    let year_a = extract_year(a.release_date.as_deref(), &a.card.canonical_title);
-    let year_b = extract_year(b.release_date.as_deref(), &b.card.canonical_title);
-    let seq_a = extract_sequence_number(&a.card.canonical_title);
-    let seq_b = extract_sequence_number(&b.card.canonical_title);
-
-    // Prefer explicit sequence numbers when both have them (e.g. Resident Evil 0 -> 2 -> 4 -> 5 -> 7)
-    match (seq_a, seq_b) {
-        (Some(sa), Some(sb)) if sa != sb => return sa.cmp(&sb),
-        _ => {}
+/// Strict total-order sort key (mathematically guaranteed transitive; never panics in `slice::sort`).
+fn chronological_sort_key(c: &FranchiseCandidate) -> (u8, i32, u32, String) {
+    let year = extract_year(c.release_date.as_deref(), &c.card.canonical_title);
+    let seq = extract_sequence_number(&c.card.canonical_title);
+    match (year, seq) {
+        (Some(y), Some(s)) => (0, y, s, c.card.sort_title.clone()),
+        (Some(y), None) => (0, y, 0, c.card.sort_title.clone()),
+        (None, Some(s)) => (1, s as i32, s, c.card.sort_title.clone()),
+        (None, None) => (2, 0, 0, c.card.sort_title.clone()),
     }
-
-    // Otherwise prefer release year when both have one
-    match (year_a, year_b) {
-        (Some(ya), Some(yb)) if ya != yb => return ya.cmp(&yb),
-        _ => {}
-    }
-
-    // If only one has a sequence number (e.g. "Hollow Knight" vs "Hollow Knight: Silksong" or "Psychonauts" vs "Psychonauts 2")
-    match (seq_a, seq_b) {
-        (None, Some(sb)) if sb >= 2 => return std::cmp::Ordering::Less,
-        (Some(sa), None) if sa >= 2 => return std::cmp::Ordering::Greater,
-        _ => {}
-    }
-
-    a.card.sort_title.cmp(&b.card.sort_title)
 }
 
 fn extract_year(release_date: Option<&str>, title: &str) -> Option<i32> {
     if let Some(rd) = release_date
-        && rd.len() >= 4
-        && let Ok(y) = rd[..4].parse::<i32>()
+        && let Some(prefix) = rd.get(..4)
+        && let Ok(y) = prefix.parse::<i32>()
         && (1975..=2035).contains(&y)
     {
         return Some(y);
@@ -976,5 +960,23 @@ mod tests {
             20,
         );
         assert!(shelves.is_empty());
+    }
+
+    #[tokio::test]
+    #[ignore = "real_machine_validation"]
+    async fn smoke_test_dashboard_summary_on_real_backup() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let Ok(raw_path) = std::env::var("NEXUS_REAL_DB_TEST_PATH") else {
+            return Ok(());
+        };
+        let backup = std::path::Path::new(&raw_path);
+        if !backup.is_file() {
+            return Ok(());
+        }
+        let db = crate::NexusDatabase::connect_file(backup).await?;
+        let summary = db.get_dashboard_summary().await?;
+        assert!(summary.total_games > 0);
+        assert!(!summary.franchise_shelves.is_empty());
+        Ok(())
     }
 }

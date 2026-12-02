@@ -408,6 +408,32 @@ export function HomePage() {
     );
   }
 
+  if (dashboardQuery.isError) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col items-center justify-center p-8 text-center">
+        <h1
+          className="text-xl font-bold text-[#EEF2FA]"
+          style={{ fontFamily: 'var(--font-display)' }}
+        >
+          Não foi possível carregar a página inicial
+        </h1>
+        <p className="mt-2 max-w-md text-xs text-[#F7A3AC]">
+          {dashboardQuery.error instanceof Error
+            ? dashboardQuery.error.message
+            : String(dashboardQuery.error)}
+        </p>
+        <button
+          type="button"
+          onClick={() => void dashboardQuery.refetch()}
+          className="mt-5 inline-flex items-center gap-2 rounded-lg bg-[#4C82FF] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#3B71EE]"
+        >
+          <RefreshCw className="h-4 w-4" />
+          Tentar novamente
+        </button>
+      </div>
+    );
+  }
+
   const data = dashboardQuery.data;
   if (!data || data.total_games === 0) {
     return (
