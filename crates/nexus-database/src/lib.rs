@@ -1,4 +1,5 @@
 pub mod error;
+pub mod franchises;
 pub mod repository;
 
 pub use error::DatabaseError;

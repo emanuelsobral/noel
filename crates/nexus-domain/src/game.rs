@@ -521,6 +521,25 @@ pub struct GenreShelf {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FranchiseSubSeries {
+    pub name: String,
+    pub games: Vec<GameCardSummary>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FranchiseShelf {
+    pub id: String,
+    pub name: String,
+    pub games_count: usize,
+    pub installed_count: usize,
+    pub completed_count: usize,
+    pub total_playtime_seconds: i64,
+    #[serde(default)]
+    pub sub_series: Vec<FranchiseSubSeries>,
+    pub games: Vec<GameCardSummary>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DashboardSummary {
     pub hero_game: Option<GameCardSummary>,
     pub continue_playing: Vec<GameCardSummary>,
@@ -530,6 +549,8 @@ pub struct DashboardSummary {
     pub because_you_played: Option<BecauseYouPlayedShelf>,
     #[serde(default)]
     pub genre_shelves: Vec<GenreShelf>,
+    #[serde(default)]
+    pub franchise_shelves: Vec<FranchiseShelf>,
     pub total_games: i64,
     pub installed_games: i64,
     pub total_installed_bytes: i64,

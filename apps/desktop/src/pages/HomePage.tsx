@@ -17,6 +17,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
+import { FranchiseShelfSection } from '../components/FranchiseShelfSection';
 import { GameArtwork } from '../components/GameArtwork';
 import {
   formatBytes,
@@ -439,6 +440,7 @@ export function HomePage() {
   );
   const becauseShelf = data.because_you_played ?? null;
   const genreShelves = (data.genre_shelves ?? []).filter((s) => s.games.length > 0);
+  const franchiseShelves = (data.franchise_shelves ?? []).filter((s) => s.games.length >= 2);
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-6 py-6">
@@ -631,6 +633,12 @@ export function HomePage() {
             ))}
           </div>
         )}
+
+        {/* ROW 5 — SUAS FRANQUIAS E SAGAS (Cards com Sub-séries + Gaveta Expandida) */}
+        <FranchiseShelfSection
+          shelves={franchiseShelves}
+          onQuickLaunch={(g) => launchMutation.mutate(g)}
+        />
 
         {/* Compact Library Overview Footer Strip */}
         <section className="grid grid-cols-2 gap-3 border-t border-[#232B3D]/60 pt-6 md:grid-cols-4">

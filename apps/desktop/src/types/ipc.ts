@@ -224,6 +224,22 @@ export interface GenreShelf {
   games: GameCardSummary[];
 }
 
+export interface FranchiseSubSeries {
+  name: string;
+  games: GameCardSummary[];
+}
+
+export interface FranchiseShelf {
+  id: string;
+  name: string;
+  games_count: number;
+  installed_count: number;
+  completed_count: number;
+  total_playtime_seconds: number;
+  sub_series: FranchiseSubSeries[];
+  games: GameCardSummary[];
+}
+
 export interface DashboardSummary {
   hero_game: GameCardSummary | null;
   continue_playing: GameCardSummary[];
@@ -231,6 +247,7 @@ export interface DashboardSummary {
   recently_added: GameCardSummary[];
   because_you_played?: BecauseYouPlayedShelf | null;
   genre_shelves?: GenreShelf[];
+  franchise_shelves?: FranchiseShelf[];
   total_games: number;
   installed_games: number;
   total_installed_bytes: number;

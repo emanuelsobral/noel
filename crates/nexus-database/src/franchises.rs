@@ -1,0 +1,980 @@
+use std::collections::{HashMap, HashSet};
+
+use nexus_domain::{BacklogStatus, FranchiseShelf, FranchiseSubSeries, GameCardSummary};
+
+/// Input item with extra chronological hint (`release_date`) for ordering sequels cleanly.
+#[derive(Debug, Clone)]
+pub struct FranchiseCandidate {
+    pub card: GameCardSummary,
+    pub release_date: Option<String>,
+}
+
+/// Matched franchise identity (broad franchise + optional sub-series).
+#[derive(Debug, Clone)]
+struct FranchiseMatch {
+    franchise_name: String,
+    sub_series: Option<String>,
+}
+
+/// Filters out extras, soundtracks, artbooks, staging/test branches, SDKs, and DLC packs
+/// that should never inflate a franchise shelf or create fake 2-item "franchises".
+pub fn is_non_game_extra_or_dlc(title: &str) -> bool {
+    let lower = clean_symbols(title).to_lowercase();
+    const NOISE_MARKERS: &[&str] = &[
+        "digital goodies",
+        "staging branch",
+        "public test",
+        "soundtrack",
+        "original ost",
+        "artbook",
+        "art book",
+        "dedicated server",
+        "mod tools",
+        "creation kit",
+        "benchmark",
+        "bonus content",
+        "season pass",
+        "expansion pass",
+        "upgrade pack",
+        "cosmetic pack",
+        "starter pack",
+        "bounty of blood",
+        "guns, love, and tentacles",
+        "moxxi's heist",
+        "designer's cut",
+        "director's cut dlc",
+        "deleted scenes",
+    ];
+    if NOISE_MARKERS.iter().any(|m| lower.contains(m)) {
+        return true;
+    }
+    lower.ends_with(" sdk")
+        || lower.ends_with(" pts")
+        || lower.ends_with(" beta")
+        || lower.ends_with(" demo")
+        || lower.ends_with(" ost")
+}
+
+type FranchiseBucket = (String, Vec<(Option<String>, FranchiseCandidate)>);
+
+/// Builds clean, ranked `FranchiseShelf` rows (with nested `sub_series` when >= 2 sub-series exist).
+pub fn build_franchise_shelves(
+    candidates: Vec<FranchiseCandidate>,
+    max_shelves: usize,
+) -> Vec<FranchiseShelf> {
+    // Map normalized franchise slug -> (display_name, list of (sub_series, candidate))
+    let mut grouped: HashMap<String, FranchiseBucket> = HashMap::new();
+
+    for cand in candidates {
+        if is_non_game_extra_or_dlc(&cand.card.canonical_title) {
+            continue;
+        }
+        let Some(matched) = classify_franchise(&cand.card.canonical_title) else {
+            continue;
+        };
+        let slug = slugify(&matched.franchise_name);
+        if slug.len() < 3 {
+            continue;
+        }
+        let entry = grouped
+            .entry(slug)
+            .or_insert_with(|| (matched.franchise_name.clone(), Vec::new()));
+        entry.1.push((matched.sub_series, cand));
+    }
+
+    let mut shelves: Vec<FranchiseShelf> = Vec::new();
+
+    for (slug, (display_name, mut items)) in grouped {
+        // Must have at least 2 distinct games (not just 2 editions of the exact same title, e.g. Metro Exodus + Enhanced Edition)
+        let distinct_bases: HashSet<String> = items
+            .iter()
+            .map(|(_, c)| strip_edition_suffixes(&c.card.canonical_title))
+            .collect();
+        if distinct_bases.len() < 2 {
+            continue;
+        }
+
+        // Sort chronologically / sequentially within the franchise
+        items.sort_by(|a, b| compare_chronological(&a.1, &b.1));
+
+        // Build sub-series buckets if >= 2 distinct named sub-series exist
+        let mut sub_map: HashMap<String, Vec<FranchiseCandidate>> = HashMap::new();
+        for (sub_opt, cand) in &items {
+            if let Some(sub_name) = sub_opt {
+                sub_map
+                    .entry(sub_name.clone())
+                    .or_default()
+                    .push(cand.clone());
+            }
+        }
+
+        let sub_series: Vec<FranchiseSubSeries> = if sub_map.len() >= 2 {
+            let mut list: Vec<(i64, usize, FranchiseSubSeries)> = sub_map
+                .into_iter()
+                .map(|(sub_name, mut sub_items)| {
+                    sub_items.sort_by(compare_chronological);
+                    let pt: i64 = sub_items
+                        .iter()
+                        .map(|c| c.card.total_playtime_seconds)
+                        .sum();
+                    let cnt = sub_items.len();
+                    let games = sub_items.into_iter().map(|c| c.card).collect();
+                    (
+                        pt,
+                        cnt,
+                        FranchiseSubSeries {
+                            name: sub_name,
+                            games,
+                        },
+                    )
+                })
+                .collect();
+            // Primary sub-series first (most playtime, then most games, then alphabetical)
+            list.sort_by(|a, b| {
+                b.0.cmp(&a.0)
+                    .then_with(|| b.1.cmp(&a.1))
+                    .then_with(|| a.2.name.cmp(&b.2.name))
+            });
+            list.into_iter().map(|(_, _, s)| s).collect()
+        } else {
+            Vec::new()
+        };
+
+        let games: Vec<GameCardSummary> = items.into_iter().map(|(_, c)| c.card).collect();
+        let games_count = games.len();
+        let installed_count = games.iter().filter(|g| g.is_installed).count();
+        let completed_count = games
+            .iter()
+            .filter(|g| {
+                matches!(
+                    g.backlog_status,
+                    BacklogStatus::Completed | BacklogStatus::Completed100
+                )
+            })
+            .count();
+        let total_playtime_seconds: i64 = games.iter().map(|g| g.total_playtime_seconds).sum();
+
+        shelves.push(FranchiseShelf {
+            id: slug,
+            name: display_name,
+            games_count,
+            installed_count,
+            completed_count,
+            total_playtime_seconds,
+            sub_series,
+            games,
+        });
+    }
+
+    // Rank shelves for the Home row: playtime + installed activity + size of saga
+    shelves.sort_by(|a, b| {
+        let score_a = shelf_relevance_score(a);
+        let score_b = shelf_relevance_score(b);
+        score_b
+            .cmp(&score_a)
+            .then_with(|| b.games_count.cmp(&a.games_count))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+
+    shelves.truncate(max_shelves);
+    shelves
+}
+
+fn shelf_relevance_score(s: &FranchiseShelf) -> i64 {
+    let playtime_hours = s.total_playtime_seconds / 3600;
+    let installed_bonus = (s.installed_count as i64) * 25;
+    let completed_bonus = (s.completed_count as i64) * 15;
+    let size_bonus = (s.games_count as i64).min(10) * 5;
+    playtime_hours * 10 + installed_bonus + completed_bonus + size_bonus
+}
+
+fn compare_chronological(a: &FranchiseCandidate, b: &FranchiseCandidate) -> std::cmp::Ordering {
+    let year_a = extract_year(a.release_date.as_deref(), &a.card.canonical_title);
+    let year_b = extract_year(b.release_date.as_deref(), &b.card.canonical_title);
+    let seq_a = extract_sequence_number(&a.card.canonical_title);
+    let seq_b = extract_sequence_number(&b.card.canonical_title);
+
+    // Prefer explicit sequence numbers when both have them (e.g. Resident Evil 0 -> 2 -> 4 -> 5 -> 7)
+    match (seq_a, seq_b) {
+        (Some(sa), Some(sb)) if sa != sb => return sa.cmp(&sb),
+        _ => {}
+    }
+
+    // Otherwise prefer release year when both have one
+    match (year_a, year_b) {
+        (Some(ya), Some(yb)) if ya != yb => return ya.cmp(&yb),
+        _ => {}
+    }
+
+    // If only one has a sequence number (e.g. "Hollow Knight" vs "Hollow Knight: Silksong" or "Psychonauts" vs "Psychonauts 2")
+    match (seq_a, seq_b) {
+        (None, Some(sb)) if sb >= 2 => return std::cmp::Ordering::Less,
+        (Some(sa), None) if sa >= 2 => return std::cmp::Ordering::Greater,
+        _ => {}
+    }
+
+    a.card.sort_title.cmp(&b.card.sort_title)
+}
+
+fn extract_year(release_date: Option<&str>, title: &str) -> Option<i32> {
+    if let Some(rd) = release_date
+        && rd.len() >= 4
+        && let Ok(y) = rd[..4].parse::<i32>()
+        && (1975..=2035).contains(&y)
+    {
+        return Some(y);
+    }
+    // Check parenthetical year in title like "(2005)" or "(1998)"
+    let bytes = title.as_bytes();
+    for i in 0..bytes.len().saturating_sub(5) {
+        if bytes[i] == b'('
+            && bytes[i + 5] == b')'
+            && let Ok(s) = std::str::from_utf8(&bytes[i + 1..i + 5])
+            && let Ok(y) = s.parse::<i32>()
+            && (1975..=2035).contains(&y)
+        {
+            return Some(y);
+        }
+    }
+    None
+}
+
+fn extract_sequence_number(title: &str) -> Option<u32> {
+    let cleaned = clean_symbols(title);
+    // Strip parenthetical years so "(2005)" isn't mistaken for sequel 2005
+    let no_parens = strip_parenthetical_years(&cleaned);
+    let tokens: Vec<&str> = no_parens
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .collect();
+
+    for (idx, tok) in tokens.iter().enumerate() {
+        // Skip first token if it's a number like "7 Days to Die" or "20XX"
+        if idx == 0 {
+            continue;
+        }
+        if let Ok(n) = tok.parse::<u32>()
+            && n <= 20
+        {
+            return Some(n);
+        }
+        if let Some(r) = parse_roman_numeral(tok) {
+            return Some(r);
+        }
+    }
+    None
+}
+
+fn parse_roman_numeral(tok: &str) -> Option<u32> {
+    match tok.to_ascii_uppercase().as_str() {
+        "I" => Some(1),
+        "II" => Some(2),
+        "III" => Some(3),
+        "IV" => Some(4),
+        "V" => Some(5),
+        "VI" => Some(6),
+        "VII" => Some(7),
+        "VIII" => Some(8),
+        "IX" => Some(9),
+        "X" => Some(10),
+        "XI" => Some(11),
+        "XII" => Some(12),
+        "XIII" => Some(13),
+        "XIV" => Some(14),
+        "XV" => Some(15),
+        "XVI" => Some(16),
+        "XVII" => Some(17),
+        "XVIII" => Some(18),
+        "XIX" => Some(19),
+        "XX" => Some(20),
+        _ => None,
+    }
+}
+
+/// Classifies a game title into its canonical franchise (+ optional sub-series),
+/// falling back to clean automatic normalized-prefix grouping for unlisted series.
+fn classify_franchise(title: &str) -> Option<FranchiseMatch> {
+    let cleaned = clean_symbols(title);
+    let lower = cleaned.to_lowercase();
+
+    // =========================================================================
+    // LAYER 1 — Canonical Franchise & Sub-Series Map (75+ major sagas)
+    // Handles prefix changes (Tomb Raider / Rise / Shadow, The Forest / Sons of
+    // the Forest, Yakuza / Like a Dragon, Middle-earth) & clean sub-series.
+    // =========================================================================
+
+    // --- Batman (with Arkham / Telltale / LEGO sub-series) ---
+    if lower.contains("batman") {
+        let sub = if lower.contains("arkham") {
+            Some("Arkham".into())
+        } else if lower.contains("telltale") {
+            Some("Telltale".into())
+        } else if lower.contains("lego") {
+            Some("LEGO".into())
+        } else {
+            Some("Outros".into())
+        };
+        return Some(FranchiseMatch {
+            franchise_name: "Batman".into(),
+            sub_series: sub,
+        });
+    }
+
+    // --- Tomb Raider (Survivor Trilogy vs Classics) ---
+    if lower.contains("tomb raider") || lower.starts_with("lara croft") {
+        let sub = if lower.contains("rise of the tomb raider")
+            || lower.contains("shadow of the tomb raider")
+            || lower.trim() == "tomb raider"
+            || lower.contains("tomb raider (2013)")
+            || lower.contains("tomb raider goty")
+        {
+            Some("Trilogia Survivor".into())
+        } else {
+            Some("Clássicos & Spin-offs".into())
+        };
+        return Some(FranchiseMatch {
+            franchise_name: "Tomb Raider".into(),
+            sub_series: sub,
+        });
+    }
+
+    // --- Tom Clancy's (The Division / Rainbow Six / Ghost Recon / Splinter Cell) ---
+    if lower.contains("the division") {
+        return Some(FranchiseMatch {
+            franchise_name: "Tom Clancy's".into(),
+            sub_series: Some("The Division".into()),
+        });
+    }
+    if lower.contains("rainbow six") {
+        return Some(FranchiseMatch {
+            franchise_name: "Tom Clancy's".into(),
+            sub_series: Some("Rainbow Six".into()),
+        });
+    }
+    if lower.contains("ghost recon") {
+        return Some(FranchiseMatch {
+            franchise_name: "Tom Clancy's".into(),
+            sub_series: Some("Ghost Recon".into()),
+        });
+    }
+    if lower.contains("splinter cell") {
+        return Some(FranchiseMatch {
+            franchise_name: "Tom Clancy's".into(),
+            sub_series: Some("Splinter Cell".into()),
+        });
+    }
+
+    // --- Star Wars (Jedi / Battlefront / KOTOR / LEGO / Outros) ---
+    if lower.contains("star wars") {
+        let sub = if lower.contains("jedi") {
+            Some("Star Wars Jedi".into())
+        } else if lower.contains("battlefront") {
+            Some("Battlefront".into())
+        } else if lower.contains("knights of the old republic") || lower.contains("kotor") {
+            Some("Old Republic".into())
+        } else if lower.contains("lego") {
+            Some("LEGO Star Wars".into())
+        } else {
+            Some("Outros".into())
+        };
+        return Some(FranchiseMatch {
+            franchise_name: "Star Wars".into(),
+            sub_series: sub,
+        });
+    }
+
+    // --- Mega Man (Clássico / X / Zero / Battle Network) ---
+    if lower.starts_with("mega man") || lower.starts_with("megaman") {
+        let sub = if lower.contains("mega man x") || lower.contains("megaman x") {
+            Some("Mega Man X".into())
+        } else if lower.contains("zero") || lower.contains("zx") {
+            Some("Zero / ZX".into())
+        } else if lower.contains("battle network") {
+            Some("Battle Network".into())
+        } else {
+            Some("Clássico".into())
+        };
+        return Some(FranchiseMatch {
+            franchise_name: "Mega Man".into(),
+            sub_series: sub,
+        });
+    }
+
+    // --- Resident Evil / Biohazard (Principais & Remakes vs Spin-offs) ---
+    if lower.starts_with("resident evil") || lower.starts_with("biohazard") {
+        let sub = if lower.contains("revelations")
+            || lower.contains("code: veronica")
+            || lower.contains("code veronica")
+            || lower.contains("outbreak")
+            || lower.contains("resistance")
+            || lower.contains("re:verse")
+            || lower.contains("umbrella")
+        {
+            Some("Spin-offs".into())
+        } else {
+            Some("Série Principal".into())
+        };
+        return Some(FranchiseMatch {
+            franchise_name: "Resident Evil".into(),
+            sub_series: sub,
+        });
+    }
+
+    // --- The Forest / Sons of the Forest ---
+    if lower == "the forest" || lower.contains("sons of the forest") {
+        return Some(FranchiseMatch {
+            franchise_name: "The Forest".into(),
+            sub_series: None,
+        });
+    }
+
+    // --- Yakuza / Like a Dragon / Judgment ---
+    if lower.starts_with("yakuza")
+        || lower.starts_with("like a dragon")
+        || lower == "judgment"
+        || lower == "lost judgment"
+    {
+        let sub = if lower.contains("judgment") {
+            Some("Judgment".into())
+        } else if lower.starts_with("like a dragon") || lower.contains("like a dragon") {
+            Some("Like a Dragon".into())
+        } else {
+            Some("Yakuza".into())
+        };
+        return Some(FranchiseMatch {
+            franchise_name: "Yakuza / Like a Dragon".into(),
+            sub_series: sub,
+        });
+    }
+
+    // --- Middle-earth (Shadow of Mordor / Shadow of War) ---
+    if lower.contains("shadow of mordor") || lower.contains("shadow of war") {
+        return Some(FranchiseMatch {
+            franchise_name: "Middle-earth".into(),
+            sub_series: None,
+        });
+    }
+
+    // --- Metal Gear (Solid vs Rising / Outros) ---
+    if lower.starts_with("metal gear") {
+        let sub = if lower.contains("rising") {
+            Some("Rising".into())
+        } else if lower.contains("solid") {
+            Some("Metal Gear Solid".into())
+        } else {
+            Some("Clássicos".into())
+        };
+        return Some(FranchiseMatch {
+            franchise_name: "Metal Gear".into(),
+            sub_series: sub,
+        });
+    }
+
+    // --- The Witcher (Trilogia vs Spin-offs) ---
+    if lower.starts_with("the witcher") || lower.starts_with("thronebreaker") || lower == "gwent" {
+        let sub = if lower.contains("gwent") || lower.contains("thronebreaker") {
+            Some("Spin-offs".into())
+        } else {
+            Some("Trilogia Principal".into())
+        };
+        return Some(FranchiseMatch {
+            franchise_name: "The Witcher".into(),
+            sub_series: sub,
+        });
+    }
+
+    // --- Warhammer (40,000 vs Fantasy / Total War) ---
+    if lower.contains("warhammer") {
+        let sub = if lower.contains("40,000") || lower.contains("40000") || lower.contains("40k") {
+            Some("Warhammer 40,000".into())
+        } else if lower.contains("total war") {
+            Some("Total War: Warhammer".into())
+        } else {
+            Some("Warhammer Fantasy".into())
+        };
+        return Some(FranchiseMatch {
+            franchise_name: "Warhammer".into(),
+            sub_series: sub,
+        });
+    }
+
+    // --- Forza (Horizon vs Motorsport) ---
+    if lower.starts_with("forza ") {
+        let sub = if lower.contains("horizon") {
+            Some("Horizon".into())
+        } else if lower.contains("motorsport") {
+            Some("Motorsport".into())
+        } else {
+            None
+        };
+        return Some(FranchiseMatch {
+            franchise_name: "Forza".into(),
+            sub_series: sub,
+        });
+    }
+
+    // --- Borderlands (Principais vs Tales / Tiny Tina) ---
+    if lower.contains("borderlands") || lower.contains("tiny tina") {
+        let sub = if lower.contains("tales from") || lower.contains("tiny tina") {
+            Some("Spin-offs".into())
+        } else {
+            Some("Série Principal".into())
+        };
+        return Some(FranchiseMatch {
+            franchise_name: "Borderlands".into(),
+            sub_series: sub,
+        });
+    }
+
+    // --- Fallout (Principais vs Spin-offs) ---
+    if lower.starts_with("fallout") {
+        let sub = if lower.contains("new vegas")
+            || lower.contains("76")
+            || lower.contains("tactics")
+            || lower.contains("shelter")
+        {
+            Some("Spin-offs".into())
+        } else {
+            Some("Série Principal".into())
+        };
+        return Some(FranchiseMatch {
+            franchise_name: "Fallout".into(),
+            sub_series: sub,
+        });
+    }
+
+    // --- Simple Canonical Prefix/Contains Table (60+ major franchises) ---
+    const CANONICAL_RULES: &[(&str, &str)] = &[
+        ("grand theft auto", "Grand Theft Auto"),
+        ("gta ", "Grand Theft Auto"),
+        ("the elder scrolls", "The Elder Scrolls"),
+        ("final fantasy", "Final Fantasy"),
+        ("hollow knight", "Hollow Knight"),
+        ("dark souls", "Dark Souls"),
+        ("armored core", "Armored Core"),
+        ("red dead", "Red Dead"),
+        ("god of war", "God of War"),
+        ("spider-man", "Spider-Man"),
+        ("the last of us", "The Last of Us"),
+        ("uncharted", "Uncharted"),
+        ("horizon zero dawn", "Horizon"),
+        ("horizon forbidden west", "Horizon"),
+        ("death stranding", "Death Stranding"),
+        ("assassin's creed", "Assassin's Creed"),
+        ("far cry", "Far Cry"),
+        ("watch dogs", "Watch Dogs"),
+        ("prince of persia", "Prince of Persia"),
+        ("rayman", "Rayman"),
+        ("bioshock", "BioShock"),
+        ("metro 2033", "Metro"),
+        ("metro: last light", "Metro"),
+        ("metro last light", "Metro"),
+        ("metro exodus", "Metro"),
+        ("half-life", "Half-Life"),
+        ("portal", "Portal"),
+        ("counter-strike", "Counter-Strike"),
+        ("left 4 dead", "Left 4 Dead"),
+        ("team fortress", "Team Fortress"),
+        ("max payne", "Max Payne"),
+        ("mafia", "Mafia"),
+        ("deus ex", "Deus Ex"),
+        ("hitman", "Hitman"),
+        ("dishonored", "Dishonored"),
+        ("doom", "DOOM"),
+        ("wolfenstein", "Wolfenstein"),
+        ("quake", "Quake"),
+        ("the evil within", "The Evil Within"),
+        ("silent hill", "Silent Hill"),
+        ("castlevania", "Castlevania"),
+        ("devil may cry", "Devil May Cry"),
+        ("monster hunter", "Monster Hunter"),
+        ("street fighter", "Street Fighter"),
+        ("tekken", "Tekken"),
+        ("mortal kombat", "Mortal Kombat"),
+        ("injustice", "Injustice"),
+        ("persona ", "Persona"),
+        ("shin megami tensei", "Shin Megami Tensei"),
+        ("dragon quest", "Dragon Quest"),
+        ("kingdom hearts", "Kingdom Hearts"),
+        ("nier", "NieR"),
+        ("halo", "Halo"),
+        ("gears of war", "Gears of War"),
+        ("gears 5", "Gears of War"),
+        ("gears tactics", "Gears of War"),
+        ("age of empires", "Age of Empires"),
+        ("civilization", "Sid Meier's Civilization"),
+        ("total war", "Total War"),
+        ("diablo", "Diablo"),
+        ("world of warcraft", "Warcraft"),
+        ("warcraft", "Warcraft"),
+        ("starcraft", "StarCraft"),
+        ("mass effect", "Mass Effect"),
+        ("dragon age", "Dragon Age"),
+        ("dead space", "Dead Space"),
+        ("battlefield", "Battlefield"),
+        ("need for speed", "Need for Speed"),
+        ("mirror's edge", "Mirror's Edge"),
+        ("crysis", "Crysis"),
+        ("call of duty", "Call of Duty"),
+        ("crash bandicoot", "Crash Bandicoot"),
+        ("spyro", "Spyro"),
+        ("sonic ", "Sonic the Hedgehog"),
+        ("super mario", "Super Mario"),
+        ("the legend of zelda", "The Legend of Zelda"),
+        ("metroid", "Metroid"),
+        ("pokémon", "Pokémon"),
+        ("pokemon", "Pokémon"),
+        ("donkey kong", "Donkey Kong"),
+        ("ori and the", "Ori"),
+        ("subnautica", "Subnautica"),
+        ("dying light", "Dying Light"),
+        ("dead island", "Dead Island"),
+        ("dead rising", "Dead Rising"),
+        ("life is strange", "Life is Strange"),
+        ("the walking dead", "The Walking Dead"),
+        ("alan wake", "Alan Wake"),
+        ("a plague tale", "A Plague Tale"),
+        ("little nightmares", "Little Nightmares"),
+        ("amnesia", "Amnesia"),
+        ("outlast", "Outlast"),
+        ("blasphemous", "Blasphemous"),
+        ("hades", "Hades"),
+        ("risk of rain", "Risk of Rain"),
+        ("hotline miami", "Hotline Miami"),
+        ("psychonauts", "Psychonauts"),
+        ("baldur's gate", "Baldur's Gate"),
+        ("divinity:", "Divinity"),
+        ("pillars of eternity", "Pillars of Eternity"),
+        ("pathfinder:", "Pathfinder"),
+        ("path of exile", "Path of Exile"),
+        ("remnant", "Remnant"),
+        ("s.t.a.l.k.e.r.", "S.T.A.L.K.E.R."),
+        ("xcom", "XCOM"),
+        ("arma ", "Arma"),
+        ("arma:", "Arma"),
+        ("payday", "PAYDAY"),
+        ("killing floor", "Killing Floor"),
+        ("sniper elite", "Sniper Elite"),
+        ("just cause", "Just Cause"),
+        ("saints row", "Saints Row"),
+        ("darksiders", "Darksiders"),
+        ("bayonetta", "Bayonetta"),
+        ("ninja gaiden", "Ninja Gaiden"),
+        ("nioh", "Nioh"),
+        ("legacy of kain", "Legacy of Kain"),
+        ("f.e.a.r.", "F.E.A.R."),
+        ("overcooked", "Overcooked"),
+        ("the binding of isaac", "The Binding of Isaac"),
+        ("graveyard keeper", "Graveyard Keeper"),
+        ("kingdom come: deliverance", "Kingdom Come: Deliverance"),
+        ("mount & blade", "Mount & Blade"),
+        ("frostpunk", "Frostpunk"),
+        ("cities: skylines", "Cities: Skylines"),
+        ("tropico", "Tropico"),
+        ("anno ", "Anno"),
+        ("company of heroes", "Company of Heroes"),
+        ("call of juarez", "Call of Juarez"),
+        ("bloons td", "Bloons TD"),
+        ("destiny", "Destiny"),
+        ("shadowrun", "Shadowrun"),
+        ("torchlight", "Torchlight"),
+        ("trine", "Trine"),
+        ("guacamelee", "Guacamelee!"),
+        ("katamari", "Katamari"),
+        ("ace attorney", "Ace Attorney"),
+        ("danganronpa", "Danganronpa"),
+        ("zero escape", "Zero Escape"),
+        ("xenoblade", "Xenoblade Chronicles"),
+        ("fire emblem", "Fire Emblem"),
+        ("bayonetta", "Bayonetta"),
+        ("tales of ", "Tales of"),
+    ];
+
+    for (needle, canonical) in CANONICAL_RULES {
+        if matches_canonical_rule(&lower, needle) {
+            return Some(FranchiseMatch {
+                franchise_name: (*canonical).to_string(),
+                sub_series: None,
+            });
+        }
+    }
+
+    // =========================================================================
+    // LAYER 2 — Automatic Normalized Prefix Fallback (for all other series)
+    // =========================================================================
+    let auto_base = extract_auto_franchise_base(&cleaned);
+    if auto_base.len() >= 4 {
+        Some(FranchiseMatch {
+            franchise_name: auto_base,
+            sub_series: None,
+        })
+    } else {
+        None
+    }
+}
+
+fn matches_canonical_rule(lower_title: &str, needle: &str) -> bool {
+    // Rules ending with space or colon match prefix or word-boundary cleanly
+    if needle.ends_with(' ') || needle.ends_with(':') {
+        return lower_title.starts_with(needle) || lower_title.contains(&format!(" {needle}"));
+    }
+    if let Some(rest) = lower_title.strip_prefix(needle) {
+        return rest.is_empty()
+            || !rest
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphanumeric());
+    }
+    // Also check word-bounded contains for cases like "Marvel's Spider-Man" or "Sid Meier's Civilization"
+    if let Some(pos) = lower_title.find(needle) {
+        let before_ok = pos == 0
+            || !lower_title[..pos]
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_ascii_alphanumeric());
+        let after_pos = pos + needle.len();
+        let after_ok = after_pos == lower_title.len()
+            || !lower_title[after_pos..]
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphanumeric());
+        return before_ok && after_ok;
+    }
+    false
+}
+
+fn extract_auto_franchise_base(cleaned: &str) -> String {
+    let no_parens = strip_parenthetical_years(cleaned);
+    // Split at subtitle separators (`:`, `—`, `–`, ` - `)
+    let head = no_parens
+        .split([':', '—', '–'])
+        .next()
+        .unwrap_or(&no_parens)
+        .split(" - ")
+        .next()
+        .unwrap_or(&no_parens)
+        .trim();
+
+    // Strip trailing sequel numbers / roman numerals / "Part X" / common edition tokens
+    let mut words: Vec<&str> = head.split_whitespace().collect();
+    while words.len() > 1 {
+        let Some(&last) = words.last() else {
+            break;
+        };
+        let last_lower = last.to_ascii_lowercase();
+        let is_seq_num = last.parse::<u32>().is_ok_and(|n| n <= 20);
+        let is_roman = parse_roman_numeral(last).is_some();
+        let is_edition = matches!(
+            last_lower.as_str(),
+            "remastered"
+                | "definitive"
+                | "enhanced"
+                | "special"
+                | "edition"
+                | "goty"
+                | "classic"
+                | "legacy"
+                | "complete"
+                | "ultimate"
+                | "reloaded"
+                | "part"
+                | "episode"
+                | "chapter"
+        );
+        if is_seq_num || is_roman || is_edition {
+            words.pop();
+        } else {
+            break;
+        }
+    }
+    words.join(" ")
+}
+
+fn strip_edition_suffixes(title: &str) -> String {
+    let cleaned = clean_symbols(title).to_lowercase();
+    let no_parens = strip_parenthetical_years(&cleaned);
+    let mut s = no_parens.trim().to_string();
+    for suffix in [
+        " - enhanced edition",
+        " enhanced edition",
+        " - definitive edition",
+        " definitive edition",
+        " - game of the year edition",
+        " game of the year edition",
+        " goty edition",
+        " goty",
+        " - remastered",
+        " remastered",
+        " - complete edition",
+        " complete edition",
+        " - special edition",
+        " special edition",
+        " - director's cut",
+        " director's cut",
+        " deluxe edition",
+        " legacy",
+    ] {
+        if let Some(stripped) = s.strip_suffix(suffix) {
+            s = stripped.trim().to_string();
+        }
+    }
+    s
+}
+
+fn clean_symbols(input: &str) -> String {
+    input
+        .chars()
+        .filter(|&c| !matches!(c, '™' | '®' | '©'))
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn strip_parenthetical_years(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let chars: Vec<char> = input.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '(' && i + 5 < chars.len() && chars[i + 5] == ')' {
+            let mid: String = chars[i + 1..i + 5].iter().collect();
+            if mid.parse::<i32>().is_ok_and(|y| (1975..=2035).contains(&y)) {
+                i += 6;
+                continue;
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn slugify(name: &str) -> String {
+    name.to_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect::<String>()
+        .split('-')
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("-")
+}
+
+#[cfg(test)]
+mod tests {
+    use nexus_domain::{GameKind, InstallState};
+    use uuid::Uuid;
+
+    use super::*;
+
+    fn cand(title: &str, playtime_hrs: i64, year: Option<&str>) -> FranchiseCandidate {
+        FranchiseCandidate {
+            card: GameCardSummary {
+                id: Uuid::new_v4(),
+                canonical_title: title.into(),
+                sort_title: title.to_lowercase(),
+                game_kind: GameKind::LauncherDependent,
+                backlog_status: BacklogStatus::NeverPlayed,
+                is_favorite: false,
+                is_pinned: false,
+                is_hidden: false,
+                primary_provider_id: Some("steam".into()),
+                provider_ids: vec!["steam".into()],
+                is_installed: false,
+                install_state: InstallState::Uninstalled,
+                size_bytes: None,
+                volume_root: None,
+                cover_cache_path: None,
+                banner_cache_path: None,
+                logo_cache_path: None,
+                icon_cache_path: None,
+                total_playtime_seconds: playtime_hrs * 3600,
+                last_played_at: None,
+                is_former_subscription: false,
+                system_name: None,
+                emulator_id: None,
+                emulator_name: None,
+                disc_count: 1,
+                achievement_unlocked: None,
+                achievement_total: None,
+            },
+            release_date: year.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn groups_batman_with_arkham_and_telltale_subseries() {
+        let shelves = build_franchise_shelves(
+            vec![
+                cand("Batman: Arkham Knight", 56, Some("2015-06-23")),
+                cand("Batman: Arkham Asylum GOTY Edition", 18, Some("2009-08-25")),
+                cand("Batman: Arkham City GOTY", 67, Some("2011-10-18")),
+                cand("Batman: The Telltale Series", 4, Some("2016-08-02")),
+            ],
+            20,
+        );
+        assert_eq!(shelves.len(), 1);
+        let batman = &shelves[0];
+        assert_eq!(batman.name, "Batman");
+        assert_eq!(batman.games_count, 4);
+        assert_eq!(batman.sub_series.len(), 2);
+        assert_eq!(batman.sub_series[0].name, "Arkham");
+        assert_eq!(batman.sub_series[0].games.len(), 3);
+        assert_eq!(
+            batman.sub_series[0].games[0].canonical_title,
+            "Batman: Arkham Asylum GOTY Edition"
+        );
+        assert_eq!(batman.sub_series[1].name, "Telltale");
+    }
+
+    #[test]
+    fn groups_changing_prefix_sequels_and_roman_xvi() {
+        let shelves = build_franchise_shelves(
+            vec![
+                cand("Tomb Raider (2013)", 23, Some("2013-03-05")),
+                cand("Rise of the Tomb Raider", 15, Some("2015-11-10")),
+                cand("Shadow of the Tomb Raider", 12, Some("2018-09-14")),
+                cand("Tomb Raider II", 2, Some("1997-11-18")),
+                cand("The Forest", 20, Some("2018-04-30")),
+                cand("Sons Of The Forest", 10, Some("2024-02-22")),
+                cand(
+                    "FINAL FANTASY VII REMAKE INTERGRADE",
+                    40,
+                    Some("2020-04-10"),
+                ),
+                cand("FINAL FANTASY XVI", 20, Some("2023-06-22")),
+            ],
+            20,
+        );
+        let names: Vec<&str> = shelves.iter().map(|s| s.name.as_str()).collect();
+        assert!(names.contains(&"Tomb Raider"));
+        assert!(names.contains(&"The Forest"));
+        assert!(names.contains(&"Final Fantasy"));
+
+        let tr = shelves
+            .iter()
+            .find(|s| s.name == "Tomb Raider")
+            .ok_or("missing Tomb Raider");
+        assert!(tr.is_ok());
+        if let Ok(tr) = tr {
+            assert_eq!(tr.games_count, 4);
+            assert_eq!(tr.sub_series.len(), 2);
+        }
+    }
+
+    #[test]
+    fn filters_out_digital_goodies_staging_branches_and_single_game_editions() {
+        let shelves = build_franchise_shelves(
+            vec![
+                cand("Cyberpunk 2077", 200, Some("2020-12-10")),
+                cand("Cyberpunk 2077 Digital Goodies", 0, None),
+                cand("Rust", 25, Some("2018-02-08")),
+                cand("Rust - Staging Branch", 0, None),
+                cand("Metro Exodus", 14, Some("2019-02-15")),
+                cand("Metro Exodus Enhanced Edition", 1, Some("2021-05-06")),
+            ],
+            20,
+        );
+        assert!(shelves.is_empty());
+    }
+}

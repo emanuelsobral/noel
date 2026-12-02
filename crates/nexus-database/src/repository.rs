@@ -2306,6 +2306,30 @@ impl NexusDatabase {
         let (because_you_played, genre_shelves) =
             self.compute_personalized_home_shelves(&all_visible).await?;
 
+        let release_rows = sqlx::query(
+            "SELECT id, release_date FROM games WHERE is_hidden = 0 AND COALESCE(is_removed_from_launcher, 0) = 0 AND release_date IS NOT NULL",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        let mut release_dates: HashMap<Uuid, String> = HashMap::with_capacity(release_rows.len());
+        for rr in release_rows {
+            if let Ok(gid) = Uuid::parse_str(&rr.try_get::<String, _>("id")?)
+                && let Some(rd) = rr.try_get::<Option<String>, _>("release_date")?
+            {
+                release_dates.insert(gid, rd);
+            }
+        }
+        let franchise_candidates: Vec<crate::franchises::FranchiseCandidate> = all_visible
+            .iter()
+            .cloned()
+            .map(|card| {
+                let release_date = release_dates.get(&card.id).cloned();
+                crate::franchises::FranchiseCandidate { card, release_date }
+            })
+            .collect();
+        let franchise_shelves =
+            crate::franchises::build_franchise_shelves(franchise_candidates, 16);
+
         let provider_rows = sqlx::query(
             r#"
             SELECT
@@ -2371,6 +2395,7 @@ impl NexusDatabase {
             recently_added,
             because_you_played,
             genre_shelves,
+            franchise_shelves,
             total_games,
             installed_games,
             total_installed_bytes,
