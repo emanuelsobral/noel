@@ -3,8 +3,11 @@ import {
   CheckCircle2,
   CloudDownload,
   Database,
+  Download,
+  FileJson,
   FileText,
   Film,
+  FolderOpen,
   GitMerge,
   KeyRound,
   ShieldCheck,
@@ -13,9 +16,10 @@ import {
 } from 'lucide-react';
 import { type FormEvent, useEffect, useState } from 'react';
 
-import { providerDisplayName } from '../lib/format';
+import { formatBytes, providerDisplayName } from '../lib/format';
 import { isTauriRuntime, nexusApi } from '../lib/ipc';
 import { type ArtworkAnimationMode, useUiStore } from '../store/uiStore';
+import type { ExportBackupResult } from '../types/ipc';
 
 export function SettingsPage() {
   const queryClient = useQueryClient();
@@ -31,6 +35,9 @@ export function SettingsPage() {
   const [steamMessage, setSteamMessage] = useState<{ kind: 'ok' | 'err'; text: string } | null>(
     null,
   );
+  const [backupDir, setBackupDir] = useState<string | null>(null);
+  const [backupResult, setBackupResult] = useState<ExportBackupResult | null>(null);
+  const [backupError, setBackupError] = useState<string | null>(null);
 
   const diagQuery = useQuery({
     queryKey: ['diagnostics'],
@@ -182,6 +189,33 @@ export function SettingsPage() {
       void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
     },
   });
+
+  const exportJsonMutation = useMutation({
+    mutationFn: () => nexusApi.exportLibraryJson(backupDir),
+    onSuccess: (res) => {
+      setBackupResult(res);
+      setBackupError(null);
+    },
+    onError: (err) => {
+      setBackupError(err instanceof Error ? err.message : String(err));
+    },
+  });
+
+  const backupDbMutation = useMutation({
+    mutationFn: () => nexusApi.backupDatabaseSqlite(backupDir),
+    onSuccess: (res) => {
+      setBackupResult(res);
+      setBackupError(null);
+    },
+    onError: (err) => {
+      setBackupError(err instanceof Error ? err.message : String(err));
+    },
+  });
+
+  const handlePickBackupDir = async () => {
+    const picked = await nexusApi.pickDirectory('Escolher pasta de destino para backups do NEXUS');
+    if (picked) setBackupDir(picked);
+  };
 
   const handleSaveKey = (e: FormEvent) => {
     e.preventDefault();
@@ -518,6 +552,97 @@ export function SettingsPage() {
             </div>
           </section>
         )}
+
+        <section className="rounded-xl border border-[#232B3D] bg-[#11151E] p-5 md:col-span-2">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2 text-sm font-semibold text-[#EEF2FA]">
+              <Download className="h-4 w-4 text-[#2FD187]" />
+              Exportação e Backup Local (Biblioteca, Coleções, Tags e Wishlist)
+            </div>
+            <span className="rounded border border-[#2FD187]/35 bg-[#2FD187]/10 px-2 py-0.5 text-[10px] font-medium text-[#2FD187]">
+              Zero credenciais ou tokens incluídos
+            </span>
+          </div>
+          <p className="mt-1.5 text-xs leading-relaxed text-[#94A0B8]">
+            Gere uma cópia portátil da sua biblioteca em JSON legível ou um backup consistente do
+            banco SQLite via <code className="font-mono text-[#CBD5E8]">VACUUM INTO</code>. Nenhuma
+            chave de API, senha ou token OAuth entra nos arquivos exportados.
+          </p>
+
+          <div className="mt-4 flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              disabled={exportJsonMutation.isPending}
+              onClick={() => exportJsonMutation.mutate()}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#4C82FF] px-4 py-2 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
+            >
+              <FileJson className="h-3.5 w-3.5" />
+              {exportJsonMutation.isPending ? 'Exportando JSON...' : 'Exportar biblioteca (JSON)'}
+            </button>
+
+            <button
+              type="button"
+              disabled={backupDbMutation.isPending}
+              onClick={() => backupDbMutation.mutate()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#2FD187]/45 bg-[#2FD187]/12 px-4 py-2 text-xs font-semibold text-[#9AF0C7] hover:bg-[#2FD187]/20 disabled:opacity-50"
+            >
+              <Database className="h-3.5 w-3.5 text-[#2FD187]" />
+              {backupDbMutation.isPending ? 'Gerando backup...' : 'Backup do banco SQLite (.db)'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handlePickBackupDir()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#232B3D] bg-[#181E2B] px-3 py-2 text-xs font-medium text-[#CBD5E8] hover:border-[#3A4868]"
+            >
+              <FolderOpen className="h-3.5 w-3.5" />
+              {backupDir ? 'Alterar pasta de destino' : 'Escolher pasta (opcional)'}
+            </button>
+
+            {backupDir && (
+              <button
+                type="button"
+                onClick={() => setBackupDir(null)}
+                className="text-[11px] text-[#94A0B8] hover:text-white"
+              >
+                Usar pasta padrão
+              </button>
+            )}
+          </div>
+
+          {backupDir && (
+            <p className="mt-2 truncate text-[11px] text-[#94A0B8]">
+              Pasta selecionada: <span className="font-mono text-[#CBD5E8]">{backupDir}</span>
+            </p>
+          )}
+
+          {backupError && (
+            <p role="alert" className="mt-3 text-xs text-[#F7A3AC]">
+              {backupError}
+            </p>
+          )}
+
+          {backupResult && (
+            <div
+              role="status"
+              className="mt-3 rounded-lg border border-[#2FD187]/35 bg-[#0F1F18] p-3 text-xs text-[#BCEFD6]"
+            >
+              <p className="font-semibold">
+                {backupResult.kind === 'json'
+                  ? 'Exportação JSON concluída com sucesso!'
+                  : 'Backup online SQLite concluído com sucesso!'}
+              </p>
+              <p className="mt-1 break-all font-mono text-[11px] text-[#94A0B8]">
+                {backupResult.output_path}
+              </p>
+              <p className="mt-1 text-[11px] text-[#CBD5E8] tabular-nums">
+                Tamanho: {formatBytes(backupResult.size_bytes)} · {backupResult.games_count} jogos ·{' '}
+                {backupResult.collections_count} coleções · {backupResult.tags_count} tags ·{' '}
+                {backupResult.wishlist_count} wishlist
+              </p>
+            </div>
+          )}
+        </section>
 
         <section className="rounded-xl border border-[#232B3D] bg-[#11151E] p-5">
           <div className="flex items-center gap-2 text-sm font-semibold text-[#EEF2FA]">

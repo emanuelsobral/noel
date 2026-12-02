@@ -4,6 +4,26 @@ Todas as alterações relevantes do **NEXUS Gaming Hub** serão registradas nest
 
 ---
 
+## [0.10.0-phase5-steam] — 2026-12-01
+
+### Adicionado (Fase 5 — Organização Avançada & Experiência Steam)
+- **Migration SQLite `0007_phase5_collections_tags_wishlist.sql` + Domínio (`crates/nexus-domain/src/organization.rs`) + Serviço (`crates/nexus-core/src/organization.rs`):**
+  - **Coleções Manuais e Coleções Dinâmicas:** regras auto-atualizáveis estilo Steam (`provider_ids`, `installed_only`, `favorites_only`, `backlog_statuses`, `volume_root`, `genre`, `tag_id`, `min/max_playtime_minutes`, `min/max_achievement_percent`) com contagem ao vivo e modelos rápidos (`CollectionModal.tsx`).
+  - **Tags Personalizadas:** criação de tags coloridas, associação/remoção por jogo e filtro direto na Biblioteca.
+  - **Sorteador Determinístico ("O que jogar agora?" / Steam Play Next):** algoritmo `SplitMix64` com semente reproduzível, filtros combináveis e 3 sugestões alternativas (`RandomizerModal.tsx`).
+  - **Wishlist Local (`/wishlist` — `WishlistPage.tsx`):** lista de desejos offline com loja, URL segura (`openExternalUrl`), preço-alvo, prioridade e notas.
+  - **Exportação & Backup Local (`SettingsPage.tsx`):** exportação JSON legível (estritamente sem credenciais/API keys/tokens) e backup online consistente do SQLite via `VACUUM INTO` com verificação de gravação.
+  - **17 novos comandos IPC tipados** em `apps/desktop/src-tauri/src/lib.rs` e `apps/desktop/src/lib/ipc.ts`.
+- **Biblioteca em Modo Split-View (Painel Steam — `SteamSplitView.tsx` + `LibraryPage.tsx`):**
+  - 3º modo de visualização ao lado de Grade e Lista: coluna lateral virtualizada com acordeão de Coleções + lista compacta navegável por teclado (`↑`/`↓`) e painel direito ao vivo com a página do jogo.
+  - **Tamanho de capas P / M / G** (`compact` / `default` / `large`) persistido em `localStorage`, selo `100%` nos cards platinados, toggle 1-clique **"Pronto para jogar"** e ordenações por **% de Conquistas** e **Recém-adicionados**.
+- **Redesign estilo Steam da Página de Detalhes (`GameDetailContent.tsx` + `GameDetailPage.tsx`):**
+  - Banner full-bleed com ambient glow, **Action Bar** fixa (`▶ JOGAR` verde Steam, `TEMPO DE JOGO`, `ÚLTIMA SESSÃO`, `ARMAZENAMENTO`, `CONQUISTAS`, popover `Coleções` e menu `⚙ Gerenciar`), **Vitrine de Conquistas** (últimas desbloqueadas + próxima conquista recomendada), **Tags & Coleções** na barra lateral e **Diário de Sessões do Jogo** (`list_game_play_sessions`).
+- **Barra Segmentada de Armazenamento estilo Steam (`StoragePage.tsx`):** barra horizontal proporcional colorida por plataforma no topo de cada disco (`C:`, `D:`, `H:`) com legenda de uso por ecossistema.
+- **Validação (2026-12-01):** `cargo fmt --check`, `cargo clippy -- -D warnings`, **`86/86`** testes Rust, `biome check` (`40` arquivos), `tsc --noEmit`, `2/2` Vitest e `vite build` aprovados.
+
+---
+
 ## [0.9.1-phase4-classics] — 2026-12-01
 
 ### Adicionado (Aba Classics & Emuladores, Conquistas Clássicas e Melhorias da Aba Hydra)

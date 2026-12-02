@@ -343,6 +343,10 @@ pub struct GameDetail {
     pub m3u_playlist_path: Option<String>,
     #[serde(default)]
     pub last_played_disc_number: Option<i32>,
+    #[serde(default)]
+    pub tags: Vec<crate::TagView>,
+    #[serde(default)]
+    pub collection_ids: Vec<Uuid>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -354,6 +358,8 @@ pub enum LibrarySort {
     SizeDesc,
     RecentPlayed,
     PlaytimeDesc,
+    AchievementDesc,
+    AddedDesc,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -378,6 +384,8 @@ pub struct LibraryFilter {
     pub include_former_subscriptions: bool,
     pub backlog_status: Option<BacklogStatus>,
     pub volume_root: Option<String>,
+    pub collection_id: Option<Uuid>,
+    pub tag_id: Option<Uuid>,
     #[serde(default)]
     pub sort: LibrarySort,
 }

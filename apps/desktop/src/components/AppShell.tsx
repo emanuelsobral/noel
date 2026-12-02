@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   BarChart3,
+  Bookmark,
   CheckCircle2,
   Compass,
   FolderGit2,
@@ -37,6 +38,7 @@ const PRIMARY_NAV_ITEMS = [
   { to: '/achievements', label: 'Conquistas', icon: Trophy },
   { to: '/statistics', label: 'Estatísticas', icon: BarChart3 },
   { to: '/storage', label: 'Armazenamento', icon: HardDrive },
+  { to: '/wishlist', label: 'Wishlist', icon: Bookmark },
 ];
 
 const SPECIALIZED_NAV_ITEMS = [

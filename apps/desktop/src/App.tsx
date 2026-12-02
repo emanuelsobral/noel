@@ -16,6 +16,7 @@ import { RecompsPage } from './pages/RecompsPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { StatisticsPage } from './pages/StatisticsPage';
 import { StoragePage } from './pages/StoragePage';
+import { WishlistPage } from './pages/WishlistPage';
 import { useUiStore } from './store/uiStore';
 
 const queryClient = new QueryClient({
@@ -160,6 +161,7 @@ export function App() {
             <Route path="/achievements" element={<AchievementsPage />} />
             <Route path="/statistics" element={<StatisticsPage />} />
             <Route path="/storage" element={<StoragePage />} />
+            <Route path="/wishlist" element={<WishlistPage />} />
             <Route path="/recomps" element={<RecompsPage />} />
             <Route path="/classics" element={<ClassicsPage />} />
             <Route path="/hydra" element={<HydraPage />} />

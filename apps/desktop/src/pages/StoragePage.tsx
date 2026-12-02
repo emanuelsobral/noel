@@ -13,6 +13,48 @@ function formatDriveLabel(volumeRoot: string): string {
   return volumeRoot.replace(/\\+$/, '');
 }
 
+const PROVIDER_STORAGE_COLORS: Record<string, string> = {
+  steam: '#4C82FF',
+  battlenet: '#38BDF8',
+  epic: '#A855F7',
+  xbox: '#2FD187',
+  gog: '#C084FC',
+  ea: '#F97316',
+  ubisoft: '#6366F1',
+  rockstar: '#F5B749',
+  riot: '#F05D6C',
+  amazon: '#FBBF24',
+  classics: '#EC4899',
+  recomps: '#14B8A6',
+  gamewave: '#22D3EE',
+  hytale: '#34D399',
+  horizon: '#84CC16',
+  hydra: '#FB7185',
+  manual: '#94A3B8',
+};
+
+function providerColor(providerId: string): string {
+  return PROVIDER_STORAGE_COLORS[providerId] ?? '#64748B';
+}
+
+function buildProviderSegments(games: StorageGameEntry[], totalBytes: number) {
+  if (totalBytes <= 0) return [];
+  const byProvider = new Map<string, number>();
+  for (const g of games) {
+    const bytes = g.size_bytes ?? 0;
+    if (bytes <= 0) continue;
+    byProvider.set(g.provider_id, (byProvider.get(g.provider_id) ?? 0) + bytes);
+  }
+  return Array.from(byProvider.entries())
+    .sort((a, b) => b[1] - a[1])
+    .map(([providerId, bytes]) => ({
+      providerId,
+      bytes,
+      pct: (bytes / totalBytes) * 100,
+      color: providerColor(providerId),
+    }));
+}
+
 export function StoragePage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -243,12 +285,53 @@ export function StoragePage() {
                         {vol.installed_count}{' '}
                         {vol.installed_count === 1 ? 'jogo instalado' : 'jogos instalados'}
                       </p>
-                      <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-[#090B10]">
-                        <div
-                          className="h-full rounded-full bg-[#4C82FF]"
-                          style={{ width: `${Math.max(4, sharePct)}%` }}
-                        />
-                      </div>
+                      {(() => {
+                        const segments = buildProviderSegments(vol.games, vol.total_size_bytes);
+                        if (segments.length === 0) {
+                          return (
+                            <div className="mt-3 h-2.5 w-full overflow-hidden rounded-full bg-[#090B10]">
+                              <div
+                                className="h-full rounded-full bg-[#4C82FF]"
+                                style={{ width: `${Math.max(4, sharePct)}%` }}
+                              />
+                            </div>
+                          );
+                        }
+                        return (
+                          <div className="mt-3 space-y-2">
+                            <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-[#090B10] p-[1px]">
+                              {segments.map((seg) => (
+                                <div
+                                  key={seg.providerId}
+                                  title={`${providerDisplayName(seg.providerId)}: ${formatBytes(seg.bytes)} (${Math.round(seg.pct)}%)`}
+                                  className="h-full first:rounded-l-full last:rounded-r-full"
+                                  style={{
+                                    width: `${Math.max(2.5, seg.pct)}%`,
+                                    backgroundColor: seg.color,
+                                  }}
+                                />
+                              ))}
+                            </div>
+                            <div className="flex flex-wrap gap-x-3 gap-y-1 text-[10px] text-[#94A0B8]">
+                              {segments.slice(0, 4).map((seg) => (
+                                <span
+                                  key={seg.providerId}
+                                  className="inline-flex items-center gap-1"
+                                >
+                                  <span
+                                    className="h-2 w-2 rounded-full"
+                                    style={{ backgroundColor: seg.color }}
+                                  />
+                                  <span>{providerDisplayName(seg.providerId)}</span>
+                                  <span className="tabular-nums text-[#6E7C99]">
+                                    {formatBytes(seg.bytes)}
+                                  </span>
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      })()}
                     </button>
 
                     <div className="mt-3 flex justify-end border-t border-[#232B3D]/70 pt-2.5">

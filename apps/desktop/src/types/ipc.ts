@@ -33,7 +33,9 @@ export type LibrarySort =
   | 'title_desc'
   | 'size_desc'
   | 'recent_played'
-  | 'playtime_desc';
+  | 'playtime_desc'
+  | 'achievement_desc'
+  | 'added_desc';
 
 export type CapabilityStatus =
   | 'supported'
@@ -367,6 +369,8 @@ export interface GameDetail {
   discs?: GameDiscView[];
   m3u_playlist_path?: string | null;
   last_played_disc_number?: number | null;
+  tags?: TagView[];
+  collection_ids?: string[];
 }
 
 export interface LibraryFilter {
@@ -382,6 +386,8 @@ export interface LibraryFilter {
   include_former_subscriptions?: boolean;
   backlog_status: BacklogStatus | null;
   volume_root: string | null;
+  collection_id?: string | null;
+  tag_id?: string | null;
   sort: LibrarySort;
 }
 
@@ -844,5 +850,103 @@ export interface ReimportExclusionView {
   normalized_title: string;
   normalized_path: string;
   game_id: string | null;
+  created_at: string;
+}
+
+export interface DynamicCollectionRules {
+  provider_ids?: string[];
+  installed_only?: boolean;
+  favorites_only?: boolean;
+  backlog_statuses?: BacklogStatus[];
+  volume_root?: string | null;
+  genre?: string | null;
+  tag_id?: string | null;
+  min_playtime_minutes?: number | null;
+  max_playtime_minutes?: number | null;
+  min_achievement_percent?: number | null;
+  max_achievement_percent?: number | null;
+}
+
+export interface CollectionView {
+  id: string;
+  name: string;
+  description: string | null;
+  color: string;
+  is_dynamic: boolean;
+  rules: DynamicCollectionRules | null;
+  game_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CreateCollectionInput {
+  name: string;
+  description?: string | null;
+  color?: string | null;
+  is_dynamic: boolean;
+  rules?: DynamicCollectionRules | null;
+}
+
+export interface TagView {
+  id: string;
+  name: string;
+  color: string;
+  game_count: number;
+}
+
+export interface CreateTagInput {
+  name: string;
+  color?: string | null;
+}
+
+export interface WishlistItemView {
+  id: string;
+  title: string;
+  store_name: string | null;
+  store_url: string | null;
+  target_price: string | null;
+  priority: number;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CreateWishlistItemInput {
+  title: string;
+  store_name?: string | null;
+  store_url?: string | null;
+  target_price?: string | null;
+  priority?: number | null;
+  notes?: string | null;
+}
+
+export interface RandomizerInput {
+  installed_only?: boolean;
+  unplayed_only?: boolean;
+  max_playtime_minutes?: number | null;
+  provider_id?: string | null;
+  collection_id?: string | null;
+  tag_id?: string | null;
+  volume_root?: string | null;
+  backlog_status?: BacklogStatus | null;
+  exclude_game_ids?: string[];
+  seed?: number | null;
+}
+
+export interface RandomizerResult {
+  picked: GameCardSummary | null;
+  runners_up: GameCardSummary[];
+  eligible_count: number;
+  seed_used: number;
+}
+
+export interface ExportBackupResult {
+  kind: string;
+  output_path: string;
+  size_bytes: number;
+  games_count: number;
+  collections_count: number;
+  tags_count: number;
+  wishlist_count: number;
   created_at: string;
 }

@@ -16,12 +16,17 @@ import type {
   BatchImportLocalGameItem,
   BatchImportSummary,
   ClassicsOverview,
+  CollectionView,
   ConflictResolutionAction,
+  CreateCollectionInput,
+  CreateTagInput,
+  CreateWishlistItemInput,
   DashboardSummary,
   DiagnosticsSnapshot,
   DiscoveryProgressEvent,
   DiscoverySummary,
   EmulatorView,
+  ExportBackupResult,
   GameAchievementSummary,
   GameCardSummary,
   GameDetail,
@@ -34,6 +39,8 @@ import type {
   OAuthStartResult,
   PlaySessionView,
   ProviderStatusView,
+  RandomizerInput,
+  RandomizerResult,
   RecompVerificationSummary,
   ReimportExclusionView,
   RelocateRecompResult,
@@ -53,8 +60,10 @@ import type {
   SyncProviderResult,
   SyncRunView,
   SyncSummary,
+  TagView,
   UpdateGameUserData,
   UpdateLocalLaunchInput,
+  WishlistItemView,
 } from '../types/ipc';
 
 export function isTauriRuntime(): boolean {
@@ -389,6 +398,53 @@ export const nexusApi = {
       discNumber: discNumber ?? null,
       useM3u,
     }),
+
+  listCollections: (): Promise<CollectionView[]> => invoke<CollectionView[]>('list_collections'),
+
+  createCollection: (input: CreateCollectionInput): Promise<CollectionView> =>
+    invoke<CollectionView>('create_collection', { input }),
+
+  deleteCollection: (collectionId: string): Promise<void> =>
+    invoke<void>('delete_collection', { collectionId }),
+
+  addGameToCollection: (collectionId: string, gameId: string): Promise<void> =>
+    invoke<void>('add_game_to_collection', { collectionId, gameId }),
+
+  removeGameFromCollection: (collectionId: string, gameId: string): Promise<void> =>
+    invoke<void>('remove_game_from_collection', { collectionId, gameId }),
+
+  listTags: (): Promise<TagView[]> => invoke<TagView[]>('list_tags'),
+
+  createTag: (input: CreateTagInput): Promise<TagView> => invoke<TagView>('create_tag', { input }),
+
+  deleteTag: (tagId: string): Promise<void> => invoke<void>('delete_tag', { tagId }),
+
+  addTagToGame: (gameId: string, tagId: string): Promise<void> =>
+    invoke<void>('add_tag_to_game', { gameId, tagId }),
+
+  removeTagFromGame: (gameId: string, tagId: string): Promise<void> =>
+    invoke<void>('remove_tag_from_game', { gameId, tagId }),
+
+  listWishlistItems: (): Promise<WishlistItemView[]> =>
+    invoke<WishlistItemView[]>('list_wishlist_items'),
+
+  createWishlistItem: (input: CreateWishlistItemInput): Promise<WishlistItemView> =>
+    invoke<WishlistItemView>('create_wishlist_item', { input }),
+
+  deleteWishlistItem: (itemId: string): Promise<void> =>
+    invoke<void>('delete_wishlist_item', { itemId }),
+
+  listGamePlaySessions: (gameId: string, limit = 15): Promise<PlaySessionView[]> =>
+    invoke<PlaySessionView[]>('list_game_play_sessions', { gameId, limit }),
+
+  pickRandomGame: (input: RandomizerInput): Promise<RandomizerResult> =>
+    invoke<RandomizerResult>('pick_random_game', { input }),
+
+  exportLibraryJson: (customDir?: string | null): Promise<ExportBackupResult> =>
+    invoke<ExportBackupResult>('export_library_json', { customDir: customDir ?? null }),
+
+  backupDatabaseSqlite: (customDir?: string | null): Promise<ExportBackupResult> =>
+    invoke<ExportBackupResult>('backup_database_sqlite', { customDir: customDir ?? null }),
 
   pickDirectory: async (title = 'Selecionar pasta'): Promise<string | null> => {
     const selected = await open({

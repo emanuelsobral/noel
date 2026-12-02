@@ -1,21 +1,18 @@
 # PROJECT_STATE.md — Estado Vivo do Projeto
 
 **Última atualização:** `2026-12-01`  
-**Fase atual:** **FASE 4 — Conquistas Universais, Monitor Passivo de Sessões e Estatísticas ECharts (CONCLUÍDA!)** (**Aguardando revisão e autorização para Fase 5**)
+**Fase atual:** **FASE 5 — Organização Avançada & Experiência Steam (CONCLUÍDA!)** (**Aguardando revisão e autorização para Fase 6**)
 
 ---
 
-## 1. Objetivos da Fase Atual (Fase 4 — Concluída)
-- [x] Criar migration `0004_phase4_achievements_and_sessions.sql` (`achievements` + `play_sessions` + índices) e modelos de domínio (`crates/nexus-domain/src/stats.rs`: `AchievementSource`, `GameAchievementSummary`, `AchievementsOverview`, `PlaySessionView`, `ActiveSessionEvent`, `GamerStatisticsOverview`).
-- [x] Implementar **Central Universal de Conquistas** (`crates/nexus-core/src/achievements.rs` + `AchievementsPage.tsx` + `GameAchievementsCard.tsx` em `GameDetailPage.tsx`):
-  - Leitor offline em cópia temporária somente leitura de `%PROGRAMDATA%\GOG.com\Galaxy\storage\galaxy-2.0.db` (`Achievements`, `UserAchievements`, `LocalizedAchievements` via `gameReleaseKey` across GOG/Xbox/EA/Steam/Ubisoft — **8.579 conquistas reais** importadas em **141 jogos**, **179 desbloqueadas**, **35 raras <= 10%**).
-  - Sincronização oficial via **Steam Web API** (`ISteamUserStats/GetPlayerAchievements/v1`, `GetSchemaForGame/v2`, `GetGlobalAchievementPercentagesForApp/v2`) utilizando a chave no Windows Credential Manager.
-  - Diferenciação explícita de origem (`OfficialSteam`, `OfficialGalaxyCache`, `ThirdPartyHydra`) e regra estrita de honestidade (**nunca atribui `0%`** quando conquistas são desconhecidas/indisponíveis — `completion_percent: None`).
-- [x] Implementar **Monitor Passivo de Sessões em Rust** (`crates/nexus-core/src/sessions.rs`):
-  - 100% passivo via `sysinfo` (`#![forbid(unsafe_code)]`, zero injeção de DLL, zero hooks, zero leitura de memória, zero alteração de prioridade — 100% anticheat-safe).
-  - Correlação por `monitor_process_name` e diretório normalizado mais específico, filtrando bootstrappers/launchers (`steam.exe`, `EADesktop.exe`, `UbisoftConnect.exe`, `Battle.net.exe`, `GalaxyClient.exe`, `EpicGamesLauncher.exe`, etc.), proteção contra reuso de PID (`start_time`), proteção contra saltos de relógio / suspensão do Windows (`compute_safe_tick_delta`), checkpoints periódicos a cada 60s no SQLite, recuperação automática de sessões órfãs após crash (`Recovered`) e indicador ao vivo **"Jogando: <Jogo>"** na barra superior via evento `nexus://session-updated`.
-- [x] Implementar **Reconciliação Honesta de Tempo Jogado** em `recalculate_game_playtime_tx` (`effective = max(official_total + post_snapshot_nexus_sessions, total_nexus_sessions)` — **zero dupla contagem**).
-- [x] Implementar **Estatísticas Visuais e Perfil Gamer (`/statistics`)** com **Apache ECharts (`echarts`)**: KPI cards, gráfico horizontal **Top 10 jogos mais jogados**, donut **Jogos por plataforma**, barras **Distribuição do Backlog**, banner de sessão ativa e **Histórico de sessões recentes**.
+## 1. Objetivos da Fase Atual (Fase 5 — Concluída)
+- [x] Criar migration `0007_phase5_collections_tags_wishlist.sql` (`collections`, `collection_games`, `tags`, `game_tags`, `wishlist_items` + índices) e modelos de domínio em `crates/nexus-domain/src/organization.rs` (`DynamicCollectionRules`, `CollectionView`, `TagView`, `WishlistItemView`, `RandomizerInput`/`Result`, `ExportBackupResult`).
+- [x] Implementar **Coleções Manuais e Coleções Dinâmicas** (regras auto-atualizáveis estilo Steam por plataforma, instalado, favoritos, backlog, unidade/disco, gênero, tag, horas jogadas e % conquistas) + **Tags Personalizadas** com cores em `OrganizationService` (`crates/nexus-core/src/organization.rs`) + 17 comandos IPC tipados em Tauri.
+- [x] Implementar **Biblioteca em Modo Split-View (Painel Steam)** (`SteamSplitView.tsx` + `LibraryPage.tsx`): coluna lateral virtualizada com acordeão de coleções e lista compacta navegável por teclado (`↑`/`↓`) + painel direito ao vivo, **Tamanho de capas P/M/G**, toggle rápido **"Pronto para jogar"** e ordenações por **% de Conquistas** e **Recém-adicionados**.
+- [x] Implementar **Redesign estilo Steam da Página de Detalhes** (`GameDetailContent.tsx` reutilizável em `/game/:gameId` e no Split-View): Hero Banner full-bleed com ambient glow, **Action Bar** fixa (`▶ JOGAR`, `TEMPO DE JOGO`, `ÚLTIMA SESSÃO`, `ARMAZENAMENTO`, `CONQUISTAS`, popover `Coleções` e menu `⚙ Gerenciar`), **Vitrine de Conquistas** (últimas desbloqueadas + próxima conquista recomendada), **Tags & Coleções** editáveis no local e **Diário de Sessões do Jogo** (`list_game_play_sessions`).
+- [x] Implementar **Sorteador Determinístico ("O que jogar agora?" / Play Next)** (`RandomizerModal.tsx` + `SplitMix64`): filtros combináveis (instalados, nunca jogados, limite de tempo, coleção, tag, disco), semente reproduzível e 3 sugestões alternativas.
+- [x] Implementar **Wishlist Local (`/wishlist`)** (`WishlistPage.tsx`), **Barra Segmentada de Armazenamento estilo Steam** em `StoragePage.tsx` (barra proporcional colorida por plataforma por disco) e **Exportação & Backup Seguro** em `SettingsPage.tsx` (JSON legível sem credenciais/tokens + backup online SQLite via `VACUUM INTO`).
+- [x] Melhorias de UX pré-Fase 5 também entregues e validadas nesta sessão: suporte a **ROMs Multi-Disco** (`multidisc.rs` + playlists `.m3u`), **Central de Conquistas** em 4 níveis (Galeria 100%, 75–99%, <75%, Recentes), **correção global de rolagem** preservando `StatisticsPage` unificada, **Recomps** (`.exe`/`.py`/`.bat`, verificação FS, realocação, remoção segura com `reimport_exclusions`) e **Home estilo Netflix** (com badge de unidade instalada).
 
 ---
 
@@ -49,16 +46,15 @@
 
 - `cargo fmt --all -- --check`: **PASSOU** (0 diffs)
 - `cargo clippy --workspace --exclude nexus-desktop --all-targets -- -D warnings`: **PASSOU** (0 warnings, 0 erros)
-- `cargo test --workspace --exclude nexus-desktop`: **PASSOU** (`65/65` testes unitários, regressão e integração aprovados — incluindo regra de honestidade de conquistas, parser sintético `galaxy-2.0.db`, correlação de processos e guarda contra suspensão do Session Monitor, recuperação de sessões órfãs e reconciliação de horas sem dupla contagem)
-- `integration_phase4 --ignored --nocapture` (dados reais): **PASSOU** (`1.371` jogos descobertos; **`8.579` conquistas reais** importadas em **`141` jogos** com **`179` desbloqueadas** e **`35` raras <= 10%**; estatísticas reais com `1.225` jogos ativos, `41` instalados, `45` jogados, `168,9h` totais conciliadas em `12` plataformas)
-- `pnpm --filter @nexus/desktop typecheck`: **PASSOU** (0 erros)
-- `pnpm --filter @nexus/desktop exec biome check .`: **PASSOU** (`32` arquivos, 0 erros, 0 warnings)
+- `cargo test --workspace --exclude nexus-desktop`: **PASSOU** (`86/86` testes unitários, regressão e integração aprovados — incluindo coleções manuais e dinâmicas, tags, sorteador determinístico `SplitMix64`, wishlist local, exportação JSON sem credenciais, backup SQLite `VACUUM INTO`, ROMs multi-disco + M3U, Recomps `.py`/`.bat`/realocação/remoção segura e recomendações Home 4h)
+- `pnpm --filter @nexus/desktop exec tsc --noEmit`: **PASSOU** (0 erros)
+- `pnpm --filter @nexus/desktop exec biome check .`: **PASSOU** (`40` arquivos, 0 erros, 0 warnings)
 - `pnpm --filter @nexus/desktop test -- --run` (Vitest): **PASSOU** (`2/2` testes)
-- `pnpm --filter @nexus/desktop build` (Vite + Apache ECharts): **PASSOU** (`dist/` gerado em `15,27 s`)
+- `pnpm --filter @nexus/desktop build` (Vite + Apache ECharts): **PASSOU** (`dist/` gerado em `12,49 s`)
 
 ---
 
-## 5. Próximas Tarefas (FASE 5 — Organização Avançada · Aguardando Autorização)
-1. Coleções manuais e automáticas (regras dinâmicas por plataforma, status, gênero, horas, instalação) + Tags personalizadas.
-2. Sorteador determinístico ("O que jogar agora?") com filtros e semente reproduzível.
-3. Wishlist local, gestão de DLCs, Metadata Engine unificado e Export/Backup JSON/SQLite completo.
+## 5. Próximas Tarefas (FASE 6 — Experiência Premium · Aguardando Autorização)
+1. **Console Mode (Big Picture / XInput):** navegação completa por controle Xbox/DualSense com foco direcional.
+2. **NEXUS Replay / Wrapped:** retrospectiva anual visual de jogos mais jogados, horas, gêneros e troféus.
+3. **Temas / Paletas de Cor + Game Mode / Bandeja do Windows** (minimização opcional para systray com recursos leves).

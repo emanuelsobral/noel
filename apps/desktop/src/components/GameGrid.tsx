@@ -13,17 +13,20 @@ import {
   Settings2,
   Star,
   Trash2,
+  Trophy,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { BACKLOG_LABELS, formatBytes, providerDisplayName } from '../lib/format';
+import type { CardSize, LibraryViewMode } from '../store/uiStore';
 import type { GameCardSummary } from '../types/ipc';
 import { GameArtwork } from './GameArtwork';
 
 interface GameGridProps {
   games: GameCardSummary[];
-  viewMode: 'grid' | 'list';
+  viewMode: LibraryViewMode;
+  cardSize?: CardSize;
   onQuickLaunch: (game: GameCardSummary) => void;
   onToggleFavorite: (game: GameCardSummary) => void;
   onOpenArtwork?: (game: GameCardSummary) => void;
@@ -35,7 +38,11 @@ interface GameGridProps {
   onRemoveFromLauncher?: (game: GameCardSummary) => void;
 }
 
-const MIN_CARD_WIDTH = 176;
+const CARD_WIDTH_BY_SIZE: Record<CardSize, number> = {
+  sm: 136,
+  md: 176,
+  lg: 224,
+};
 const CARD_GAP = 18;
 const CARD_TEXT_HEIGHT = 56;
 const LIST_ROW_HEIGHT = 60;
@@ -43,6 +50,7 @@ const LIST_ROW_HEIGHT = 60;
 export function GameGrid({
   games,
   viewMode,
+  cardSize = 'md',
   onQuickLaunch,
   onToggleFavorite,
   onOpenArtwork,
@@ -58,6 +66,7 @@ export function GameGrid({
   const [containerWidth, setContainerWidth] = useState(1040);
   const [hoveredGameId, setHoveredGameId] = useState<string | null>(null);
   const [openMenuGameId, setOpenMenuGameId] = useState<string | null>(null);
+  const minCardWidth = CARD_WIDTH_BY_SIZE[cardSize];
 
   useEffect(() => {
     const el = scrollContainerRef.current;
@@ -84,14 +93,14 @@ export function GameGrid({
 
   const columnCount = useMemo(() => {
     if (viewMode === 'list') return 1;
-    const usable = Math.max(MIN_CARD_WIDTH, containerWidth - 48);
-    return Math.max(2, Math.floor((usable + CARD_GAP) / (MIN_CARD_WIDTH + CARD_GAP)));
-  }, [containerWidth, viewMode]);
+    const usable = Math.max(minCardWidth, containerWidth - 48);
+    return Math.max(2, Math.floor((usable + CARD_GAP) / (minCardWidth + CARD_GAP)));
+  }, [containerWidth, viewMode, minCardWidth]);
 
   const cardWidth = useMemo(() => {
-    const usable = Math.max(MIN_CARD_WIDTH, containerWidth - 48);
+    const usable = Math.max(minCardWidth, containerWidth - 48);
     return Math.floor((usable - CARD_GAP * (columnCount - 1)) / columnCount);
-  }, [containerWidth, columnCount]);
+  }, [containerWidth, columnCount, minCardWidth]);
 
   const rowHeight = useMemo(() => {
     if (viewMode === 'list') return LIST_ROW_HEIGHT;
@@ -143,9 +152,8 @@ export function GameGrid({
                   className="flex min-w-0 flex-1 items-center gap-3 text-left"
                 >
                   <span
-                    className={`h-2 w-2 shrink-0 rounded-full ${
-                      game.is_installed ? 'bg-[#2FD187]' : 'bg-[#4E5A73]'
-                    }`}
+                    className={`h-2 w-2 shrink-0 rounded-full ${game.is_installed ? 'bg-[#2FD187]' : 'bg-[#4E5A73]'
+                      }`}
                     title={game.is_installed ? 'Instalado' : 'Não instalado'}
                   />
                   <span className="truncate text-sm font-medium text-[#EEF2FA]">
@@ -189,9 +197,8 @@ export function GameGrid({
                     className="rounded p-1.5 text-[#94A0B8] hover:bg-[#1E2638] hover:text-[#EEF2FA]"
                   >
                     <Star
-                      className={`h-4 w-4 ${
-                        game.is_favorite ? 'fill-[#F5B749] text-[#F5B749]' : ''
-                      }`}
+                      className={`h-4 w-4 ${game.is_favorite ? 'fill-[#F5B749] text-[#F5B749]' : ''
+                        }`}
                     />
                   </button>
                   {game.is_installed && (
@@ -230,12 +237,12 @@ export function GameGrid({
                 const menuOpen = openMenuGameId === game.id;
                 const hasMenuActions = Boolean(
                   onOpenArtwork ||
-                    onOpenFolder ||
-                    onToggleHidden ||
-                    onRelocateFolder ||
-                    onLocateExecutable ||
-                    onVerifyInstallation ||
-                    onRemoveFromLauncher,
+                  onOpenFolder ||
+                  onToggleHidden ||
+                  onRelocateFolder ||
+                  onLocateExecutable ||
+                  onVerifyInstallation ||
+                  onRemoveFromLauncher,
                 );
                 return (
                   <article
@@ -282,6 +289,17 @@ export function GameGrid({
                         </span>
                       )}
 
+                      {(game.achievement_total ?? 0) > 0 &&
+                        game.achievement_unlocked === game.achievement_total && (
+                          <span
+                            title="100% das conquistas desbloqueadas"
+                            className="pointer-events-none absolute left-2 top-2 z-10 inline-flex items-center gap-1 rounded-md border border-[#F5B749]/60 bg-[#090B10]/85 px-1.5 py-0.5 text-[10px] font-bold text-[#F5B749] backdrop-blur-sm transition-opacity group-hover:opacity-0"
+                          >
+                            <Trophy className="h-2.5 w-2.5" />
+                            100%
+                          </span>
+                        )}
+
                       {hasMenuActions && (
                         <div className="absolute left-2 top-2 z-10">
                           <button
@@ -291,11 +309,10 @@ export function GameGrid({
                               e.stopPropagation();
                               setOpenMenuGameId(menuOpen ? null : game.id);
                             }}
-                            className={`rounded-md bg-[#090B10]/75 p-1.5 text-[#EEF2FA] backdrop-blur-sm transition-opacity ${
-                              menuOpen
-                                ? 'opacity-100'
-                                : 'opacity-0 group-hover:opacity-100 focus:opacity-100'
-                            }`}
+                            className={`rounded-md bg-[#090B10]/75 p-1.5 text-[#EEF2FA] backdrop-blur-sm transition-opacity ${menuOpen
+                              ? 'opacity-100'
+                              : 'opacity-0 group-hover:opacity-100 focus:opacity-100'
+                              }`}
                           >
                             <MoreHorizontal className="h-3.5 w-3.5" />
                           </button>
@@ -421,11 +438,10 @@ export function GameGrid({
                           e.stopPropagation();
                           onToggleFavorite(game);
                         }}
-                        className={`absolute right-2 top-2 rounded-md bg-[#090B10]/75 p-1.5 backdrop-blur-sm transition-opacity ${
-                          game.is_favorite
-                            ? 'opacity-100 text-[#F5B749]'
-                            : 'opacity-0 text-[#EEF2FA] group-hover:opacity-100'
-                        }`}
+                        className={`absolute right-2 top-2 rounded-md bg-[#090B10]/75 p-1.5 backdrop-blur-sm transition-opacity ${game.is_favorite
+                          ? 'opacity-100 text-[#F5B749]'
+                          : 'opacity-0 text-[#EEF2FA] group-hover:opacity-100'
+                          }`}
                       >
                         <Star className={`h-3.5 w-3.5 ${game.is_favorite ? 'fill-current' : ''}`} />
                       </button>
@@ -491,9 +507,8 @@ export function GameGrid({
                         </div>
                       </div>
                       <span
-                        className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${
-                          game.is_installed ? 'bg-[#2FD187]' : 'bg-[#4E5A73]'
-                        }`}
+                        className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${game.is_installed ? 'bg-[#2FD187]' : 'bg-[#4E5A73]'
+                          }`}
                         title={game.is_installed ? 'Instalado' : 'Não instalado'}
                       />
                     </div>

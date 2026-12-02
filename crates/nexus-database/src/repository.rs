@@ -7,8 +7,9 @@ use chrono::{DateTime, Utc};
 use nexus_domain::{
     AccountConnectionStatus, AccountView, AchievementSource, AchievementView, AchievementsOverview,
     AddRomFolderInput, ArtworkKind, AuthMethod, AuthStatus, BacklogStatItem, BacklogStatus,
-    BecauseYouPlayedShelf, CapabilityKey, CapabilityStatus, ClientDetection,
-    ConflictResolutionAction, DashboardSummary, DiscoveredInstallation, EmulatorView,
+    BecauseYouPlayedShelf, CapabilityKey, CapabilityStatus, ClientDetection, CollectionView,
+    ConflictResolutionAction, CreateCollectionInput, CreateTagInput, CreateWishlistItemInput,
+    DashboardSummary, DiscoveredInstallation, DynamicCollectionRules, EmulatorView,
     EntitlementType, GameAchievementRollup, GameAchievementSummary, GameCardSummary, GameDetail,
     GameDiscView, GameKind, GamerStatisticsOverview, GenreShelf, ImplementationStatus,
     ImportConflictView, InstallState, InstallationView, LaunchTargetKind, LaunchTargetView,
@@ -16,11 +17,11 @@ use nexus_domain::{
     PlaySessionView, ProviderCapability, ProviderCategory, ProviderCountSummary,
     ProviderDescriptor, ProviderGameView, ProviderStatusView, RecentAchievementItem,
     ReimportExclusionView, RemoveRecompResult, RomFolderView, SaveBackupRecord, StorageGameEntry,
-    StorageOverview, StorageVolumeGroup, SyncProviderResult, SyncRunStatus, SyncRunView,
+    StorageOverview, StorageVolumeGroup, SyncProviderResult, SyncRunStatus, SyncRunView, TagView,
     TopPlayedGameItem, UpdateGameUserData, UpdateLocalLaunchInput, UpsertAccountRecord,
     UpsertAchievementRecord, UpsertGameDiscInput, ValidationStatus, VolumeStorageSummary,
-    extract_volume_root, normalize_dedup_title, normalize_sort_title, normalize_windows_path,
-    title_token_similarity,
+    WishlistItemView, extract_volume_root, normalize_dedup_title, normalize_sort_title,
+    normalize_windows_path, title_token_similarity,
 };
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 use sqlx::{QueryBuilder, Row, Sqlite, SqlitePool};
@@ -1988,6 +1989,58 @@ impl NexusDatabase {
             .push("))");
         }
 
+        if let Some(tag_id) = filter.tag_id {
+            qb.push(
+                " AND EXISTS (SELECT 1 FROM game_tags gt WHERE gt.game_id = g.id AND gt.tag_id = ",
+            )
+            .push_bind(tag_id.to_string())
+            .push(")");
+        }
+
+        // Resolve manual vs dynamic collection filter
+        let mut dynamic_rules_post_filter: Option<DynamicCollectionRules> = None;
+        if let Some(collection_id) = filter.collection_id {
+            let col_row =
+                sqlx::query("SELECT is_dynamic, rules_json FROM collections WHERE id = ?1 LIMIT 1")
+                    .bind(collection_id.to_string())
+                    .fetch_optional(&self.pool)
+                    .await?;
+
+            if let Some(cr) = col_row {
+                let is_dynamic = cr.try_get::<i64, _>("is_dynamic")? != 0;
+                if is_dynamic {
+                    let rules: DynamicCollectionRules = cr
+                        .try_get::<Option<String>, _>("rules_json")?
+                        .as_deref()
+                        .and_then(|raw| serde_json::from_str(raw).ok())
+                        .unwrap_or_default();
+                    if let Some(ref genre) = rules.genre
+                        && !genre.trim().is_empty()
+                    {
+                        let pat = format!("%{}%", genre.trim().to_lowercase());
+                        qb.push(" AND LOWER(g.genres_json) LIKE ").push_bind(pat);
+                    }
+                    if let Some(rule_tag) = rules.tag_id {
+                        qb.push(
+                            " AND EXISTS (SELECT 1 FROM game_tags gtr WHERE gtr.game_id = g.id AND gtr.tag_id = ",
+                        )
+                        .push_bind(rule_tag.to_string())
+                        .push(")");
+                    }
+                    dynamic_rules_post_filter = Some(rules);
+                } else {
+                    qb.push(
+                        " AND EXISTS (SELECT 1 FROM collection_games cg WHERE cg.game_id = g.id AND cg.collection_id = ",
+                    )
+                    .push_bind(collection_id.to_string())
+                    .push(")");
+                }
+            } else {
+                // Unknown collection returns empty list
+                return Ok(Vec::new());
+            }
+        }
+
         if let Some(ref search) = filter.search {
             let trimmed = search.trim();
             if !trimmed.is_empty() {
@@ -2023,13 +2076,25 @@ impl NexusDatabase {
             LibrarySort::PlaytimeDesc => qb.push(
                 " ORDER BY g.is_pinned DESC, g.total_playtime_seconds DESC, g.sort_title ASC",
             ),
+            LibrarySort::AchievementDesc => qb.push(
+                " ORDER BY g.is_pinned DESC, CASE WHEN achievement_total > 0 THEN (CAST(COALESCE(achievement_unlocked, 0) AS REAL) / achievement_total) ELSE -1.0 END DESC, COALESCE(achievement_unlocked, 0) DESC, g.sort_title ASC",
+            ),
+            LibrarySort::AddedDesc => {
+                qb.push(" ORDER BY g.is_pinned DESC, g.created_at DESC, g.sort_title ASC")
+            }
         };
 
         let rows = qb.build().fetch_all(&self.pool).await?;
         let mut results = Vec::with_capacity(rows.len());
 
         for row in rows {
-            results.push(Self::map_card_row(&row)?);
+            let card = Self::map_card_row(&row)?;
+            if let Some(ref rules) = dynamic_rules_post_filter
+                && !card_matches_dynamic_rules(&card, rules)
+            {
+                continue;
+            }
+            results.push(card);
         }
 
         Ok(results)
@@ -2538,6 +2603,40 @@ impl NexusDatabase {
                 .map(str::to_string)
         });
 
+        let tag_rows = sqlx::query(
+            r#"
+            SELECT t.id, t.name, t.color,
+                   (SELECT COUNT(*) FROM game_tags gt2 WHERE gt2.tag_id = t.id) AS game_count
+            FROM tags t
+            JOIN game_tags gt ON gt.tag_id = t.id
+            WHERE gt.game_id = ?1
+            ORDER BY t.name ASC
+            "#,
+        )
+        .bind(&id_str)
+        .fetch_all(&self.pool)
+        .await?;
+
+        let mut tags = Vec::with_capacity(tag_rows.len());
+        for tr in tag_rows {
+            tags.push(TagView {
+                id: Uuid::parse_str(&tr.try_get::<String, _>("id")?)?,
+                name: tr.try_get("name")?,
+                color: tr.try_get("color")?,
+                game_count: tr.try_get("game_count")?,
+            });
+        }
+
+        let col_id_rows: Vec<String> =
+            sqlx::query_scalar("SELECT collection_id FROM collection_games WHERE game_id = ?1")
+                .bind(&id_str)
+                .fetch_all(&self.pool)
+                .await?;
+        let collection_ids: Vec<Uuid> = col_id_rows
+            .iter()
+            .filter_map(|s| Uuid::parse_str(s).ok())
+            .collect();
+
         Ok(GameDetail {
             id: game_id,
             canonical_title: row.try_get("canonical_title")?,
@@ -2572,6 +2671,8 @@ impl NexusDatabase {
             discs,
             m3u_playlist_path,
             last_played_disc_number: last_played_disc.map(|(_, num)| num),
+            tags,
+            collection_ids,
         })
     }
 
@@ -5977,6 +6078,508 @@ impl NexusDatabase {
         }
         Ok(merged)
     }
+
+    // ─── Phase 5: Collections (Manual & Dynamic), Tags, Wishlist, Game Sessions & Backup ───
+
+    pub async fn list_collections(&self) -> Result<Vec<CollectionView>, DatabaseError> {
+        let rows = sqlx::query(
+            r#"
+            SELECT c.*,
+                   (SELECT COUNT(*) FROM collection_games cg JOIN games g ON g.id = cg.game_id WHERE cg.collection_id = c.id AND g.is_hidden = 0 AND g.is_removed_from_launcher = 0) AS manual_count
+            FROM collections c
+            ORDER BY c.is_dynamic DESC, c.name ASC
+            "#,
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        let mut list = Vec::with_capacity(rows.len());
+        for r in rows {
+            let id = Uuid::parse_str(&r.try_get::<String, _>("id")?)?;
+            let is_dynamic = r.try_get::<i64, _>("is_dynamic")? != 0;
+            let rules: Option<DynamicCollectionRules> = r
+                .try_get::<Option<String>, _>("rules_json")?
+                .as_deref()
+                .and_then(|s| serde_json::from_str(s).ok());
+            let game_count = if is_dynamic {
+                self.list_games(&LibraryFilter {
+                    collection_id: Some(id),
+                    ..Default::default()
+                })
+                .await
+                .map(|v| v.len())
+                .unwrap_or(0)
+            } else {
+                r.try_get::<i64, _>("manual_count")?.max(0) as usize
+            };
+            let created_at = DateTime::parse_from_rfc3339(&r.try_get::<String, _>("created_at")?)
+                .map(|dt| dt.with_timezone(&Utc))
+                .unwrap_or_else(|_| Utc::now());
+            let updated_at = DateTime::parse_from_rfc3339(&r.try_get::<String, _>("updated_at")?)
+                .map(|dt| dt.with_timezone(&Utc))
+                .unwrap_or_else(|_| Utc::now());
+
+            list.push(CollectionView {
+                id,
+                name: r.try_get("name")?,
+                description: r.try_get("description")?,
+                color: r.try_get("color")?,
+                is_dynamic,
+                rules,
+                game_count,
+                created_at,
+                updated_at,
+            });
+        }
+        Ok(list)
+    }
+
+    pub async fn create_collection(
+        &self,
+        input: &CreateCollectionInput,
+    ) -> Result<CollectionView, DatabaseError> {
+        let _write_guard = self.write_lock.lock().await;
+        let id = Uuid::new_v4();
+        let now_dt = Utc::now();
+        let now = now_dt.to_rfc3339();
+        let name = input.name.trim();
+        let color = input
+            .color
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| s.starts_with('#') && s.len() <= 9)
+            .unwrap_or("#4C82FF");
+        let rules_json = if input.is_dynamic {
+            Some(serde_json::to_string(
+                input
+                    .rules
+                    .as_ref()
+                    .unwrap_or(&DynamicCollectionRules::default()),
+            )?)
+        } else {
+            None
+        };
+
+        sqlx::query(
+            r#"
+            INSERT INTO collections (id, name, description, color, is_dynamic, rules_json, created_at, updated_at)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)
+            "#,
+        )
+        .bind(id.to_string())
+        .bind(name)
+        .bind(input.description.as_deref().map(str::trim).filter(|s| !s.is_empty()))
+        .bind(color)
+        .bind(i64::from(input.is_dynamic))
+        .bind(&rules_json)
+        .bind(&now)
+        .execute(&self.pool)
+        .await?;
+
+        drop(_write_guard);
+        let all = self.list_collections().await?;
+        all.into_iter()
+            .find(|c| c.id == id)
+            .ok_or_else(|| DatabaseError::NotFound {
+                entity: "collection",
+                id: id.to_string(),
+            })
+    }
+
+    pub async fn delete_collection(&self, collection_id: Uuid) -> Result<(), DatabaseError> {
+        let _write_guard = self.write_lock.lock().await;
+        sqlx::query("DELETE FROM collections WHERE id = ?1")
+            .bind(collection_id.to_string())
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn add_game_to_collection(
+        &self,
+        collection_id: Uuid,
+        game_id: Uuid,
+    ) -> Result<(), DatabaseError> {
+        let _write_guard = self.write_lock.lock().await;
+        let now = Utc::now().to_rfc3339();
+        sqlx::query(
+            "INSERT OR IGNORE INTO collection_games (collection_id, game_id, added_at) VALUES (?1, ?2, ?3)",
+        )
+        .bind(collection_id.to_string())
+        .bind(game_id.to_string())
+        .bind(&now)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn remove_game_from_collection(
+        &self,
+        collection_id: Uuid,
+        game_id: Uuid,
+    ) -> Result<(), DatabaseError> {
+        let _write_guard = self.write_lock.lock().await;
+        sqlx::query("DELETE FROM collection_games WHERE collection_id = ?1 AND game_id = ?2")
+            .bind(collection_id.to_string())
+            .bind(game_id.to_string())
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn list_tags(&self) -> Result<Vec<TagView>, DatabaseError> {
+        let rows = sqlx::query(
+            r#"
+            SELECT t.id, t.name, t.color,
+                   (SELECT COUNT(*) FROM game_tags gt JOIN games g ON g.id = gt.game_id WHERE gt.tag_id = t.id AND g.is_removed_from_launcher = 0) AS game_count
+            FROM tags t
+            ORDER BY t.name ASC
+            "#,
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        let mut list = Vec::with_capacity(rows.len());
+        for r in rows {
+            list.push(TagView {
+                id: Uuid::parse_str(&r.try_get::<String, _>("id")?)?,
+                name: r.try_get("name")?,
+                color: r.try_get("color")?,
+                game_count: r.try_get("game_count")?,
+            });
+        }
+        Ok(list)
+    }
+
+    pub async fn create_tag(&self, input: &CreateTagInput) -> Result<TagView, DatabaseError> {
+        let _write_guard = self.write_lock.lock().await;
+        let id = Uuid::new_v4();
+        let now = Utc::now().to_rfc3339();
+        let name = input.name.trim();
+        let color = input
+            .color
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| s.starts_with('#') && s.len() <= 9)
+            .unwrap_or("#4C82FF");
+
+        sqlx::query(
+            r#"
+            INSERT INTO tags (id, name, color, created_at)
+            VALUES (?1, ?2, ?3, ?4)
+            ON CONFLICT(name) DO UPDATE SET color = excluded.color
+            "#,
+        )
+        .bind(id.to_string())
+        .bind(name)
+        .bind(color)
+        .bind(&now)
+        .execute(&self.pool)
+        .await?;
+
+        let row = sqlx::query(
+            r#"
+            SELECT t.id, t.name, t.color,
+                   (SELECT COUNT(*) FROM game_tags gt WHERE gt.tag_id = t.id) AS game_count
+            FROM tags t
+            WHERE t.name = ?1 COLLATE NOCASE
+            LIMIT 1
+            "#,
+        )
+        .bind(name)
+        .fetch_one(&self.pool)
+        .await?;
+
+        Ok(TagView {
+            id: Uuid::parse_str(&row.try_get::<String, _>("id")?)?,
+            name: row.try_get("name")?,
+            color: row.try_get("color")?,
+            game_count: row.try_get("game_count")?,
+        })
+    }
+
+    pub async fn delete_tag(&self, tag_id: Uuid) -> Result<(), DatabaseError> {
+        let _write_guard = self.write_lock.lock().await;
+        sqlx::query("DELETE FROM tags WHERE id = ?1")
+            .bind(tag_id.to_string())
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn add_tag_to_game(&self, game_id: Uuid, tag_id: Uuid) -> Result<(), DatabaseError> {
+        let _write_guard = self.write_lock.lock().await;
+        let now = Utc::now().to_rfc3339();
+        sqlx::query(
+            "INSERT OR IGNORE INTO game_tags (game_id, tag_id, created_at) VALUES (?1, ?2, ?3)",
+        )
+        .bind(game_id.to_string())
+        .bind(tag_id.to_string())
+        .bind(&now)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn remove_tag_from_game(
+        &self,
+        game_id: Uuid,
+        tag_id: Uuid,
+    ) -> Result<(), DatabaseError> {
+        let _write_guard = self.write_lock.lock().await;
+        sqlx::query("DELETE FROM game_tags WHERE game_id = ?1 AND tag_id = ?2")
+            .bind(game_id.to_string())
+            .bind(tag_id.to_string())
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn list_wishlist_items(&self) -> Result<Vec<WishlistItemView>, DatabaseError> {
+        let rows =
+            sqlx::query("SELECT * FROM wishlist_items ORDER BY priority ASC, created_at DESC")
+                .fetch_all(&self.pool)
+                .await?;
+
+        let mut list = Vec::with_capacity(rows.len());
+        for r in rows {
+            let created_at = DateTime::parse_from_rfc3339(&r.try_get::<String, _>("created_at")?)
+                .map(|dt| dt.with_timezone(&Utc))
+                .unwrap_or_else(|_| Utc::now());
+            let updated_at = DateTime::parse_from_rfc3339(&r.try_get::<String, _>("updated_at")?)
+                .map(|dt| dt.with_timezone(&Utc))
+                .unwrap_or_else(|_| Utc::now());
+            list.push(WishlistItemView {
+                id: Uuid::parse_str(&r.try_get::<String, _>("id")?)?,
+                title: r.try_get("title")?,
+                store_name: r.try_get("store_name")?,
+                store_url: r.try_get("store_url")?,
+                target_price: r.try_get("target_price")?,
+                priority: r.try_get("priority")?,
+                notes: r.try_get("notes")?,
+                created_at,
+                updated_at,
+            });
+        }
+        Ok(list)
+    }
+
+    pub async fn create_wishlist_item(
+        &self,
+        input: &CreateWishlistItemInput,
+    ) -> Result<WishlistItemView, DatabaseError> {
+        let _write_guard = self.write_lock.lock().await;
+        let id = Uuid::new_v4();
+        let now_dt = Utc::now();
+        let now = now_dt.to_rfc3339();
+        let title = input.title.trim().to_string();
+        let store_name = input
+            .store_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let store_url = input
+            .store_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| s.starts_with("https://") || s.starts_with("http://"))
+            .map(str::to_string);
+        let target_price = input
+            .target_price
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let priority = input.priority.unwrap_or(2).clamp(1, 3);
+        let notes = input
+            .notes
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+
+        sqlx::query(
+            r#"
+            INSERT INTO wishlist_items (
+                id, title, store_name, store_url, target_price, priority, notes, created_at, updated_at
+            )
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)
+            "#,
+        )
+        .bind(id.to_string())
+        .bind(&title)
+        .bind(&store_name)
+        .bind(&store_url)
+        .bind(&target_price)
+        .bind(priority)
+        .bind(&notes)
+        .bind(&now)
+        .execute(&self.pool)
+        .await?;
+
+        Ok(WishlistItemView {
+            id,
+            title,
+            store_name,
+            store_url,
+            target_price,
+            priority,
+            notes,
+            created_at: now_dt,
+            updated_at: now_dt,
+        })
+    }
+
+    pub async fn delete_wishlist_item(&self, item_id: Uuid) -> Result<(), DatabaseError> {
+        let _write_guard = self.write_lock.lock().await;
+        sqlx::query("DELETE FROM wishlist_items WHERE id = ?1")
+            .bind(item_id.to_string())
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn list_game_play_sessions(
+        &self,
+        game_id: Uuid,
+        limit: i64,
+    ) -> Result<Vec<PlaySessionView>, DatabaseError> {
+        let safe_limit = limit.clamp(1, 100);
+        let rows = sqlx::query(
+            r#"
+            SELECT ps.*, g.canonical_title AS game_title
+            FROM play_sessions ps
+            JOIN games g ON g.id = ps.game_id
+            WHERE ps.game_id = ?1
+            ORDER BY ps.started_at DESC
+            LIMIT ?2
+            "#,
+        )
+        .bind(game_id.to_string())
+        .bind(safe_limit)
+        .fetch_all(&self.pool)
+        .await?;
+
+        let mut list = Vec::with_capacity(rows.len());
+        for r in rows {
+            let started_at = DateTime::parse_from_rfc3339(&r.try_get::<String, _>("started_at")?)
+                .map(|dt| dt.with_timezone(&Utc))
+                .unwrap_or_else(|_| Utc::now());
+            let ended_at = r
+                .try_get::<Option<String>, _>("ended_at")?
+                .as_deref()
+                .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+                .map(|dt| dt.with_timezone(&Utc));
+            list.push(PlaySessionView {
+                id: Uuid::parse_str(&r.try_get::<String, _>("id")?)?,
+                game_id,
+                game_title: r.try_get("game_title")?,
+                provider_id: r.try_get("provider_id")?,
+                exe_name: r.try_get("exe_name")?,
+                started_at,
+                ended_at,
+                duration_seconds: r.try_get("duration_seconds")?,
+                status: PlaySessionStatus::from_db(&r.try_get::<String, _>("status")?),
+            });
+        }
+        Ok(list)
+    }
+
+    /// Creates a consistent online SQLite backup via `VACUUM INTO '<escaped_path>'`.
+    pub async fn backup_database_to_file(&self, dest_path: &Path) -> Result<(), DatabaseError> {
+        let _write_guard = self.write_lock.lock().await;
+        if let Some(parent) = dest_path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        if dest_path.exists() {
+            let _ = std::fs::remove_file(dest_path);
+        }
+        let path_str = dest_path.to_string_lossy();
+        if path_str.contains('\0') {
+            return Err(DatabaseError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "Caminho de backup contém caractere nulo inválido.",
+            )));
+        }
+        let escaped = path_str.replace('\'', "''");
+        let stmt = format!("VACUUM INTO '{escaped}'");
+        sqlx::query(&stmt)
+            .persistent(false)
+            .execute(&self.pool)
+            .await?;
+
+        if !dest_path.is_file() {
+            return Err(DatabaseError::Io(std::io::Error::other(format!(
+                "O backup SQLite não foi gravado no destino esperado: {}",
+                dest_path.display()
+            ))));
+        }
+        Ok(())
+    }
+}
+
+fn card_matches_dynamic_rules(card: &GameCardSummary, rules: &DynamicCollectionRules) -> bool {
+    if rules.installed_only && !card.is_installed {
+        return false;
+    }
+    if rules.favorites_only && !card.is_favorite {
+        return false;
+    }
+    if !rules.provider_ids.is_empty()
+        && !card.provider_ids.iter().any(|pid| {
+            rules
+                .provider_ids
+                .iter()
+                .any(|r| r.eq_ignore_ascii_case(pid))
+        })
+    {
+        return false;
+    }
+    if !rules.backlog_statuses.is_empty() && !rules.backlog_statuses.contains(&card.backlog_status)
+    {
+        return false;
+    }
+    if let Some(ref vol) = rules.volume_root {
+        let trimmed = vol.trim();
+        if !trimmed.is_empty()
+            && !card
+                .volume_root
+                .as_deref()
+                .is_some_and(|v| v.eq_ignore_ascii_case(trimmed))
+        {
+            return false;
+        }
+    }
+    let playtime_mins = card.total_playtime_seconds / 60;
+    if let Some(min_m) = rules.min_playtime_minutes
+        && playtime_mins < min_m
+    {
+        return false;
+    }
+    if let Some(max_m) = rules.max_playtime_minutes
+        && playtime_mins > max_m
+    {
+        return false;
+    }
+    if rules.min_achievement_percent.is_some() || rules.max_achievement_percent.is_some() {
+        let Some(total) = card.achievement_total.filter(|&t| t > 0) else {
+            return false;
+        };
+        let unlocked = card.achievement_unlocked.unwrap_or(0);
+        let pct = (unlocked as f64 / total as f64) * 100.0;
+        if let Some(min_p) = rules.min_achievement_percent
+            && pct < min_p
+        {
+            return false;
+        }
+        if let Some(max_p) = rules.max_achievement_percent
+            && pct > max_p
+        {
+            return false;
+        }
+    }
+    true
 }
 
 #[derive(Debug, Clone)]

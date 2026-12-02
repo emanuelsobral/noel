@@ -4,14 +4,16 @@ use nexus_database::NexusDatabase;
 use nexus_domain::{
     AccountView, AchievementSyncSummary, AchievementsOverview, AddRecompInput, AddRomFolderInput,
     ArtworkKind, BatchArtworkSummary, BatchImportLocalGameItem, BatchImportSummary,
-    ClassicsOverview, ConflictResolutionAction, DashboardSummary, DiscoverySummary, EmulatorView,
-    GameAchievementSummary, GameCardSummary, GameDetail, GameWaveCatalogView,
+    ClassicsOverview, CollectionView, ConflictResolutionAction, CreateCollectionInput,
+    CreateTagInput, CreateWishlistItemInput, DashboardSummary, DiscoverySummary, EmulatorView,
+    ExportBackupResult, GameAchievementSummary, GameCardSummary, GameDetail, GameWaveCatalogView,
     GamerStatisticsOverview, ImportConflictView, LaunchStatusEvent, LibraryFilter, ManualGameInput,
-    OAuthStartResult, PlaySessionView, ProviderStatusView, RecompVerificationSummary,
-    ReimportExclusionView, RelocateRecompResult, RemoveRecompResult, RetroAchievementsStatus,
-    RomFolderView, RomScanSummary, SaveBackupRecord, ScannedLocalGameCandidate, SteamGridDbAsset,
-    SteamGridDbGame, SteamGridDbStatus, SteamWebApiStatus, SteamWebApiSyncSummary, StorageOverview,
-    SyncProviderResult, SyncRunView, SyncSummary, UpdateGameUserData, UpdateLocalLaunchInput,
+    OAuthStartResult, PlaySessionView, ProviderStatusView, RandomizerInput, RandomizerResult,
+    RecompVerificationSummary, ReimportExclusionView, RelocateRecompResult, RemoveRecompResult,
+    RetroAchievementsStatus, RomFolderView, RomScanSummary, SaveBackupRecord,
+    ScannedLocalGameCandidate, SteamGridDbAsset, SteamGridDbGame, SteamGridDbStatus,
+    SteamWebApiStatus, SteamWebApiSyncSummary, StorageOverview, SyncProviderResult, SyncRunView,
+    SyncSummary, TagView, UpdateGameUserData, UpdateLocalLaunchInput, WishlistItemView,
 };
 use nexus_providers::{GameWaveProvider, ManualProvider, ProviderRegistry};
 use tokio::sync::Mutex;
@@ -26,6 +28,7 @@ use crate::classics::ClassicsService;
 use crate::discovery::DiscoveryEngine;
 use crate::events::EventSink;
 use crate::launch::{LaunchEngine, ProcessSpawner, WindowsProcessSpawner};
+use crate::organization::OrganizationService;
 use crate::paths::NexusPaths;
 use crate::sessions::SessionMonitor;
 use crate::steam_api::SteamWebApiService;
@@ -44,6 +47,7 @@ pub struct NexusCore {
     sync_manager: Arc<SyncManager>,
     achievements: Arc<AchievementService>,
     classics: Arc<ClassicsService>,
+    organization: Arc<OrganizationService>,
     session_monitor: Mutex<Option<SessionMonitor>>,
     active_discovery_cancel: Mutex<Option<CancellationToken>>,
     active_batch_art_cancel: Mutex<Option<CancellationToken>>,
@@ -79,6 +83,7 @@ impl NexusCore {
         )?);
         let achievements = Arc::new(AchievementService::new(db.clone())?);
         let classics = Arc::new(ClassicsService::new(db.clone(), paths.clone())?);
+        let organization = Arc::new(OrganizationService::new(db.clone(), paths.clone()));
 
         Ok(Self {
             paths,
@@ -92,6 +97,7 @@ impl NexusCore {
             sync_manager,
             achievements,
             classics,
+            organization,
             session_monitor: Mutex::new(None),
             active_discovery_cancel: Mutex::new(None),
             active_batch_art_cancel: Mutex::new(None),
@@ -976,6 +982,113 @@ impl NexusCore {
         self.classics
             .launch_classic_disc(game_id, disc_number, use_m3u)
             .await
+    }
+
+    // -------------------------------------------------------------------------
+    // Phase 5 — Collections, Custom Tags, Local Wishlist, Randomizer & Backup
+    // -------------------------------------------------------------------------
+
+    pub async fn list_collections(&self) -> Result<Vec<CollectionView>, CoreError> {
+        self.organization.list_collections().await
+    }
+
+    pub async fn create_collection(
+        &self,
+        input: &CreateCollectionInput,
+    ) -> Result<CollectionView, CoreError> {
+        self.organization.create_collection(input).await
+    }
+
+    pub async fn delete_collection(&self, collection_id: Uuid) -> Result<(), CoreError> {
+        self.organization.delete_collection(collection_id).await
+    }
+
+    pub async fn add_game_to_collection(
+        &self,
+        collection_id: Uuid,
+        game_id: Uuid,
+    ) -> Result<(), CoreError> {
+        self.organization
+            .add_game_to_collection(collection_id, game_id)
+            .await
+    }
+
+    pub async fn remove_game_from_collection(
+        &self,
+        collection_id: Uuid,
+        game_id: Uuid,
+    ) -> Result<(), CoreError> {
+        self.organization
+            .remove_game_from_collection(collection_id, game_id)
+            .await
+    }
+
+    pub async fn list_tags(&self) -> Result<Vec<TagView>, CoreError> {
+        self.organization.list_tags().await
+    }
+
+    pub async fn create_tag(&self, input: &CreateTagInput) -> Result<TagView, CoreError> {
+        self.organization.create_tag(input).await
+    }
+
+    pub async fn delete_tag(&self, tag_id: Uuid) -> Result<(), CoreError> {
+        self.organization.delete_tag(tag_id).await
+    }
+
+    pub async fn add_tag_to_game(&self, game_id: Uuid, tag_id: Uuid) -> Result<(), CoreError> {
+        self.organization.add_tag_to_game(game_id, tag_id).await
+    }
+
+    pub async fn remove_tag_from_game(&self, game_id: Uuid, tag_id: Uuid) -> Result<(), CoreError> {
+        self.organization
+            .remove_tag_from_game(game_id, tag_id)
+            .await
+    }
+
+    pub async fn list_wishlist_items(&self) -> Result<Vec<WishlistItemView>, CoreError> {
+        self.organization.list_wishlist_items().await
+    }
+
+    pub async fn create_wishlist_item(
+        &self,
+        input: &CreateWishlistItemInput,
+    ) -> Result<WishlistItemView, CoreError> {
+        self.organization.create_wishlist_item(input).await
+    }
+
+    pub async fn delete_wishlist_item(&self, item_id: Uuid) -> Result<(), CoreError> {
+        self.organization.delete_wishlist_item(item_id).await
+    }
+
+    pub async fn list_game_play_sessions(
+        &self,
+        game_id: Uuid,
+        limit: i64,
+    ) -> Result<Vec<PlaySessionView>, CoreError> {
+        self.organization
+            .list_game_play_sessions(game_id, limit)
+            .await
+    }
+
+    pub async fn pick_random_game(
+        &self,
+        input: &RandomizerInput,
+    ) -> Result<RandomizerResult, CoreError> {
+        self.organization.pick_random_game(input).await
+    }
+
+    pub async fn export_library_json(
+        &self,
+        custom_dir: Option<&str>,
+    ) -> Result<ExportBackupResult, CoreError> {
+        self.organization.export_library_json(custom_dir).await
+    }
+
+    pub async fn backup_database_sqlite(
+        &self,
+        custom_dir: Option<&str>,
+    ) -> Result<ExportBackupResult, CoreError> {
+        self.organization.backup_database_sqlite(custom_dir).await
     }
 }
 

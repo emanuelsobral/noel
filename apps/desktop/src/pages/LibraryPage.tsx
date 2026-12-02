@@ -1,10 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  Columns2,
+  Dices,
   EyeOff,
+  FolderPlus,
   HardDrive,
   History,
   LayoutGrid,
   List,
+  PlayCircle,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -15,10 +19,13 @@ import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { ArtworkPickerModal } from '../components/ArtworkPickerModal';
+import { CollectionModal } from '../components/CollectionModal';
 import { GameGrid } from '../components/GameGrid';
+import { RandomizerModal } from '../components/RandomizerModal';
+import { SteamSplitView } from '../components/SteamSplitView';
 import { BACKLOG_LABELS, formatBytes, providerDisplayName } from '../lib/format';
 import { nexusApi } from '../lib/ipc';
-import { type InstallFilterMode, useUiStore } from '../store/uiStore';
+import { type CardSize, type InstallFilterMode, useUiStore } from '../store/uiStore';
 import type {
   BacklogStatus,
   GameCardSummary,
@@ -45,9 +52,11 @@ const BACKLOG_OPTIONS: BacklogStatus[] = [
 const SORT_OPTIONS: Array<{ value: LibrarySort; label: string }> = [
   { value: 'title_asc', label: 'Nome (A–Z)' },
   { value: 'title_desc', label: 'Nome (Z–A)' },
-  { value: 'size_desc', label: 'Maior tamanho' },
   { value: 'recent_played', label: 'Jogados recentemente' },
   { value: 'playtime_desc', label: 'Mais tempo jogado' },
+  { value: 'achievement_desc', label: '% de Conquistas' },
+  { value: 'added_desc', label: 'Recém-adicionados' },
+  { value: 'size_desc', label: 'Maior tamanho' },
 ];
 
 export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
@@ -55,6 +64,8 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
   const queryClient = useQueryClient();
   const viewMode = useUiStore((s) => s.viewMode);
   const setViewMode = useUiStore((s) => s.setViewMode);
+  const cardSize = useUiStore((s) => s.cardSize);
+  const setCardSize = useUiStore((s) => s.setCardSize);
   const search = useUiStore((s) => s.search);
   const providerFilter = useUiStore((s) => s.providerFilter);
   const setProviderFilter = useUiStore((s) => s.setProviderFilter);
@@ -62,6 +73,12 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
   const setVolumeFilter = useUiStore((s) => s.setVolumeFilter);
   const backlogFilter = useUiStore((s) => s.backlogFilter);
   const setBacklogFilter = useUiStore((s) => s.setBacklogFilter);
+  const collectionFilter = useUiStore((s) => s.collectionFilter);
+  const setCollectionFilter = useUiStore((s) => s.setCollectionFilter);
+  const tagFilter = useUiStore((s) => s.tagFilter);
+  const setTagFilter = useUiStore((s) => s.setTagFilter);
+  const selectedSplitGameId = useUiStore((s) => s.selectedSplitGameId);
+  const setSelectedSplitGameId = useUiStore((s) => s.setSelectedSplitGameId);
   const installFilter = useUiStore((s) => s.installFilter);
   const setInstallFilter = useUiStore((s) => s.setInstallFilter);
   const favoritesOnly = useUiStore((s) => s.favoritesOnly);
@@ -78,6 +95,8 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
   const batchArtworkProgress = useUiStore((s) => s.batchArtworkProgress);
 
   const [artworkTargetGame, setArtworkTargetGame] = useState<GameDetail | null>(null);
+  const [collectionModalOpen, setCollectionModalOpen] = useState(false);
+  const [randomizerModalOpen, setRandomizerModalOpen] = useState(false);
 
   const filter: LibraryFilter = useMemo(
     () => ({
@@ -93,6 +112,8 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
       former_subscription_only: !installedOnly && formerGamePassOnly,
       backlog_status: backlogFilter,
       volume_root: volumeFilter,
+      collection_id: collectionFilter,
+      tag_id: tagFilter,
       sort,
     }),
     [
@@ -105,6 +126,8 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
       formerGamePassOnly,
       backlogFilter,
       volumeFilter,
+      collectionFilter,
+      tagFilter,
       sort,
     ],
   );
@@ -112,6 +135,16 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
   const gamesQuery = useQuery({
     queryKey: ['games', filter],
     queryFn: () => nexusApi.listGames(filter),
+  });
+
+  const collectionsQuery = useQuery({
+    queryKey: ['collections'],
+    queryFn: nexusApi.listCollections,
+  });
+
+  const tagsQuery = useQuery({
+    queryKey: ['tags'],
+    queryFn: nexusApi.listTags,
   });
 
   const volumesQuery = useQuery({
@@ -257,6 +290,8 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
       providerFilter ||
       volumeFilter ||
       backlogFilter ||
+      collectionFilter ||
+      tagFilter ||
       (!installedOnly && installFilter !== 'all') ||
       favoritesOnly ||
       includeHidden ||
@@ -264,6 +299,8 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
   );
 
   const games = gamesQuery.data ?? [];
+  const collections = collectionsQuery.data ?? [];
+  const tags = tagsQuery.data ?? [];
   const missingCoverCount = useMemo(
     () => games.filter((g) => !g.cover_cache_path || !g.banner_cache_path).length,
     [games],
@@ -289,6 +326,24 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {/* 1-click Steam "Pronto para jogar" toggle */}
+          {!installedOnly && (
+            <button
+              type="button"
+              aria-pressed={installFilter === 'installed'}
+              onClick={() => setInstallFilter(installFilter === 'installed' ? 'all' : 'installed')}
+              title="Filtro rápido Steam: mostrar apenas jogos prontos para jogar (instalados)"
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                installFilter === 'installed'
+                  ? 'border-[#2FD187]/60 bg-[#2FD187]/15 text-[#2FD187]'
+                  : 'border-[#232B3D] bg-[#11151E] text-[#94A0B8] hover:text-[#EEF2FA]'
+              }`}
+            >
+              <PlayCircle className="h-3.5 w-3.5" />
+              Pronto para jogar
+            </button>
+          )}
+
           {!installedOnly && (
             <select
               aria-label="Filtrar por estado de instalação"
@@ -299,6 +354,47 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
               <option value="all">Todos os jogos</option>
               <option value="installed">Apenas instalados</option>
               <option value="not_installed">Não instalados</option>
+            </select>
+          )}
+
+          <select
+            aria-label="Filtrar por coleção"
+            value={collectionFilter ?? ''}
+            onChange={(e) => setCollectionFilter(e.target.value || null)}
+            className="rounded-lg border border-[#232B3D] bg-[#11151E] px-2.5 py-1.5 text-xs text-[#EEF2FA]"
+          >
+            <option value="">Todas as coleções</option>
+            {collections.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.is_dynamic ? '✦ ' : ''}
+                {c.name} ({c.game_count})
+              </option>
+            ))}
+          </select>
+
+          <button
+            type="button"
+            onClick={() => setCollectionModalOpen(true)}
+            title="Criar nova coleção manual ou dinâmica"
+            className="inline-flex items-center gap-1 rounded-lg border border-[#232B3D] bg-[#11151E] px-2.5 py-1.5 text-xs font-medium text-[#CBD5E8] hover:border-[#4C82FF] hover:text-white"
+          >
+            <FolderPlus className="h-3.5 w-3.5 text-[#4C82FF]" />
+            Coleção
+          </button>
+
+          {tags.length > 0 && (
+            <select
+              aria-label="Filtrar por tag"
+              value={tagFilter ?? ''}
+              onChange={(e) => setTagFilter(e.target.value || null)}
+              className="rounded-lg border border-[#232B3D] bg-[#11151E] px-2.5 py-1.5 text-xs text-[#EEF2FA]"
+            >
+              <option value="">Todas as tags</option>
+              {tags.map((t) => (
+                <option key={t.id} value={t.id}>
+                  #{t.name} ({t.game_count})
+                </option>
+              ))}
             </select>
           )}
 
@@ -389,6 +485,15 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
             </button>
           )}
 
+          <button
+            type="button"
+            onClick={() => setRandomizerModalOpen(true)}
+            title="Sortear um jogo para jogar agora"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#2FD187]/45 bg-[#2FD187]/12 px-2.5 py-1.5 text-xs font-medium text-[#9AF0C7] hover:bg-[#2FD187]/20"
+          >
+            <Dices className="h-3.5 w-3.5 text-[#2FD187]" />O que jogar?
+          </button>
+
           {sgdbStatusQuery.data?.configured && missingCoverCount > 0 && (
             <button
               type="button"
@@ -415,6 +520,32 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
             ))}
           </select>
 
+          {viewMode === 'grid' && (
+            <fieldset
+              className="inline-flex rounded-lg border border-[#232B3D] bg-[#11151E] p-0.5 text-[11px] font-semibold"
+              aria-label="Tamanho das capas"
+            >
+              {(['sm', 'md', 'lg'] as CardSize[]).map((sz) => (
+                <button
+                  key={sz}
+                  type="button"
+                  aria-pressed={cardSize === sz}
+                  title={
+                    sz === 'sm' ? 'Capas pequenas' : sz === 'md' ? 'Capas médias' : 'Capas grandes'
+                  }
+                  onClick={() => setCardSize(sz)}
+                  className={`rounded-md px-2 py-1 uppercase transition ${
+                    cardSize === sz
+                      ? 'bg-[#232B3D] text-[#EEF2FA]'
+                      : 'text-[#6E7C99] hover:text-[#EEF2FA]'
+                  }`}
+                >
+                  {sz === 'sm' ? 'P' : sz === 'md' ? 'M' : 'G'}
+                </button>
+              ))}
+            </fieldset>
+          )}
+
           <fieldset
             className="inline-flex rounded-lg border border-[#232B3D] bg-[#11151E] p-0.5"
             aria-label="Modo de visualização"
@@ -422,6 +553,7 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
             <button
               type="button"
               aria-label="Visualização em grade"
+              title="Grade de capas"
               aria-pressed={viewMode === 'grid'}
               onClick={() => setViewMode('grid')}
               className={`rounded-md p-1.5 ${
@@ -435,6 +567,7 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
             <button
               type="button"
               aria-label="Visualização em lista"
+              title="Lista compacta"
               aria-pressed={viewMode === 'list'}
               onClick={() => setViewMode('list')}
               className={`rounded-md p-1.5 ${
@@ -444,6 +577,20 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
               }`}
             >
               <List className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              aria-label="Painel estilo Steam (Split-View)"
+              title="Painel Steam (lista lateral + detalhes ao vivo)"
+              aria-pressed={viewMode === 'steam'}
+              onClick={() => setViewMode('steam')}
+              className={`rounded-md p-1.5 ${
+                viewMode === 'steam'
+                  ? 'bg-[#232B3D] text-[#EEF2FA]'
+                  : 'text-[#94A0B8] hover:text-[#EEF2FA]'
+              }`}
+            >
+              <Columns2 className="h-3.5 w-3.5" />
             </button>
           </fieldset>
 
@@ -607,10 +754,21 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
             )}
           </div>
         </div>
+      ) : viewMode === 'steam' ? (
+        <SteamSplitView
+          games={games}
+          collections={collections}
+          selectedGameId={selectedSplitGameId}
+          onSelectGame={setSelectedSplitGameId}
+          activeCollectionId={collectionFilter}
+          onSelectCollection={setCollectionFilter}
+          onOpenNewCollection={() => setCollectionModalOpen(true)}
+        />
       ) : (
         <GameGrid
           games={games}
           viewMode={viewMode}
+          cardSize={cardSize}
           onQuickLaunch={(game) => launchMutation.mutate(game)}
           onToggleFavorite={(game) => toggleFavMutation.mutate(game)}
           onOpenArtwork={(game) => void handleOpenArtworkModal(game)}
@@ -626,6 +784,14 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
           onClose={() => setArtworkTargetGame(null)}
         />
       )}
+
+      <CollectionModal
+        open={collectionModalOpen}
+        onClose={() => setCollectionModalOpen(false)}
+        onCreated={(id) => setCollectionFilter(id)}
+      />
+
+      <RandomizerModal open={randomizerModalOpen} onClose={() => setRandomizerModalOpen(false)} />
     </div>
   );
 }

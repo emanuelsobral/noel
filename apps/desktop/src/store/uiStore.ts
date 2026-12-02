@@ -11,7 +11,8 @@ import type {
   LibrarySort,
 } from '../types/ipc';
 
-export type LibraryViewMode = 'grid' | 'list';
+export type LibraryViewMode = 'grid' | 'list' | 'steam';
+export type CardSize = 'sm' | 'md' | 'lg';
 export type InstallFilterMode = 'all' | 'installed' | 'not_installed';
 export type ArtworkAnimationMode = 'always' | 'hover';
 
@@ -25,13 +26,27 @@ function readStoredAnimationMode(): ArtworkAnimationMode {
   return 'always';
 }
 
+function readStoredCardSize(): CardSize {
+  try {
+    const raw = window.localStorage.getItem('nexus.cardSize');
+    if (raw === 'sm' || raw === 'md' || raw === 'lg') return raw;
+  } catch {
+    // ignore storage errors
+  }
+  return 'md';
+}
+
 interface UiState {
   sidebarCollapsed: boolean;
   viewMode: LibraryViewMode;
+  cardSize: CardSize;
   search: string;
   providerFilter: string | null;
   volumeFilter: string | null;
   backlogFilter: BacklogStatus | null;
+  collectionFilter: string | null;
+  tagFilter: string | null;
+  selectedSplitGameId: string | null;
   installFilter: InstallFilterMode;
   favoritesOnly: boolean;
   includeHidden: boolean;
@@ -50,10 +65,14 @@ interface UiState {
 
   toggleSidebar: () => void;
   setViewMode: (mode: LibraryViewMode) => void;
+  setCardSize: (size: CardSize) => void;
   setSearch: (value: string) => void;
   setProviderFilter: (id: string | null) => void;
   setVolumeFilter: (vol: string | null) => void;
   setBacklogFilter: (status: BacklogStatus | null) => void;
+  setCollectionFilter: (id: string | null) => void;
+  setTagFilter: (id: string | null) => void;
+  setSelectedSplitGameId: (id: string | null) => void;
   setInstallFilter: (mode: InstallFilterMode) => void;
   setFavoritesOnly: (value: boolean) => void;
   setIncludeHidden: (value: boolean) => void;
@@ -75,10 +94,14 @@ interface UiState {
 export const useUiStore = create<UiState>((set) => ({
   sidebarCollapsed: false,
   viewMode: 'grid',
+  cardSize: readStoredCardSize(),
   search: '',
   providerFilter: null,
   volumeFilter: null,
   backlogFilter: null,
+  collectionFilter: null,
+  tagFilter: null,
+  selectedSplitGameId: null,
   installFilter: 'all',
   favoritesOnly: false,
   includeHidden: false,
@@ -97,10 +120,21 @@ export const useUiStore = create<UiState>((set) => ({
 
   toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
   setViewMode: (viewMode) => set({ viewMode }),
+  setCardSize: (cardSize) => {
+    try {
+      window.localStorage.setItem('nexus.cardSize', cardSize);
+    } catch {
+      // ignore storage errors
+    }
+    set({ cardSize });
+  },
   setSearch: (search) => set({ search }),
   setProviderFilter: (providerFilter) => set({ providerFilter }),
   setVolumeFilter: (volumeFilter) => set({ volumeFilter }),
   setBacklogFilter: (backlogFilter) => set({ backlogFilter }),
+  setCollectionFilter: (collectionFilter) => set({ collectionFilter }),
+  setTagFilter: (tagFilter) => set({ tagFilter }),
+  setSelectedSplitGameId: (selectedSplitGameId) => set({ selectedSplitGameId }),
   setInstallFilter: (installFilter) => set({ installFilter }),
   setFavoritesOnly: (favoritesOnly) => set({ favoritesOnly }),
   setIncludeHidden: (includeHidden) => set({ includeHidden }),
@@ -112,6 +146,8 @@ export const useUiStore = create<UiState>((set) => ({
       providerFilter: null,
       volumeFilter: null,
       backlogFilter: null,
+      collectionFilter: null,
+      tagFilter: null,
       installFilter: 'all',
       favoritesOnly: false,
       includeHidden: false,

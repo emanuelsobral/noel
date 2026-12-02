@@ -9,15 +9,17 @@ use nexus_domain::{
     AccountView, AchievementSyncProgressEvent, AchievementSyncSummary, AchievementsOverview,
     ActiveSessionEvent, AddRecompInput, AddRomFolderInput, ArtworkKind, BatchArtworkProgressEvent,
     BatchArtworkSummary, BatchImportLocalGameItem, BatchImportSummary, ClassicsOverview,
-    ConflictResolutionAction, DashboardSummary, DiscoverySummary, EmulatorView,
+    CollectionView, ConflictResolutionAction, CreateCollectionInput, CreateTagInput,
+    CreateWishlistItemInput, DashboardSummary, DiscoverySummary, EmulatorView, ExportBackupResult,
     GameAchievementSummary, GameCardSummary, GameDetail, GameWaveCatalogView,
     GamerStatisticsOverview, ImportConflictView, LaunchStatusEvent, LibraryFilter,
     MAX_ARTWORK_BYTES, ManualGameInput, OAuthStartResult, PlaySessionView, ProviderStatusView,
-    RecompVerificationSummary, ReimportExclusionView, RelocateRecompResult, RemoveRecompResult,
-    RetroAchievementsStatus, RomFolderView, RomScanSummary, SaveBackupRecord,
-    ScannedLocalGameCandidate, SteamGridDbAsset, SteamGridDbGame, SteamGridDbStatus,
-    SteamWebApiStatus, SteamWebApiSyncSummary, StorageOverview, SyncProgressEvent,
-    SyncProviderResult, SyncRunView, SyncSummary, UpdateGameUserData, UpdateLocalLaunchInput,
+    RandomizerInput, RandomizerResult, RecompVerificationSummary, ReimportExclusionView,
+    RelocateRecompResult, RemoveRecompResult, RetroAchievementsStatus, RomFolderView,
+    RomScanSummary, SaveBackupRecord, ScannedLocalGameCandidate, SteamGridDbAsset, SteamGridDbGame,
+    SteamGridDbStatus, SteamWebApiStatus, SteamWebApiSyncSummary, StorageOverview,
+    SyncProgressEvent, SyncProviderResult, SyncRunView, SyncSummary, TagView, UpdateGameUserData,
+    UpdateLocalLaunchInput, WishlistItemView,
 };
 use serde::Serialize;
 use tauri::http::{Response, StatusCode};
@@ -1136,6 +1138,201 @@ async fn launch_classic_disc(
 }
 
 #[tauri::command]
+async fn list_collections(state: State<'_, AppState>) -> Result<Vec<CollectionView>, String> {
+    state
+        .core
+        .list_collections()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn create_collection(
+    state: State<'_, AppState>,
+    input: CreateCollectionInput,
+) -> Result<CollectionView, String> {
+    state
+        .core
+        .create_collection(&input)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn delete_collection(
+    state: State<'_, AppState>,
+    collection_id: String,
+) -> Result<(), String> {
+    let id = parse_uuid(&collection_id)?;
+    state
+        .core
+        .delete_collection(id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn add_game_to_collection(
+    state: State<'_, AppState>,
+    collection_id: String,
+    game_id: String,
+) -> Result<(), String> {
+    let cid = parse_uuid(&collection_id)?;
+    let gid = parse_uuid(&game_id)?;
+    state
+        .core
+        .add_game_to_collection(cid, gid)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn remove_game_from_collection(
+    state: State<'_, AppState>,
+    collection_id: String,
+    game_id: String,
+) -> Result<(), String> {
+    let cid = parse_uuid(&collection_id)?;
+    let gid = parse_uuid(&game_id)?;
+    state
+        .core
+        .remove_game_from_collection(cid, gid)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn list_tags(state: State<'_, AppState>) -> Result<Vec<TagView>, String> {
+    state.core.list_tags().await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn create_tag(state: State<'_, AppState>, input: CreateTagInput) -> Result<TagView, String> {
+    state
+        .core
+        .create_tag(&input)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn delete_tag(state: State<'_, AppState>, tag_id: String) -> Result<(), String> {
+    let id = parse_uuid(&tag_id)?;
+    state.core.delete_tag(id).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn add_tag_to_game(
+    state: State<'_, AppState>,
+    game_id: String,
+    tag_id: String,
+) -> Result<(), String> {
+    let gid = parse_uuid(&game_id)?;
+    let tid = parse_uuid(&tag_id)?;
+    state
+        .core
+        .add_tag_to_game(gid, tid)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn remove_tag_from_game(
+    state: State<'_, AppState>,
+    game_id: String,
+    tag_id: String,
+) -> Result<(), String> {
+    let gid = parse_uuid(&game_id)?;
+    let tid = parse_uuid(&tag_id)?;
+    state
+        .core
+        .remove_tag_from_game(gid, tid)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn list_wishlist_items(state: State<'_, AppState>) -> Result<Vec<WishlistItemView>, String> {
+    state
+        .core
+        .list_wishlist_items()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn create_wishlist_item(
+    state: State<'_, AppState>,
+    input: CreateWishlistItemInput,
+) -> Result<WishlistItemView, String> {
+    state
+        .core
+        .create_wishlist_item(&input)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn delete_wishlist_item(state: State<'_, AppState>, item_id: String) -> Result<(), String> {
+    let id = parse_uuid(&item_id)?;
+    state
+        .core
+        .delete_wishlist_item(id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn list_game_play_sessions(
+    state: State<'_, AppState>,
+    game_id: String,
+    limit: Option<i64>,
+) -> Result<Vec<PlaySessionView>, String> {
+    let id = parse_uuid(&game_id)?;
+    state
+        .core
+        .list_game_play_sessions(id, limit.unwrap_or(15))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn pick_random_game(
+    state: State<'_, AppState>,
+    input: RandomizerInput,
+) -> Result<RandomizerResult, String> {
+    state
+        .core
+        .pick_random_game(&input)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn export_library_json(
+    state: State<'_, AppState>,
+    custom_dir: Option<String>,
+) -> Result<ExportBackupResult, String> {
+    state
+        .core
+        .export_library_json(custom_dir.as_deref())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn backup_database_sqlite(
+    state: State<'_, AppState>,
+    custom_dir: Option<String>,
+) -> Result<ExportBackupResult, String> {
+    state
+        .core
+        .backup_database_sqlite(custom_dir.as_deref())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn get_app_diagnostics(state: State<'_, AppState>) -> Result<DiagnosticsSnapshot, String> {
     let all_games = state
         .core
@@ -1443,6 +1640,23 @@ pub fn run() {
             list_reimport_exclusions,
             delete_reimport_exclusion,
             launch_classic_disc,
+            list_collections,
+            create_collection,
+            delete_collection,
+            add_game_to_collection,
+            remove_game_from_collection,
+            list_tags,
+            create_tag,
+            delete_tag,
+            add_tag_to_game,
+            remove_tag_from_game,
+            list_wishlist_items,
+            create_wishlist_item,
+            delete_wishlist_item,
+            list_game_play_sessions,
+            pick_random_game,
+            export_library_json,
+            backup_database_sqlite,
             get_app_diagnostics,
         ]);
 
