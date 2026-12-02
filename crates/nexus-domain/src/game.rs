@@ -57,6 +57,7 @@ pub enum BacklogStatus {
     Playing,
     Paused,
     Completed,
+    #[serde(rename = "completed_100", alias = "completed100")]
     Completed100,
     Dropped,
     Replaying,
@@ -82,7 +83,7 @@ impl BacklogStatus {
             "playing" => Self::Playing,
             "paused" => Self::Paused,
             "completed" => Self::Completed,
-            "completed_100" => Self::Completed100,
+            "completed_100" | "completed100" => Self::Completed100,
             "dropped" => Self::Dropped,
             "replaying" => Self::Replaying,
             _ => Self::NeverPlayed,
@@ -654,5 +655,30 @@ mod tests {
             title_token_similarity("Hollow Knight: Silksong", "Hollow Knight™ Silksong"),
             1.0
         );
+    }
+
+    #[test]
+    fn backlog_status_serde_matches_db_and_accepts_completed_100()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let all = [
+            BacklogStatus::NeverPlayed,
+            BacklogStatus::PlanToPlay,
+            BacklogStatus::Playing,
+            BacklogStatus::Paused,
+            BacklogStatus::Completed,
+            BacklogStatus::Completed100,
+            BacklogStatus::Dropped,
+            BacklogStatus::Replaying,
+        ];
+        for status in all {
+            let json = serde_json::to_string(&status)?;
+            assert_eq!(json, format!("\"{}\"", status.as_str()));
+            let parsed: BacklogStatus = serde_json::from_str(&json)?;
+            assert_eq!(parsed, status);
+        }
+        // Legacy alias compatibility
+        let legacy: BacklogStatus = serde_json::from_str("\"completed100\"")?;
+        assert_eq!(legacy, BacklogStatus::Completed100);
+        Ok(())
     }
 }

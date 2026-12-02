@@ -6,6 +6,7 @@ use uuid::Uuid;
 #[serde(rename_all = "snake_case")]
 pub enum AuthMethod {
     Oauth2Pkce,
+    #[serde(rename = "openid", alias = "open_id")]
     OpenId,
     ApiKey,
 }
