@@ -230,6 +230,8 @@ pub struct GameCardSummary {
     pub achievement_unlocked: Option<i64>,
     #[serde(default)]
     pub achievement_total: Option<i64>,
+    #[serde(default)]
+    pub release_year: Option<i32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -585,6 +587,8 @@ pub struct UpdateGameUserData {
     pub is_hidden: Option<bool>,
     pub personal_notes: Option<String>,
     pub personal_rating: Option<Option<i32>>,
+    #[serde(default)]
+    pub release_date: Option<Option<String>>,
 }
 
 pub fn normalize_sort_title(title: &str) -> String {

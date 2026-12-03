@@ -2234,6 +2234,7 @@ impl NexusDatabase {
                 let total = row.try_get::<i64, _>("achievement_total").unwrap_or(0);
                 (total > 0).then_some(total)
             },
+            release_year: None,
         })
     }
 
@@ -2376,16 +2377,34 @@ impl NexusDatabase {
                 release_dates.insert(gid, rd);
             }
         }
+        let steam_id_rows = sqlx::query(
+            "SELECT game_id, external_id FROM provider_games WHERE provider_id = 'steam'",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        let mut steam_app_ids_map: HashMap<Uuid, Vec<String>> = HashMap::new();
+        for sr in steam_id_rows {
+            if let Ok(gid) = Uuid::parse_str(&sr.try_get::<String, _>("game_id")?)
+                && let Ok(ext_id) = sr.try_get::<String, _>("external_id")
+            {
+                steam_app_ids_map.entry(gid).or_default().push(ext_id);
+            }
+        }
         let franchise_candidates: Vec<crate::franchises::FranchiseCandidate> = all_visible
             .iter()
             .cloned()
             .map(|card| {
                 let release_date = release_dates.get(&card.id).cloned();
-                crate::franchises::FranchiseCandidate { card, release_date }
+                let steam_app_ids = steam_app_ids_map.remove(&card.id).unwrap_or_default();
+                crate::franchises::FranchiseCandidate {
+                    card,
+                    release_date,
+                    steam_app_ids,
+                }
             })
             .collect();
         let franchise_shelves =
-            crate::franchises::build_franchise_shelves(franchise_candidates, 16);
+            crate::franchises::build_franchise_shelves(franchise_candidates, 24);
 
         let provider_rows = sqlx::query(
             r#"
@@ -2825,6 +2844,37 @@ impl NexusDatabase {
                 .bind(&id_str)
                 .execute(&self.pool)
                 .await?;
+        }
+        if let Some(ref rd_opt) = patch.release_date {
+            let cleaned = rd_opt
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let locked_json: String =
+                sqlx::query_scalar("SELECT locked_fields_json FROM games WHERE id = ?1")
+                    .bind(&id_str)
+                    .fetch_optional(&self.pool)
+                    .await?
+                    .unwrap_or_else(|| "[]".to_string());
+            let mut locked: Vec<String> = serde_json::from_str(&locked_json).unwrap_or_default();
+            if cleaned.is_some() {
+                if !locked.iter().any(|f| f == "release_date") {
+                    locked.push("release_date".to_string());
+                }
+            } else {
+                locked.retain(|f| f != "release_date");
+            }
+            let updated_locked = serde_json::to_string(&locked).unwrap_or_else(|_| "[]".into());
+            sqlx::query(
+                "UPDATE games SET release_date = ?1, locked_fields_json = ?2, updated_at = ?3 WHERE id = ?4",
+            )
+            .bind(cleaned.as_deref())
+            .bind(&updated_locked)
+            .bind(&now)
+            .bind(&id_str)
+            .execute(&self.pool)
+            .await?;
         }
 
         self.get_game_detail(game_id).await

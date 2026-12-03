@@ -1,12 +1,13 @@
 use std::collections::{HashMap, HashSet};
 
-use nexus_domain::{BacklogStatus, FranchiseShelf, FranchiseSubSeries, GameCardSummary};
+use nexus_domain::{BacklogStatus, FranchiseShelf, FranchiseSubSeries, GameCardSummary, GameKind};
 
-/// Input item with extra chronological hint (`release_date`) for ordering sequels cleanly.
+/// Input item with extra chronological hint (`release_date`) and Steam AppIDs for edition/remake detection.
 #[derive(Debug, Clone)]
 pub struct FranchiseCandidate {
     pub card: GameCardSummary,
     pub release_date: Option<String>,
+    pub steam_app_ids: Vec<String>,
 }
 
 /// Matched franchise identity (broad franchise + optional sub-series).
@@ -65,7 +66,7 @@ pub fn build_franchise_shelves(
     // Map normalized franchise slug -> (display_name, list of (sub_series, candidate))
     let mut grouped: HashMap<String, FranchiseBucket> = HashMap::new();
 
-    for cand in candidates {
+    for mut cand in candidates {
         if is_non_game_extra_or_dlc(&cand.card.canonical_title) {
             continue;
         }
@@ -76,10 +77,12 @@ pub fn build_franchise_shelves(
         if slug.len() < 3 {
             continue;
         }
+        cand.card.release_year = resolve_release_year(&cand);
+        let effective_sub = resolve_sub_series(&cand, matched.sub_series);
         let entry = grouped
             .entry(slug)
             .or_insert_with(|| (matched.franchise_name.clone(), Vec::new()));
-        entry.1.push((matched.sub_series, cand));
+        entry.1.push((effective_sub, cand));
     }
 
     let mut shelves: Vec<FranchiseShelf> = Vec::new();
@@ -97,12 +100,20 @@ pub fn build_franchise_shelves(
         // Sort chronologically / sequentially within the franchise using a strict total-order key
         items.sort_by_cached_key(|(_, c)| chronological_sort_key(c));
 
-        // Build sub-series buckets if >= 2 distinct named sub-series exist
+        // If some items in this franchise have a special sub-series (e.g. Emuladores, Recomps,
+        // Remakes, Clássicos) and others have None, place the uncategorized regular entries into
+        // "Série Principal" so every game belongs to a sub-series pill.
+        let has_named_sub = items.iter().any(|(s, _)| s.is_some());
         let mut sub_map: HashMap<String, Vec<FranchiseCandidate>> = HashMap::new();
         for (sub_opt, cand) in &items {
             if let Some(sub_name) = sub_opt {
                 sub_map
                     .entry(sub_name.clone())
+                    .or_default()
+                    .push(cand.clone());
+            } else if has_named_sub {
+                sub_map
+                    .entry("Série Principal".to_string())
                     .or_default()
                     .push(cand.clone());
             }
@@ -185,12 +196,96 @@ fn shelf_relevance_score(s: &FranchiseShelf) -> i64 {
     let installed_bonus = (s.installed_count as i64) * 25;
     let completed_bonus = (s.completed_count as i64) * 15;
     let size_bonus = (s.games_count as i64).min(10) * 5;
-    playtime_hours * 10 + installed_bonus + completed_bonus + size_bonus
+    let has_retro_or_recomp = s.games.iter().any(|g| {
+        matches!(
+            g.primary_provider_id.as_deref(),
+            Some("recomps") | Some("classics")
+        ) || g.game_kind == GameKind::Emulated
+    });
+    let retro_bonus = if has_retro_or_recomp { 45 } else { 0 };
+    playtime_hours * 10 + installed_bonus + completed_bonus + size_bonus + retro_bonus
+}
+
+/// Resolves the sub-series bucket for a game, giving priority to Emuladores, Recomps,
+/// Remakes, and Clássicos before falling back to franchise-specific sub-series.
+fn resolve_sub_series(cand: &FranchiseCandidate, base_sub: Option<String>) -> Option<String> {
+    if cand.card.primary_provider_id.as_deref() == Some("classics")
+        || cand.card.game_kind == GameKind::Emulated
+    {
+        return Some("Emuladores".into());
+    }
+    if cand.card.primary_provider_id.as_deref() == Some("recomps") {
+        return Some("Recomps".into());
+    }
+    if is_remake_entry(cand) {
+        return Some("Remakes".into());
+    }
+    if is_classic_rerelease_entry(cand) {
+        return Some("Clássicos".into());
+    }
+    base_sub
+}
+
+fn is_remake_entry(cand: &FranchiseCandidate) -> bool {
+    // Known Steam Remake AppIDs whose titles don't explicitly include the word "Remake"
+    const KNOWN_REMAKE_STEAM_IDS: &[&str] = &[
+        "304240",  // Resident Evil (HD Remaster of 2002 Remake)
+        "883710",  // Resident Evil 2 (2019 Remake)
+        "952060",  // Resident Evil 3 (2020 Remake)
+        "2050650", // Resident Evil 4 (2023 Remake)
+        "2124490", // Silent Hill 2 (2024 Remake)
+        "1693980", // Dead Space (2023 Remake)
+        "1030840", // Mafia: Definitive Edition (2020 Remake)
+        "2161700", // Persona 3 Reload
+        "1462040", // Final Fantasy VII Remake Intergrade
+        "2909400", // Final Fantasy VII Rebirth
+        "482400",  // System Shock (2023 Remake)
+        "1238860", // Destroy All Humans! Remake
+    ];
+    if cand
+        .steam_app_ids
+        .iter()
+        .any(|id| KNOWN_REMAKE_STEAM_IDS.contains(&id.as_str()))
+    {
+        return true;
+    }
+    let lower = clean_symbols(&cand.card.canonical_title).to_lowercase();
+    lower.contains("remake")
+        || lower.contains("kiwami")
+        || lower.contains("reimagined")
+        || lower.contains("persona 3 reload")
+}
+
+fn is_classic_rerelease_entry(cand: &FranchiseCandidate) -> bool {
+    // Known Steam Classic PS1/PS2 re-release AppIDs
+    const KNOWN_CLASSIC_STEAM_IDS: &[&str] = &[
+        "4249110", // Resident Evil 2 (1998)
+        "4249120", // Resident Evil 3 Nemesis (1999)
+        "254700",  // Resident Evil 4 (2005)
+    ];
+    if cand
+        .steam_app_ids
+        .iter()
+        .any(|id| KNOWN_CLASSIC_STEAM_IDS.contains(&id.as_str()))
+    {
+        return true;
+    }
+    let lower = clean_symbols(&cand.card.canonical_title).to_lowercase();
+    if lower.contains("classic") || lower.contains("original edition") {
+        return true;
+    }
+    // Explicit retro year in parentheses like "(1998)", "(1999)", "(2005)"
+    if let Some(y) = extract_parenthetical_year(&cand.card.canonical_title)
+        && (1985..=2006).contains(&y)
+    {
+        return true;
+    }
+    false
 }
 
 /// Strict total-order sort key (mathematically guaranteed transitive; never panics in `slice::sort`).
 fn chronological_sort_key(c: &FranchiseCandidate) -> (u8, i32, u32, String) {
-    let year = extract_year(c.release_date.as_deref(), &c.card.canonical_title);
+    let year = resolve_release_year(c);
     let seq = extract_sequence_number(&c.card.canonical_title);
     match (year, seq) {
         (Some(y), Some(s)) => (0, y, s, c.card.sort_title.clone()),
@@ -200,15 +295,29 @@ fn chronological_sort_key(c: &FranchiseCandidate) -> (u8, i32, u32, String) {
     }
 }
 
-fn extract_year(release_date: Option<&str>, title: &str) -> Option<i32> {
-    if let Some(rd) = release_date
-        && let Some(prefix) = rd.get(..4)
+/// Resolves the best release year for a game:
+/// 1. User-edited or store `games.release_date`
+/// 2. Parenthetical year in title, e.g. `(1998)`
+/// 3. Local curated release-year catalog (for classics, emulators, recomps, and franchises missing store dates)
+pub fn resolve_release_year(c: &FranchiseCandidate) -> Option<i32> {
+    if let Some(rd) = c.release_date.as_deref()
+        && let Some(prefix) = rd.trim().get(..4)
         && let Ok(y) = prefix.parse::<i32>()
         && (1975..=2035).contains(&y)
     {
         return Some(y);
     }
-    // Check parenthetical year in title like "(2005)" or "(1998)"
+    if let Some(y) = extract_parenthetical_year(&c.card.canonical_title) {
+        return Some(y);
+    }
+    known_release_year(
+        &c.card.canonical_title,
+        &c.steam_app_ids,
+        c.card.primary_provider_id.as_deref(),
+    )
+}
+
+fn extract_parenthetical_year(title: &str) -> Option<i32> {
     let bytes = title.as_bytes();
     for i in 0..bytes.len().saturating_sub(5) {
         if bytes[i] == b'('
@@ -218,6 +327,187 @@ fn extract_year(release_date: Option<&str>, title: &str) -> Option<i32> {
             && (1975..=2035).contains(&y)
         {
             return Some(y);
+        }
+    }
+    None
+}
+
+/// Local release-year catalog used as a clean fallback when `games.release_date` is absent
+/// (especially for emulator ROMs, recomps, and Steam entries without synced store dates).
+fn known_release_year(
+    title: &str,
+    steam_app_ids: &[String],
+    provider_id: Option<&str>,
+) -> Option<i32> {
+    // 1. Exact Steam AppID overrides where the same title had multiple releases
+    for id in steam_app_ids {
+        let y = match id.as_str() {
+            "304240" => Some(2002),  // Resident Evil HD (2002 Remake)
+            "339340" => Some(2002),  // Resident Evil 0
+            "4249110" => Some(1998), // Resident Evil 2 (1998)
+            "883710" => Some(2019),  // Resident Evil 2 Remake
+            "4249120" => Some(1999), // Resident Evil 3 Nemesis (1999)
+            "952060" => Some(2020),  // Resident Evil 3 Remake
+            "254700" => Some(2005),  // Resident Evil 4 (2005)
+            "2050650" => Some(2023), // Resident Evil 4 Remake
+            "21690" => Some(2009),   // Resident Evil 5
+            "221040" => Some(2012),  // Resident Evil 6
+            "222480" => Some(2012),  // Resident Evil Revelations
+            "287290" => Some(2015),  // Resident Evil Revelations 2
+            "418370" => Some(2017),  // Resident Evil 7 Biohazard
+            "952070" => Some(2020),  // Resident Evil Resistance
+            "1196590" => Some(2021), // Resident Evil Village
+            "3764200" => Some(2026), // Resident Evil Requiem
+            "2124490" => Some(2024), // Silent Hill 2 Remake
+            "1693980" => Some(2023), // Dead Space Remake
+            "12100" => Some(2001),   // GTA III
+            "12110" => Some(2002),   // GTA Vice City
+            "12120" => Some(2004),   // GTA San Andreas
+            "12210" => Some(2008),   // GTA IV Complete
+            "271590" => Some(2015),  // GTA V Legacy (PC)
+            "3240220" => Some(2025), // GTA V Enhanced
+            "1546970" | "1546990" | "1547000" => Some(2021), // GTA Definitive Edition Trilogy
+            _ => None,
+        };
+        if y.is_some() {
+            return y;
+        }
+    }
+
+    let lower = clean_symbols(title).to_lowercase();
+    let is_retro = matches!(provider_id, Some("classics") | Some("recomps"));
+
+    // 2. Context-aware retro/recomp vs modern PC titles with identical names
+    if is_retro {
+        if lower == "spider-man" || lower == "spider man" {
+            return Some(2000);
+        }
+        if lower == "spider-man 2" || lower == "spider man 2" {
+            return Some(2004);
+        }
+    }
+
+    // 3. Curated local catalog (more specific patterns first)
+    const LOCAL_YEAR_CATALOG: &[(&str, i32)] = &[
+        // The Legend of Zelda
+        ("ocarina of time", 1998),
+        ("majora's mask", 2000),
+        ("the wind waker", 2002),
+        ("wind waker", 2002),
+        ("twilight princess", 2006),
+        ("skyward sword", 2011),
+        ("breath of the wild", 2017),
+        ("tears of the kingdom", 2023),
+        // Resident Evil
+        ("code - veronica", 2001),
+        ("code: veronica", 2001),
+        ("code veronica", 2001),
+        ("resident evil 0", 2002),
+        ("resident evil zero", 2002),
+        ("resident evil 5", 2009),
+        ("resident evil 6", 2012),
+        ("resident evil revelations 2", 2015),
+        ("resident evil revelations", 2012),
+        ("resident evil 7", 2017),
+        ("resident evil resistance", 2020),
+        ("resident evil village", 2021),
+        ("resident evil requiem", 2026),
+        // Metal Gear
+        ("the twin snakes", 2004),
+        ("metal gear solid 2", 2001),
+        ("metal gear solid 3", 2004),
+        ("metal gear solid 4", 2008),
+        ("peace walker", 2010),
+        ("metal gear rising", 2013),
+        ("ground zeroes", 2014),
+        ("the phantom pain", 2015),
+        ("metal gear solid", 1998),
+        // Silent Hill
+        ("silent hill 1", 1999),
+        ("silent hill 3", 2003),
+        ("silent hill 4", 2004),
+        ("silent hill homecoming", 2008),
+        ("silent hill downpour", 2012),
+        // Spider-Man (modern)
+        ("spider-man remastered", 2018),
+        ("miles morales", 2020),
+        ("marvel's spider-man 2", 2023),
+        // Grand Theft Auto
+        ("grand theft auto iii - the definitive", 2021),
+        ("vice city - the definitive", 2021),
+        ("san andreas - the definitive", 2021),
+        ("grand theft auto iii", 2001),
+        ("vice city", 2002),
+        ("san andreas", 2004),
+        ("grand theft auto iv", 2008),
+        ("grand theft auto v enhanced", 2025),
+        ("grand theft auto v", 2013),
+        // Uncharted
+        ("uncharted drake collection", 2015),
+        ("nathan drake collection", 2015),
+        ("legacy of thieves", 2022),
+        // Batman
+        ("arkham asylum", 2009),
+        ("arkham city", 2011),
+        ("arkham origins", 2013),
+        ("arkham knight", 2015),
+        ("the enemy within", 2017),
+        ("batman - the telltale", 2016),
+        ("lego batman 3", 2014),
+        ("lego batman 2", 2012),
+        ("lego batman", 2008),
+        // Fallout
+        ("fallout: new vegas", 2010),
+        ("fallout new vegas", 2010),
+        ("fallout tactics", 2001),
+        ("fallout shelter", 2015),
+        ("fallout 76", 2018),
+        ("fallout 4", 2015),
+        ("fallout 3", 2008),
+        ("fallout 2", 1998),
+        // The Elder Scrolls
+        ("morrowind", 2002),
+        ("oblivion", 2006),
+        ("skyrim", 2011),
+        ("elder scrolls online", 2014),
+        // The Witcher
+        ("the witcher 3", 2015),
+        ("the witcher 2", 2011),
+        ("the witcher: enhanced", 2007),
+        ("thronebreaker", 2018),
+        // Soulsborne
+        ("demon's souls", 2009),
+        ("dark souls iii", 2016),
+        ("dark souls ii", 2014),
+        ("dark souls", 2011),
+        ("bloodborne", 2015),
+        ("sekiro", 2019),
+        ("elden ring", 2022),
+        // Classic PS1 / PS2 / N64 / GC / Recomp favorites
+        ("symphony of the night", 1997),
+        ("medievil", 1998),
+        ("forbidden memories", 1999),
+        ("jackie chan stuntmaster", 2000),
+        ("chicken run", 2000),
+        ("sheep raider", 2001),
+        ("infamous", 2009),
+        ("timesplitters rewind", 2025),
+        ("super mario 64", 1996),
+        ("sonic adventure 2", 2001),
+        ("sonic adventure", 1998),
+        ("sonic unleashed", 2008),
+        ("jak and daxter", 2001),
+        ("hollow knight: silksong", 2025),
+        ("hollow knight", 2017),
+        ("death stranding 2", 2025),
+        ("death stranding", 2019),
+        ("red dead redemption 2", 2018),
+        ("red dead redemption", 2010),
+    ];
+
+    for (needle, year) in LOCAL_YEAR_CATALOG {
+        if lower.contains(needle) {
+            return Some(*year);
         }
     }
     None
@@ -892,8 +1182,10 @@ mod tests {
                 disc_count: 1,
                 achievement_unlocked: None,
                 achievement_total: None,
+                release_year: None,
             },
             release_date: year.map(str::to_string),
+            steam_app_ids: Vec::new(),
         }
     }
 
@@ -1004,6 +1296,63 @@ mod tests {
             .collect();
         assert!(sub_names.contains(&"Série Principal"));
         assert!(sub_names.contains(&"The Definitive Edition"));
+    }
+
+    #[test]
+    fn splits_remakes_classics_emulators_and_recomps_ordered_by_release_year() {
+        let mut re2_remake = cand("Resident Evil 2", 20, None);
+        re2_remake.steam_app_ids = vec!["883710".into()];
+
+        let mut re2_classic = cand("Resident Evil 2 (1998)", 5, None);
+        re2_classic.steam_app_ids = vec!["4249110".into()];
+
+        let mut re_cvx_emu = cand("Resident Evil - Code - Veronica X", 2, None);
+        re_cvx_emu.card.primary_provider_id = Some("classics".into());
+        re_cvx_emu.card.game_kind = GameKind::Emulated;
+
+        let re5 = cand("Resident Evil 5", 15, None);
+
+        let mut zelda_tp = cand("The Legend of Zelda: Twilight Princess", 0, None);
+        zelda_tp.card.primary_provider_id = Some("recomps".into());
+        zelda_tp.card.is_installed = true;
+
+        let mut zelda_ww = cand("The Legend of Zelda: The Wind Waker", 0, None);
+        zelda_ww.card.primary_provider_id = Some("recomps".into());
+        zelda_ww.card.is_installed = true;
+
+        let shelves = build_franchise_shelves(
+            vec![re2_remake, re2_classic, re_cvx_emu, re5, zelda_tp, zelda_ww],
+            20,
+        );
+
+        let re = shelves.iter().find(|s| s.name == "Resident Evil");
+        assert!(re.is_some());
+        if let Some(re) = re {
+            let sub_names: Vec<&str> = re.sub_series.iter().map(|s| s.name.as_str()).collect();
+            assert!(sub_names.contains(&"Remakes"));
+            assert!(sub_names.contains(&"Clássicos"));
+            assert!(sub_names.contains(&"Emuladores"));
+            assert!(sub_names.contains(&"Série Principal"));
+            // Chronological order: 1998 -> 2001 -> 2009 -> 2019
+            let years: Vec<Option<i32>> = re.games.iter().map(|g| g.release_year).collect();
+            assert_eq!(years, vec![Some(1998), Some(2001), Some(2009), Some(2019)]);
+        }
+
+        let zelda = shelves.iter().find(|s| s.name == "The Legend of Zelda");
+        assert!(zelda.is_some());
+        if let Some(zelda) = zelda {
+            // Wind Waker (2002) must come before Twilight Princess (2006)
+            assert_eq!(
+                zelda.games[0].canonical_title,
+                "The Legend of Zelda: The Wind Waker"
+            );
+            assert_eq!(zelda.games[0].release_year, Some(2002));
+            assert_eq!(
+                zelda.games[1].canonical_title,
+                "The Legend of Zelda: Twilight Princess"
+            );
+            assert_eq!(zelda.games[1].release_year, Some(2006));
+        }
     }
 
     #[tokio::test]

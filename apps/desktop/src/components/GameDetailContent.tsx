@@ -574,6 +574,9 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
     void queryClient.invalidateQueries({ queryKey: ['game-play-sessions', gameId] });
   };
 
+  const [editingReleaseDate, setEditingReleaseDate] = useState(false);
+  const [releaseDateDraft, setReleaseDateDraft] = useState('');
+
   const updateMutation = useMutation({
     mutationFn: (patch: Parameters<typeof nexusApi.updateGameUserData>[1]) =>
       nexusApi.updateGameUserData(gameId, patch),
@@ -1707,47 +1710,99 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
             </div>
           )}
 
-          {(game.description ||
-            game.developer ||
-            game.publisher ||
-            game.release_date ||
-            game.genres.length > 0) && (
-            <div className="rounded-xl border border-[#232B3D] bg-[#11151E] p-5">
+          <div className="rounded-xl border border-[#232B3D] bg-[#11151E] p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-sm font-semibold text-[#EEF2FA]">Sobre o jogo</h2>
-              {game.description && (
-                <p className="mt-2 text-xs leading-relaxed text-[#CBD5E8]">{game.description}</p>
-              )}
-              <div className="mt-3 flex flex-wrap gap-x-6 gap-y-2 text-xs text-[#94A0B8]">
-                {game.developer && (
-                  <span>
-                    <strong className="text-[#EEF2FA]">Estúdio:</strong> {game.developer}
-                  </span>
-                )}
-                {game.publisher && (
-                  <span>
-                    <strong className="text-[#EEF2FA]">Publicadora:</strong> {game.publisher}
-                  </span>
-                )}
-                {game.release_date && (
-                  <span>
-                    <strong className="text-[#EEF2FA]">Lançamento:</strong> {game.release_date}
-                  </span>
-                )}
-              </div>
-              {game.genres.length > 0 && (
-                <div className="mt-3 flex flex-wrap gap-1.5">
-                  {game.genres.map((genre) => (
-                    <span
-                      key={genre}
-                      className="rounded-md border border-[#232B3D] bg-[#0D1017] px-2 py-0.5 text-[11px] text-[#94A0B8]"
-                    >
-                      {genre}
-                    </span>
-                  ))}
-                </div>
+              {!editingReleaseDate && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReleaseDateDraft(game.release_date ?? '');
+                    setEditingReleaseDate(true);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md border border-[#232B3D] bg-[#0D1017] px-2 py-1 text-[11px] text-[#94A0B8] transition hover:border-[#4C82FF] hover:text-[#EEF2FA]"
+                >
+                  <Pencil className="h-3 w-3" />
+                  {game.release_date ? 'Editar ano' : 'Definir ano de lançamento'}
+                </button>
               )}
             </div>
-          )}
+            {game.description && (
+              <p className="mt-2 text-xs leading-relaxed text-[#CBD5E8]">{game.description}</p>
+            )}
+            <div className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-[#94A0B8]">
+              {game.developer && (
+                <span>
+                  <strong className="text-[#EEF2FA]">Estúdio:</strong> {game.developer}
+                </span>
+              )}
+              {game.publisher && (
+                <span>
+                  <strong className="text-[#EEF2FA]">Publicadora:</strong> {game.publisher}
+                </span>
+              )}
+              {editingReleaseDate ? (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const trimmed = releaseDateDraft.trim();
+                    updateMutation.mutate(
+                      { release_date: trimmed ? trimmed : null },
+                      {
+                        onSuccess: () => setEditingReleaseDate(false),
+                      },
+                    );
+                  }}
+                  className="flex flex-wrap items-center gap-2"
+                >
+                  <label htmlFor="release-date-input" className="font-semibold text-[#EEF2FA]">
+                    Lançamento:
+                  </label>
+                  <input
+                    id="release-date-input"
+                    type="text"
+                    value={releaseDateDraft}
+                    onChange={(e) => setReleaseDateDraft(e.target.value)}
+                    placeholder="Ex.: 1998 ou 2004-10-26"
+                    className="w-44 rounded-md border border-[#2B354C] bg-[#0D1017] px-2.5 py-1 text-xs text-[#EEF2FA] placeholder:text-[#6E7C99] focus:border-[#4C82FF] focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={updateMutation.isPending}
+                    className="rounded-md bg-[#4C82FF] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
+                  >
+                    Salvar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditingReleaseDate(false)}
+                    className="rounded-md border border-[#232B3D] bg-[#0D1017] px-2 py-1 text-[11px] text-[#94A0B8] hover:text-white"
+                  >
+                    Cancelar
+                  </button>
+                </form>
+              ) : (
+                <span>
+                  <strong className="text-[#EEF2FA]">Lançamento:</strong>{' '}
+                  {game.release_date ?? (
+                    <span className="text-[#6E7C99]">Não informado (usado para ordenar sagas)</span>
+                  )}
+                </span>
+              )}
+            </div>
+            {game.genres.length > 0 && (
+              <div className="mt-3 flex flex-wrap gap-1.5">
+                {game.genres.map((genre) => (
+                  <span
+                    key={genre}
+                    className="rounded-md border border-[#232B3D] bg-[#0D1017] px-2 py-0.5 text-[11px] text-[#94A0B8]"
+                  >
+                    {genre}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
 
           {(() => {
             const hytalePg = game.provider_games.find(

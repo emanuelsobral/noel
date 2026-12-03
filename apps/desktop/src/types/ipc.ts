@@ -285,6 +285,7 @@ export interface GameCardSummary {
   disc_count?: number;
   achievement_unlocked?: number | null;
   achievement_total?: number | null;
+  release_year?: number | null;
 }
 
 export interface GameDiscView {
@@ -415,6 +416,7 @@ export interface UpdateGameUserData {
   is_hidden?: boolean;
   personal_notes?: string;
   personal_rating?: number | null;
+  release_date?: string | null;
 }
 
 export interface ManualGameInput {

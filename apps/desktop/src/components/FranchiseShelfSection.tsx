@@ -423,6 +423,12 @@ export function FranchiseShelfSection({ shelves, onQuickLaunch }: FranchiseShelf
                         {BACKLOG_LABELS[game.backlog_status]}
                       </span>
 
+                      {game.release_year != null && (
+                        <span className="pointer-events-none absolute right-2 top-2 z-20 rounded border border-[#232B3D] bg-[#090B10]/85 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-[#EEF2FA] backdrop-blur-md">
+                          {game.release_year}
+                        </span>
+                      )}
+
                       {game.is_installed && drive && (
                         <span className="pointer-events-none absolute bottom-2 left-2 z-20 inline-flex items-center gap-1 rounded border border-[#2FD187]/40 bg-[#090B10]/85 px-1.5 py-0.5 text-[10px] font-semibold text-[#2FD187] backdrop-blur-xs">
                           <HardDrive className="h-2.5 w-2.5" />
