@@ -134,7 +134,7 @@ export function FranchiseShelfSection({ shelves, onQuickLaunch }: FranchiseShelf
       {/* Horizontal Row of Franchise Cards */}
       <div
         ref={rowRef}
-        className="flex gap-4 overflow-x-auto pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="-mx-1 -mt-1 flex gap-4 overflow-x-auto px-1 pb-3 pt-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         {shelves.map((shelf) => {
           const isOpen = selectedId === shelf.id;
@@ -374,7 +374,7 @@ export function FranchiseShelfSection({ shelves, onQuickLaunch }: FranchiseShelf
           </div>
 
           {/* Chronological / Sequential Timeline of Games */}
-          <div className="mt-4 flex items-stretch gap-2.5 overflow-x-auto pb-2">
+          <div className="mt-3 flex items-stretch gap-2.5 overflow-x-auto pb-2 pt-1">
             {visibleDrawerGames.map((game, idx) => {
               const statusCls = STATUS_BADGE_STYLES[game.backlog_status];
               const drive = game.volume_root ? game.volume_root.replace(/\\+$/, '') : null;

@@ -527,10 +527,21 @@ fn classify_franchise(title: &str) -> Option<FranchiseMatch> {
         });
     }
 
+    // --- Grand Theft Auto (Série Principal vs The Definitive Edition) ---
+    if lower.starts_with("grand theft auto") || lower.starts_with("gta ") {
+        let sub = if lower.contains("definitive edition") {
+            Some("The Definitive Edition".into())
+        } else {
+            Some("Série Principal".into())
+        };
+        return Some(FranchiseMatch {
+            franchise_name: "Grand Theft Auto".into(),
+            sub_series: sub,
+        });
+    }
+
     // --- Simple Canonical Prefix/Contains Table (60+ major franchises) ---
     const CANONICAL_RULES: &[(&str, &str)] = &[
-        ("grand theft auto", "Grand Theft Auto"),
-        ("gta ", "Grand Theft Auto"),
         ("the elder scrolls", "The Elder Scrolls"),
         ("final fantasy", "Final Fantasy"),
         ("hollow knight", "Hollow Knight"),
@@ -960,6 +971,100 @@ mod tests {
             20,
         );
         assert!(shelves.is_empty());
+    }
+
+    #[test]
+    fn splits_gta_into_main_series_and_definitive_edition() {
+        let shelves = build_franchise_shelves(
+            vec![
+                cand("Grand Theft Auto III", 5, Some("2001-10-22")),
+                cand(
+                    "Grand Theft Auto III - The Definitive Edition",
+                    2,
+                    Some("2021-11-11"),
+                ),
+                cand("Grand Theft Auto: San Andreas", 40, Some("2004-10-26")),
+                cand(
+                    "Grand Theft Auto: San Andreas - The Definitive Edition",
+                    3,
+                    Some("2021-11-11"),
+                ),
+                cand("Grand Theft Auto V Legacy", 120, Some("2015-04-14")),
+            ],
+            10,
+        );
+        assert_eq!(shelves.len(), 1);
+        assert_eq!(shelves[0].name, "Grand Theft Auto");
+        assert_eq!(shelves[0].games_count, 5);
+        assert_eq!(shelves[0].sub_series.len(), 2);
+        let sub_names: Vec<&str> = shelves[0]
+            .sub_series
+            .iter()
+            .map(|s| s.name.as_str())
+            .collect();
+        assert!(sub_names.contains(&"Série Principal"));
+        assert!(sub_names.contains(&"The Definitive Edition"));
+    }
+
+    #[tokio::test]
+    async fn hides_legacy_mac_steam_app_ids_by_default_and_respects_preference()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let db = crate::NexusDatabase::connect_in_memory().await?;
+        let now = chrono::Utc::now().to_rfc3339();
+        let win_id = Uuid::new_v4().to_string();
+        let mac_id = Uuid::new_v4().to_string();
+
+        sqlx::query(
+            "INSERT OR IGNORE INTO providers (id, display_name, category, adapter_version, updated_at)
+             VALUES ('steam', 'Steam', 'storefront', '1.0.0', ?1)",
+        )
+        .bind(&now)
+        .execute(db.pool())
+        .await?;
+
+        for (gid, title, ext_id) in [
+            (&win_id, "Grand Theft Auto III", "12100"),
+            (&mac_id, "Grand Theft Auto III", "12230"),
+        ] {
+            sqlx::query(
+                "INSERT INTO games (id, canonical_title, sort_title, game_kind, backlog_status, is_favorite, is_pinned, is_hidden, is_removed_from_launcher, total_playtime_seconds, data_source, created_at, updated_at)
+                 VALUES (?1, ?2, ?2, 'native', 'never_played', 0, 0, 0, 0, 0, 'real', ?3, ?3)",
+            )
+            .bind(gid)
+            .bind(title)
+            .bind(&now)
+            .execute(db.pool())
+            .await?;
+
+            sqlx::query(
+                "INSERT INTO provider_games (id, game_id, provider_id, external_id, raw_title, entitlement_type, grouping_origin, last_seen_at, created_at, updated_at)
+                 VALUES (?1, ?2, 'steam', ?3, ?4, 'owned', 'automatic', ?5, ?5, ?5)",
+            )
+            .bind(Uuid::new_v4().to_string())
+            .bind(gid)
+            .bind(ext_id)
+            .bind(title)
+            .bind(&now)
+            .execute(db.pool())
+            .await?;
+        }
+
+        // Default preference is ON -> Mac AppID 12230 is hidden
+        let default_games = db
+            .list_games(&nexus_domain::LibraryFilter::default())
+            .await?;
+        assert_eq!(default_games.len(), 1);
+        assert_eq!(default_games[0].id.to_string(), win_id);
+
+        // Toggle OFF -> both Windows and Mac AppIDs are visible
+        db.set_preference(crate::repository::PREF_HIDE_MAC_ONLY_STEAM_APPS, "false")
+            .await?;
+        let all_games = db
+            .list_games(&nexus_domain::LibraryFilter::default())
+            .await?;
+        assert_eq!(all_games.len(), 2);
+
+        Ok(())
     }
 
     #[tokio::test]

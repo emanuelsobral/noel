@@ -7,6 +7,7 @@ import {
   FileJson,
   FileText,
   Film,
+  Filter,
   FolderOpen,
   GitMerge,
   KeyRound,
@@ -57,6 +58,26 @@ export function SettingsPage() {
   const conflictsQuery = useQuery({
     queryKey: ['import-conflicts'],
     queryFn: () => nexusApi.listImportConflicts(),
+  });
+
+  const hideMacPrefQuery = useQuery({
+    queryKey: ['pref-hide-mac-steam'],
+    queryFn: () => nexusApi.getPreference('hide_mac_only_steam_apps'),
+  });
+
+  const hideMacSteamApps =
+    (hideMacPrefQuery.data ?? 'true').trim().toLowerCase() !== 'false' &&
+    (hideMacPrefQuery.data ?? 'true').trim() !== '0';
+
+  const toggleHideMacMutation = useMutation({
+    mutationFn: (enabled: boolean) =>
+      nexusApi.setPreference('hide_mac_only_steam_apps', enabled ? 'true' : 'false'),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['pref-hide-mac-steam'] });
+      void queryClient.invalidateQueries({ queryKey: ['games'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      void queryClient.invalidateQueries({ queryKey: ['statistics'] });
+    },
   });
 
   useEffect(() => {
@@ -258,6 +279,51 @@ export function SettingsPage() {
       </div>
 
       <div className="mt-6 grid max-w-4xl grid-cols-1 gap-4 md:grid-cols-2">
+        {/* Library Platform Filters */}
+        <section className="rounded-xl border border-[#232B3D] bg-[#11151E] p-5 md:col-span-2">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="max-w-2xl">
+              <div className="flex items-center gap-2 text-sm font-semibold text-[#EEF2FA]">
+                <Filter className="h-4 w-4 text-[#4C82FF]" />
+                Filtros da biblioteca (Windows)
+              </div>
+              <p className="mt-1.5 text-xs leading-relaxed text-[#94A0B8]">
+                <strong className="font-semibold text-[#CBD5E8]">
+                  Ocultar AppIDs legados exclusivos de Mac (Steam):
+                </strong>{' '}
+                remove automaticamente duplicatas antigas exclusivas de macOS na Steam (como GTA
+                III, Vice City, San Andreas, Civilization IV e Call of Duty Mac) da Home e da
+                Biblioteca sem apagar nenhum registro.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={hideMacSteamApps}
+              disabled={toggleHideMacMutation.isPending}
+              onClick={() => toggleHideMacMutation.mutate(!hideMacSteamApps)}
+              className={`inline-flex shrink-0 items-center gap-2.5 rounded-lg border px-3.5 py-2 text-xs font-semibold transition ${
+                hideMacSteamApps
+                  ? 'border-[#2FD187]/50 bg-[#10241A] text-[#7BE9B5] hover:border-[#2FD187]'
+                  : 'border-[#232B3D] bg-[#0D1017] text-[#94A0B8] hover:border-[#4C82FF] hover:text-white'
+              } disabled:opacity-50`}
+            >
+              <span
+                className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
+                  hideMacSteamApps ? 'bg-[#2FD187]' : 'bg-[#2B354C]'
+                }`}
+              >
+                <span
+                  className={`inline-block h-3 w-3 rounded-full bg-[#090B10] transition-transform ${
+                    hideMacSteamApps ? 'translate-x-3.5' : 'translate-x-0.5'
+                  }`}
+                />
+              </span>
+              {hideMacSteamApps ? 'Ocultando Mac' : 'Mostrando tudo'}
+            </button>
+          </div>
+        </section>
         <section className="rounded-xl border border-[#232B3D] bg-[#11151E] p-5 md:col-span-2">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2 text-sm font-semibold text-[#EEF2FA]">

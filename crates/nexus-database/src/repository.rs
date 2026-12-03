@@ -31,6 +31,53 @@ use crate::DatabaseError;
 
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 
+/// Preference key controlling whether legacy Mac-only Steam AppIDs (e.g. GTA III/VC/SA Mac,
+/// Civ IV Mac, CoD Mac) are hidden from library and dashboard views.
+/// Defaults to `true` because NEXUS is a Windows desktop application.
+pub const PREF_HIDE_MAC_ONLY_STEAM_APPS: &str = "hide_mac_only_steam_apps";
+
+/// SQL predicate excluding games that are *exclusively* legacy Mac-only Steam AppIDs
+/// (or explicitly titled `(Mac)` / `(macOS)` on Steam) and are not installed on Windows.
+const SQL_NOT_LEGACY_MAC_STEAM_GAME: &str = r#"
+AND NOT (
+    NOT EXISTS (
+        SELECT 1 FROM provider_games pg_inst
+        JOIN installations i_inst ON i_inst.provider_game_id = pg_inst.id
+        WHERE pg_inst.game_id = g.id AND i_inst.install_state = 'installed'
+    )
+    AND EXISTS (
+        SELECT 1 FROM provider_games pg_mac
+        WHERE pg_mac.game_id = g.id
+          AND pg_mac.provider_id = 'steam'
+          AND (
+              pg_mac.external_id IN (
+                  '12230', '12240', '12250',
+                  '3990', '3998', '8800', '16810',
+                  '214630', '214660', '214680'
+              )
+              OR LOWER(g.canonical_title) LIKE '%(mac)%'
+              OR LOWER(g.canonical_title) LIKE '%(macos)%'
+          )
+    )
+    AND NOT EXISTS (
+        SELECT 1 FROM provider_games pg_other
+        WHERE pg_other.game_id = g.id
+          AND NOT (
+              pg_other.provider_id = 'steam'
+              AND (
+                  pg_other.external_id IN (
+                      '12230', '12240', '12250',
+                      '3990', '3998', '8800', '16810',
+                      '214630', '214660', '214680'
+                  )
+                  OR LOWER(g.canonical_title) LIKE '%(mac)%'
+                  OR LOWER(g.canonical_title) LIKE '%(macos)%'
+              )
+          )
+    )
+)
+"#;
+
 #[derive(Debug, Clone)]
 pub struct NexusDatabase {
     pool: SqlitePool,
@@ -1889,6 +1936,9 @@ impl NexusDatabase {
 
         if !filter.include_hidden {
             qb.push(" AND g.is_hidden = 0");
+            if self.is_hide_mac_only_steam_apps_enabled().await? {
+                qb.push(SQL_NOT_LEGACY_MAC_STEAM_GAME);
+            }
         }
         if filter.favorites_only {
             qb.push(" AND g.is_favorite = 1");
@@ -2235,7 +2285,8 @@ impl NexusDatabase {
             .cloned();
 
         // Recently added games (ordered by games.created_at DESC)
-        let recent_rows = sqlx::query(
+        let hide_mac = self.is_hide_mac_only_steam_apps_enabled().await?;
+        let mut recent_qb: QueryBuilder<'_, Sqlite> = QueryBuilder::new(
             r#"
             SELECT
                 g.id,
@@ -2290,13 +2341,19 @@ impl NexusDatabase {
                 WHERE pgown.game_id = g.id
                   AND pgown.entitlement_type != 'former_subscription'
               )
+            "#,
+        );
+        if hide_mac {
+            recent_qb.push(SQL_NOT_LEGACY_MAC_STEAM_GAME);
+        }
+        recent_qb.push(
+            r#"
             GROUP BY g.id
             ORDER BY g.created_at DESC
             LIMIT 16
             "#,
-        )
-        .fetch_all(&self.pool)
-        .await?;
+        );
+        let recent_rows = recent_qb.build().fetch_all(&self.pool).await?;
 
         let mut recently_added = Vec::with_capacity(recent_rows.len());
         for row in recent_rows {
@@ -3498,6 +3555,16 @@ impl NexusDatabase {
         .execute(&self.pool)
         .await?;
         Ok(())
+    }
+
+    /// Returns whether legacy Mac-only Steam AppIDs should be hidden from visible views.
+    /// Defaults to `true` unless the user explicitly stores `"false"` in preferences.
+    pub async fn is_hide_mac_only_steam_apps_enabled(&self) -> Result<bool, DatabaseError> {
+        let pref = self.get_preference(PREF_HIDE_MAC_ONLY_STEAM_APPS).await?;
+        Ok(!matches!(
+            pref.as_deref().map(str::trim),
+            Some("false") | Some("FALSE") | Some("0")
+        ))
     }
 
     // -------------------------------------------------------------------------

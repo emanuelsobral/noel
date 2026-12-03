@@ -144,7 +144,7 @@ function HorizontalCarouselRow({
 
         <div
           ref={scrollerRef}
-          className="scrollbar-none flex gap-4 overflow-x-auto overscroll-x-contain pb-2 pt-1 scroll-smooth"
+          className="scrollbar-none -mt-1 flex gap-4 overflow-x-auto overscroll-x-contain pb-3 pt-2 scroll-smooth"
         >
           {games.map((game) => {
             const achTotal = game.achievement_total ?? 0;
