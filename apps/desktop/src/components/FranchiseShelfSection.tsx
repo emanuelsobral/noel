@@ -240,7 +240,7 @@ export function FranchiseShelfSection({ shelves, onQuickLaunch }: FranchiseShelf
                   </div>
 
                   {/* Sub-series chips shown together on the main card */}
-                  {shelf.sub_series.length >= 2 && (
+                  {shelf.sub_series.length >= 1 && (
                     <div className="mt-1.5 flex flex-wrap gap-1">
                       {shelf.sub_series.slice(0, 3).map((sub) => (
                         <span

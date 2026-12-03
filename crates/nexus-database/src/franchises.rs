@@ -100,9 +100,34 @@ pub fn build_franchise_shelves(
         // Sort chronologically / sequentially within the franchise using a strict total-order key
         items.sort_by_cached_key(|(_, c)| chronological_sort_key(c));
 
+        // If a franchise has both an original game and its Remastered/Remake counterpart
+        // (e.g. "BioShock" + "BioShock Remastered"), promote the original into "Clássicos".
+        let remastered_bases: HashSet<String> = items
+            .iter()
+            .filter(|(sub, _)| sub.as_deref() == Some("Remakes / Remasters"))
+            .map(|(_, c)| strip_edition_suffixes(&c.card.canonical_title))
+            .collect();
+        if !remastered_bases.is_empty() {
+            for (sub_opt, cand) in &mut items {
+                let is_special = matches!(
+                    sub_opt.as_deref(),
+                    Some("Emuladores")
+                        | Some("Recomps")
+                        | Some("Remakes / Remasters")
+                        | Some("Clássicos")
+                );
+                if !is_special
+                    && remastered_bases
+                        .contains(&strip_edition_suffixes(&cand.card.canonical_title))
+                {
+                    *sub_opt = Some("Clássicos".to_string());
+                }
+            }
+        }
+
         // If some items in this franchise have a special sub-series (e.g. Emuladores, Recomps,
-        // Remakes, Clássicos) and others have None, place the uncategorized regular entries into
-        // "Série Principal" so every game belongs to a sub-series pill.
+        // Remakes / Remasters, Clássicos) and others have None, place the uncategorized regular
+        // entries into "Série Principal" so every game belongs to a sub-series pill.
         let has_named_sub = items.iter().any(|(s, _)| s.is_some());
         let mut sub_map: HashMap<String, Vec<FranchiseCandidate>> = HashMap::new();
         for (sub_opt, cand) in &items {
@@ -119,7 +144,15 @@ pub fn build_franchise_shelves(
             }
         }
 
-        let sub_series: Vec<FranchiseSubSeries> = if sub_map.len() >= 2 {
+        let single_is_special = sub_map.len() == 1
+            && sub_map.keys().next().is_some_and(|k| {
+                matches!(
+                    k.as_str(),
+                    "Emuladores" | "Recomps" | "Remakes / Remasters" | "Clássicos"
+                )
+            });
+
+        let sub_series: Vec<FranchiseSubSeries> = if sub_map.len() >= 2 || single_is_special {
             let mut list: Vec<(i64, usize, FranchiseSubSeries)> = sub_map
                 .into_iter()
                 .map(|(sub_name, mut sub_items)| {
@@ -206,28 +239,29 @@ fn shelf_relevance_score(s: &FranchiseShelf) -> i64 {
     playtime_hours * 10 + installed_bonus + completed_bonus + size_bonus + retro_bonus
 }
 
-/// Resolves the sub-series bucket for a game, giving priority to Emuladores, Recomps,
-/// Remakes, and Clássicos before falling back to franchise-specific sub-series.
+/// Resolves the sub-series bucket for a game across ALL franchises, giving priority to
+/// Emuladores, Recomps, Remakes / Remasters, and Clássicos before franchise-specific sub-series.
 fn resolve_sub_series(cand: &FranchiseCandidate, base_sub: Option<String>) -> Option<String> {
+    let lower = clean_symbols(&cand.card.canonical_title).to_lowercase();
     if cand.card.primary_provider_id.as_deref() == Some("classics")
         || cand.card.game_kind == GameKind::Emulated
     {
         return Some("Emuladores".into());
     }
-    if cand.card.primary_provider_id.as_deref() == Some("recomps") {
+    if cand.card.primary_provider_id.as_deref() == Some("recomps") || lower.contains("recompiled") {
         return Some("Recomps".into());
     }
-    if is_remake_entry(cand) {
-        return Some("Remakes".into());
+    if is_remake_or_remaster_entry(cand) {
+        return Some("Remakes / Remasters".into());
     }
-    if is_classic_rerelease_entry(cand) {
+    if is_classic_entry(cand) {
         return Some("Clássicos".into());
     }
     base_sub
 }
 
-fn is_remake_entry(cand: &FranchiseCandidate) -> bool {
-    // Known Steam Remake AppIDs whose titles don't explicitly include the word "Remake"
+fn is_remake_or_remaster_entry(cand: &FranchiseCandidate) -> bool {
+    // Known Steam Remake/Remaster AppIDs whose titles don't explicitly include "Remake"/"Remastered"
     const KNOWN_REMAKE_STEAM_IDS: &[&str] = &[
         "304240",  // Resident Evil (HD Remaster of 2002 Remake)
         "883710",  // Resident Evil 2 (2019 Remake)
@@ -241,6 +275,9 @@ fn is_remake_entry(cand: &FranchiseCandidate) -> bool {
         "2909400", // Final Fantasy VII Rebirth
         "482400",  // System Shock (2023 Remake)
         "1238860", // Destroy All Humans! Remake
+        "1546970", // GTA III - The Definitive Edition
+        "1546990", // GTA Vice City - The Definitive Edition
+        "1547000", // GTA San Andreas - The Definitive Edition
     ];
     if cand
         .steam_app_ids
@@ -251,17 +288,34 @@ fn is_remake_entry(cand: &FranchiseCandidate) -> bool {
     }
     let lower = clean_symbols(&cand.card.canonical_title).to_lowercase();
     lower.contains("remake")
+        || lower.contains("remastered")
+        || lower.contains("hd remaster")
+        || lower.contains("hd collection")
         || lower.contains("kiwami")
         || lower.contains("reimagined")
         || lower.contains("persona 3 reload")
+        || lower.contains("n. sane trilogy")
+        || lower.contains("reignited trilogy")
+        || lower.contains("- the definitive edition")
 }
 
-fn is_classic_rerelease_entry(cand: &FranchiseCandidate) -> bool {
-    // Known Steam Classic PS1/PS2 re-release AppIDs
+fn is_classic_entry(cand: &FranchiseCandidate) -> bool {
+    // Known Steam Classic PS1/PS2/PC re-release AppIDs
     const KNOWN_CLASSIC_STEAM_IDS: &[&str] = &[
         "4249110", // Resident Evil 2 (1998)
         "4249120", // Resident Evil 3 Nemesis (1999)
         "254700",  // Resident Evil 4 (2005)
+        "12100",   // Grand Theft Auto III
+        "12110",   // Grand Theft Auto: Vice City
+        "12120",   // Grand Theft Auto: San Andreas
+        "224960",  // Tomb Raider I
+        "225300",  // Tomb Raider II
+        "225320",  // Tomb Raider III
+        "224980",  // Tomb Raider: The Last Revelation
+        "225000",  // Tomb Raider: Chronicles
+        "225020",  // Tomb Raider: The Angel of Darkness
+        "39140",   // Final Fantasy VII (2013)
+        "3837340", // Final Fantasy VII
     ];
     if cand
         .steam_app_ids
@@ -271,12 +325,15 @@ fn is_classic_rerelease_entry(cand: &FranchiseCandidate) -> bool {
         return true;
     }
     let lower = clean_symbols(&cand.card.canonical_title).to_lowercase();
-    if lower.contains("classic") || lower.contains("original edition") {
+    if lower.contains("classic")
+        || lower.contains("(original)")
+        || lower.contains("original edition")
+    {
         return true;
     }
-    // Explicit retro year in parentheses like "(1998)", "(1999)", "(2005)"
-    if let Some(y) = extract_parenthetical_year(&cand.card.canonical_title)
-        && (1985..=2006).contains(&y)
+    // Any game whose resolved release year (DB, title, or local catalog) is <= 2005
+    if let Some(y) = cand.card.release_year
+        && (1975..=2005).contains(&y)
     {
         return true;
     }
@@ -503,6 +560,50 @@ fn known_release_year(
         ("death stranding", 2019),
         ("red dead redemption 2", 2018),
         ("red dead redemption", 2010),
+        // Tomb Raider
+        ("tomb raider i-iii remastered", 2024),
+        ("tomb raider iv-vi remastered", 2025),
+        ("tomb raider: the angel of darkness", 2003),
+        ("tomb raider: chronicles", 2000),
+        ("tomb raider: the last revelation", 1999),
+        ("tomb raider iii", 1998),
+        ("tomb raider ii", 1997),
+        ("tomb raider i", 1996),
+        ("tomb raider: legend", 2006),
+        ("tomb raider: anniversary", 2007),
+        ("tomb raider: underworld", 2008),
+        ("rise of the tomb raider", 2015),
+        ("shadow of the tomb raider", 2018),
+        // BioShock
+        ("bioshock infinite", 2013),
+        ("bioshock 2 remastered", 2016),
+        ("bioshock 2", 2010),
+        ("bioshock remastered", 2016),
+        ("bioshock", 2007),
+        // Counter-Strike & Half-Life
+        ("counter-strike: condition zero", 2004),
+        ("counter-strike: source", 2004),
+        ("counter-strike 2", 2023),
+        ("counter-strike", 2000),
+        ("half-life 2", 2004),
+        ("half-life", 1998),
+        // DOOM & Quake
+        ("doom eternal", 2020),
+        ("doom (2016)", 2016),
+        ("doom 3: bfg", 2012),
+        ("doom 3", 2004),
+        ("quake live", 2010),
+        ("quake ii", 1997),
+        // Final Fantasy
+        ("final fantasy vii remake", 2020),
+        ("final fantasy vii rebirth", 2024),
+        ("final fantasy vii", 1997),
+        ("final fantasy x/x-2", 2013),
+        ("final fantasy xii", 2017),
+        ("final fantasy xvi", 2023),
+        // Dead Space
+        ("dead space 2", 2011),
+        ("dead space 3", 2013),
     ];
 
     for (needle, year) in LOCAL_YEAR_CATALOG {
@@ -1288,14 +1389,15 @@ mod tests {
         assert_eq!(shelves.len(), 1);
         assert_eq!(shelves[0].name, "Grand Theft Auto");
         assert_eq!(shelves[0].games_count, 5);
-        assert_eq!(shelves[0].sub_series.len(), 2);
+        assert_eq!(shelves[0].sub_series.len(), 3);
         let sub_names: Vec<&str> = shelves[0]
             .sub_series
             .iter()
             .map(|s| s.name.as_str())
             .collect();
+        assert!(sub_names.contains(&"Clássicos"));
+        assert!(sub_names.contains(&"Remakes / Remasters"));
         assert!(sub_names.contains(&"Série Principal"));
-        assert!(sub_names.contains(&"The Definitive Edition"));
     }
 
     #[test]
@@ -1320,8 +1422,22 @@ mod tests {
         zelda_ww.card.primary_provider_id = Some("recomps".into());
         zelda_ww.card.is_installed = true;
 
+        let bioshock_orig = cand("BioShock", 10, None);
+        let bioshock_rem = cand("BioShock Remastered", 5, None);
+        let bioshock_inf = cand("BioShock Infinite", 20, None);
+
         let shelves = build_franchise_shelves(
-            vec![re2_remake, re2_classic, re_cvx_emu, re5, zelda_tp, zelda_ww],
+            vec![
+                re2_remake,
+                re2_classic,
+                re_cvx_emu,
+                re5,
+                zelda_tp,
+                zelda_ww,
+                bioshock_orig,
+                bioshock_rem,
+                bioshock_inf,
+            ],
             20,
         );
 
@@ -1329,7 +1445,7 @@ mod tests {
         assert!(re.is_some());
         if let Some(re) = re {
             let sub_names: Vec<&str> = re.sub_series.iter().map(|s| s.name.as_str()).collect();
-            assert!(sub_names.contains(&"Remakes"));
+            assert!(sub_names.contains(&"Remakes / Remasters"));
             assert!(sub_names.contains(&"Clássicos"));
             assert!(sub_names.contains(&"Emuladores"));
             assert!(sub_names.contains(&"Série Principal"));
@@ -1341,6 +1457,9 @@ mod tests {
         let zelda = shelves.iter().find(|s| s.name == "The Legend of Zelda");
         assert!(zelda.is_some());
         if let Some(zelda) = zelda {
+            // Single special sub-series "Recomps" is preserved on the card
+            assert_eq!(zelda.sub_series.len(), 1);
+            assert_eq!(zelda.sub_series[0].name, "Recomps");
             // Wind Waker (2002) must come before Twilight Princess (2006)
             assert_eq!(
                 zelda.games[0].canonical_title,
@@ -1352,6 +1471,15 @@ mod tests {
                 "The Legend of Zelda: Twilight Princess"
             );
             assert_eq!(zelda.games[1].release_year, Some(2006));
+        }
+
+        let bio = shelves.iter().find(|s| s.name == "BioShock");
+        assert!(bio.is_some());
+        if let Some(bio) = bio {
+            let sub_names: Vec<&str> = bio.sub_series.iter().map(|s| s.name.as_str()).collect();
+            assert!(sub_names.contains(&"Clássicos"));
+            assert!(sub_names.contains(&"Remakes / Remasters"));
+            assert!(sub_names.contains(&"Série Principal"));
         }
     }
 
