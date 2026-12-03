@@ -11,6 +11,8 @@ export interface ConsoleInputHandlers {
   onActionY?: () => void; // Y / Triangle / I
   onPrevTab?: () => void; // LB / L1 / Q
   onNextTab?: () => void; // RB / R1 / E
+  onPrevSubTab?: () => void; // LT / L2 / [
+  onNextSubTab?: () => void; // RT / R2 / ]
   onMenu?: () => void; // Start / Options / R
 }
 
@@ -87,6 +89,14 @@ export function useConsoleGamepad(handlers: ConsoleInputHandlers, disabled = fal
         case 'E':
           e.preventDefault();
           h.onNextTab?.();
+          break;
+        case '[':
+          e.preventDefault();
+          h.onPrevSubTab?.();
+          break;
+        case ']':
+          e.preventDefault();
+          h.onNextSubTab?.();
           break;
         case 'f':
         case 'F':
@@ -187,8 +197,9 @@ export function useConsoleGamepad(handlers: ConsoleInputHandlers, disabled = fal
           }
 
           // Edge-triggered action buttons (fires ONLY on press transition)
-          const isEdge = (idx: number) => {
-            const pressed = pad.buttons[idx]?.pressed ?? false;
+          const isEdge = (idx: number, threshold = 0.5) => {
+            const btn = pad.buttons[idx];
+            const pressed = Boolean(btn && (btn.pressed || btn.value > threshold));
             const was = prevButtons[idx] ?? false;
             prevButtons[idx] = pressed;
             return pressed && !was;
@@ -201,6 +212,8 @@ export function useConsoleGamepad(handlers: ConsoleInputHandlers, disabled = fal
           if (isEdge(3)) h.onActionY?.(); // Y / Triangle
           if (isEdge(4)) h.onPrevTab?.(); // LB / L1
           if (isEdge(5)) h.onNextTab?.(); // RB / R1
+          if (isEdge(6, 0.45)) h.onPrevSubTab?.(); // LT / L2
+          if (isEdge(7, 0.45)) h.onNextSubTab?.(); // RT / R2
           if (isEdge(9)) h.onMenu?.(); // Start / Options
         }
       }

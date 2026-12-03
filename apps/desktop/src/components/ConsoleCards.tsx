@@ -55,38 +55,24 @@ export function ConsoleGamePosterCard({
           : 'border-[#232B3D]/90 opacity-85 hover:border-[#3A4868] hover:opacity-100'
       }`}
     >
-      {/* 2:3 Poster Frame with Ambient Blur Fill */}
-      <div className="relative aspect-[2/3] w-full overflow-hidden bg-[#0A0D14]">
-        {game.cover_cache_path && (
-          <div className="pointer-events-none absolute -inset-3 scale-115 opacity-45 blur-xl">
-            <GameArtwork
-              gameId={game.id}
-              title={game.canonical_title}
-              providerId={game.primary_provider_id}
-              hasArtwork
-              artworkPath={game.cover_cache_path}
-              kind="cover"
-              fit="cover"
-            />
-          </div>
-        )}
-
-        <div className="relative z-10 h-full w-full">
-          <GameArtwork
-            gameId={game.id}
-            title={game.canonical_title}
-            providerId={game.primary_provider_id}
-            hasArtwork={Boolean(game.cover_cache_path)}
-            artworkPath={game.cover_cache_path}
-            kind="cover"
-            fit="contain"
-            isHovered={focused}
-            className={`transition-transform duration-300 ${focused ? 'scale-[1.03]' : ''}`}
-          />
-        </div>
+      {/* Full-Bleed 2:3 Poster Frame (matching PC Library cover quality) */}
+      <div className="relative aspect-[2/3] w-full shrink-0 overflow-hidden bg-[#141925]">
+        <GameArtwork
+          gameId={game.id}
+          title={game.canonical_title}
+          providerId={game.primary_provider_id}
+          hasArtwork={Boolean(game.cover_cache_path)}
+          artworkPath={game.cover_cache_path}
+          kind="cover"
+          fit="cover"
+          isHovered={focused}
+          className={`h-full w-full object-cover transition-transform duration-300 ${
+            focused ? 'scale-105' : ''
+          }`}
+        />
 
         {/* Subtle bottom scrim */}
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-16 bg-gradient-to-t from-[#090B10]/90 via-[#090B10]/35 to-transparent" />
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-20 bg-gradient-to-t from-[#090B10]/95 via-[#090B10]/40 to-transparent" />
 
         {/* Top-left badge: Rank or System/Provider */}
         {rankBadge != null ? (
