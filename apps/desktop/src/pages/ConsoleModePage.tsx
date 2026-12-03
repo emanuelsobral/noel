@@ -23,6 +23,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
+import { ConsoleFranchiseMosaicCard, ConsoleGamePosterCard } from '../components/ConsoleCards';
 import { ConsoleGameDetailOverlay } from '../components/ConsoleGameDetailOverlay';
 import { GameArtwork } from '../components/GameArtwork';
 import { useConsoleGamepad } from '../hooks/useConsoleGamepad';
@@ -668,6 +669,7 @@ export function ConsoleModePage() {
               artworkPath={heroGame.banner_cache_path ?? heroGame.cover_cache_path}
               kind={heroGame.banner_cache_path ? 'banner' : 'cover'}
               fit="cover"
+              isHovered
             />
           </div>
           <div className="absolute inset-0 bg-gradient-to-t from-[#06080D] via-[#06080D]/80 to-[#06080D]/55" />
@@ -920,19 +922,19 @@ export function ConsoleModePage() {
               </div>
 
               {activeHomeRow && (
-                <div className="mt-3 flex gap-4 overflow-x-auto pb-2 pt-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                <div className="-mx-2 mt-2 flex gap-5 overflow-x-auto px-2 pb-4 pt-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                   {activeHomeRow.kind === 'franchises'
                     ? activeHomeRow.shelves.map((shelf, idx) => {
                         const focused = idx === safeHomeColIdx;
-                        const lead = shelf.games[0];
                         return (
-                          <button
+                          <ConsoleFranchiseMosaicCard
                             key={shelf.id}
-                            ref={(el) => {
+                            shelf={shelf}
+                            focused={focused}
+                            buttonRef={(el) => {
                               itemRefs.current[`home:${safeHomeRowIdx}:${idx}`] = el;
                             }}
-                            type="button"
-                            onClick={() => {
+                            onSelect={() => {
                               if (focused) {
                                 setExpandedFranchise(shelf);
                                 setExpandedSubIdx(0);
@@ -942,54 +944,21 @@ export function ConsoleModePage() {
                                 setHomeColIdx(idx);
                               }
                             }}
-                            className={`relative w-56 shrink-0 overflow-hidden rounded-xl border p-3.5 text-left transition-all ${
-                              focused
-                                ? '-translate-y-1 scale-[1.03] border-[#4C82FF] bg-[#181E2B] ring-2 ring-[#4C82FF] shadow-xl'
-                                : 'border-[#232B3D] bg-[#11151E] opacity-80 hover:opacity-100'
-                            }`}
-                          >
-                            <div className="flex items-center gap-3">
-                              <div className="relative h-20 w-14 shrink-0 overflow-hidden rounded-lg border border-white/10 bg-[#0D1017]">
-                                {lead && (
-                                  <GameArtwork
-                                    gameId={lead.id}
-                                    title={lead.canonical_title}
-                                    providerId={lead.primary_provider_id}
-                                    hasArtwork={Boolean(lead.cover_cache_path)}
-                                    artworkPath={lead.cover_cache_path}
-                                    kind="cover"
-                                    fit="contain"
-                                  />
-                                )}
-                              </div>
-                              <div className="min-w-0 flex-1">
-                                <p className="truncate text-sm font-bold text-white">
-                                  {shelf.name}
-                                </p>
-                                <p className="mt-0.5 text-xs text-[#94A0B8]">
-                                  {shelf.games_count} jogos ·{' '}
-                                  {formatPlaytime(shelf.total_playtime_seconds)}
-                                </p>
-                                {shelf.sub_series.length > 0 && (
-                                  <p className="mt-1 truncate text-[10px] text-[#7AA2FF]">
-                                    {shelf.sub_series.map((s) => s.name).join(' · ')}
-                                  </p>
-                                )}
-                              </div>
-                            </div>
-                          </button>
+                          />
                         );
                       })
                     : activeHomeRow.games.map((game, idx) => {
                         const focused = idx === safeHomeColIdx;
                         return (
-                          <button
+                          <ConsoleGamePosterCard
                             key={game.id}
-                            ref={(el) => {
+                            game={game}
+                            focused={focused}
+                            compact
+                            buttonRef={(el) => {
                               itemRefs.current[`home:${safeHomeRowIdx}:${idx}`] = el;
                             }}
-                            type="button"
-                            onClick={() => {
+                            onSelect={() => {
                               if (focused) {
                                 if (game.is_installed) launchMutation.mutate(game.id);
                                 else setDetailGameId(game.id);
@@ -997,37 +966,7 @@ export function ConsoleModePage() {
                                 setHomeColIdx(idx);
                               }
                             }}
-                            className={`relative w-36 shrink-0 overflow-hidden rounded-xl border text-left transition-all ${
-                              focused
-                                ? '-translate-y-1.5 scale-[1.04] border-[#4C82FF] bg-[#181E2B] ring-2 ring-[#4C82FF] shadow-xl'
-                                : 'border-[#232B3D] bg-[#11151E] opacity-75 hover:opacity-100'
-                            }`}
-                          >
-                            <div className="relative aspect-[2/3] w-full overflow-hidden bg-[#0D1017]">
-                              <GameArtwork
-                                gameId={game.id}
-                                title={game.canonical_title}
-                                providerId={game.primary_provider_id}
-                                hasArtwork={Boolean(game.cover_cache_path)}
-                                artworkPath={game.cover_cache_path}
-                                kind="cover"
-                                fit="contain"
-                              />
-                              {game.release_year && (
-                                <span className="absolute right-1.5 top-1.5 rounded bg-black/80 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-white">
-                                  {game.release_year}
-                                </span>
-                              )}
-                            </div>
-                            <div className="p-2">
-                              <p className="truncate text-xs font-bold text-[#EEF2FA]">
-                                {game.canonical_title}
-                              </p>
-                              <p className="truncate text-[10px] text-[#94A0B8]">
-                                {providerDisplayName(game.primary_provider_id)}
-                              </p>
-                            </div>
-                          </button>
+                          />
                         );
                       })}
                 </div>
@@ -1066,17 +1005,18 @@ export function ConsoleModePage() {
               </span>
             </div>
 
-            <div className="grid flex-1 grid-cols-2 gap-4 overflow-y-auto pb-8 pt-2 sm:grid-cols-3 md:grid-cols-5">
+            <div className="-mx-2 grid flex-1 grid-cols-2 gap-5 overflow-y-auto px-2 pb-10 pt-4 sm:grid-cols-3 md:grid-cols-5">
               {libraryGames.map((game, idx) => {
                 const focused = idx === safeGridIdx;
                 return (
-                  <button
+                  <ConsoleGamePosterCard
                     key={game.id}
-                    ref={(el) => {
+                    game={game}
+                    focused={focused}
+                    buttonRef={(el) => {
                       itemRefs.current[`library:${idx}`] = el;
                     }}
-                    type="button"
-                    onClick={() => {
+                    onSelect={() => {
                       if (focused) {
                         if (game.is_installed) launchMutation.mutate(game.id);
                         else setDetailGameId(game.id);
@@ -1084,42 +1024,7 @@ export function ConsoleModePage() {
                         setGridIdx(idx);
                       }
                     }}
-                    className={`flex flex-col overflow-hidden rounded-xl border text-left transition-all ${
-                      focused
-                        ? 'scale-[1.03] border-[#4C82FF] bg-[#181E2B] ring-2 ring-[#4C82FF] shadow-xl'
-                        : 'border-[#232B3D] bg-[#11151E] opacity-85 hover:opacity-100'
-                    }`}
-                  >
-                    <div className="relative aspect-[2/3] w-full overflow-hidden bg-[#0D1017]">
-                      <GameArtwork
-                        gameId={game.id}
-                        title={game.canonical_title}
-                        providerId={game.primary_provider_id}
-                        hasArtwork={Boolean(game.cover_cache_path)}
-                        artworkPath={game.cover_cache_path}
-                        kind="cover"
-                        fit="contain"
-                      />
-                      {game.is_installed && (
-                        <span className="absolute bottom-2 left-2 rounded bg-[#10241A]/90 px-1.5 py-0.5 text-[10px] font-bold text-[#2FD187]">
-                          Instalado
-                        </span>
-                      )}
-                    </div>
-                    <div className="p-2.5">
-                      <p className="truncate text-xs font-bold text-white">
-                        {game.canonical_title}
-                      </p>
-                      <p className="mt-0.5 flex items-center justify-between text-[10px] text-[#94A0B8]">
-                        <span>{providerDisplayName(game.primary_provider_id)}</span>
-                        {game.total_playtime_seconds > 0 && (
-                          <span className="tabular-nums">
-                            {formatPlaytime(game.total_playtime_seconds)}
-                          </span>
-                        )}
-                      </p>
-                    </div>
-                  </button>
+                  />
                 );
               })}
             </div>
@@ -1152,7 +1057,7 @@ export function ConsoleModePage() {
               </div>
             )}
 
-            <div className="grid flex-1 grid-cols-2 gap-4 overflow-y-auto pb-8 pt-2 sm:grid-cols-3 md:grid-cols-5">
+            <div className="-mx-2 grid flex-1 grid-cols-2 gap-5 overflow-y-auto px-2 pb-10 pt-4 sm:grid-cols-3 md:grid-cols-5">
               {achGames.map((g, idx) => {
                 const focused = idx === safeGridIdx;
                 const pct =
@@ -1165,23 +1070,37 @@ export function ConsoleModePage() {
                     }}
                     type="button"
                     onClick={() => setDetailGameId(g.game_id)}
-                    className={`flex flex-col justify-between rounded-xl border p-4 text-left transition-all ${
+                    className={`flex flex-col justify-between overflow-hidden rounded-2xl border p-4 text-left transition-all duration-200 ${
                       focused
-                        ? 'scale-[1.03] border-[#F5B749] bg-[#1E1A12] ring-2 ring-[#F5B749] shadow-xl'
-                        : 'border-[#232B3D] bg-[#11151E] opacity-85'
+                        ? '-translate-y-1.5 scale-[1.04] border-[#F5B749] bg-gradient-to-b from-[#231D12] to-[#13151E] ring-2 ring-[#F5B749]/85 shadow-[0_12px_36px_rgba(245,183,73,0.3)] z-10'
+                        : 'border-[#232B3D] bg-[#11151E] opacity-85 hover:opacity-100'
                     }`}
                   >
                     <div>
-                      <p className="line-clamp-2 text-xs font-bold text-white">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-[#F5B749]/35 bg-[#F5B749]/15 text-[#F5B749]">
+                          <Trophy className="h-4 w-4" />
+                        </span>
+                        <span
+                          className={`rounded-md px-2 py-0.5 text-xs font-extrabold tabular-nums ${
+                            pct >= 100
+                              ? 'bg-[#2FD187]/20 text-[#2FD187]'
+                              : 'bg-[#F5B749]/15 text-[#FDE68A]'
+                          }`}
+                        >
+                          {pct}%
+                        </span>
+                      </div>
+                      <p className="mt-3 line-clamp-2 text-xs font-bold leading-snug text-white">
                         {g.canonical_title}
                       </p>
-                      <p className="mt-1 text-[11px] font-semibold tabular-nums text-[#F5B749]">
-                        {g.unlocked_count}/{g.total_count} ({pct}%)
+                      <p className="mt-1 text-[11px] font-semibold tabular-nums text-[#94A0B8]">
+                        {g.unlocked_count} de {g.total_count} conquistas
                       </p>
                     </div>
                     <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-[#1C2436]">
                       <div
-                        className={`h-full rounded-full ${pct >= 100 ? 'bg-[#2FD187]' : 'bg-[#F5B749]'}`}
+                        className={`h-full rounded-full ${pct >= 100 ? 'bg-[#2FD187]' : 'bg-gradient-to-r from-[#F5B749] to-[#FDE68A]'}`}
                         style={{ width: `${pct}%` }}
                       />
                     </div>
@@ -1228,44 +1147,43 @@ export function ConsoleModePage() {
             <h2 className="mb-2 text-sm font-bold text-white">
               Hall da Fama — Top 10 Mais Jogados (A para Detalhes)
             </h2>
-            <div className="grid flex-1 grid-cols-2 gap-4 overflow-y-auto pb-8 pt-2 sm:grid-cols-3 md:grid-cols-5">
+            <div className="-mx-2 grid flex-1 grid-cols-2 gap-5 overflow-y-auto px-2 pb-10 pt-4 sm:grid-cols-3 md:grid-cols-5">
               {hallGames.map((g, idx) => {
                 const focused = idx === safeGridIdx;
+                const syntheticCard: GameCardSummary = {
+                  id: g.game_id,
+                  canonical_title: g.canonical_title,
+                  sort_title: g.canonical_title.toLowerCase(),
+                  game_kind: 'launcher_dependent',
+                  backlog_status: 'playing',
+                  is_favorite: false,
+                  is_pinned: false,
+                  is_hidden: false,
+                  primary_provider_id: g.primary_provider_id,
+                  provider_ids: g.primary_provider_id ? [g.primary_provider_id] : [],
+                  is_installed: false,
+                  install_state: 'uninstalled',
+                  size_bytes: null,
+                  volume_root: null,
+                  cover_cache_path: g.cover_cache_path,
+                  banner_cache_path: null,
+                  logo_cache_path: null,
+                  icon_cache_path: null,
+                  total_playtime_seconds: g.total_playtime_seconds,
+                  last_played_at: null,
+                };
                 return (
-                  <button
+                  <ConsoleGamePosterCard
                     key={g.game_id}
-                    ref={(el) => {
+                    game={syntheticCard}
+                    focused={focused}
+                    rankBadge={idx + 1}
+                    accentColor={idx < 3 ? 'gold' : 'blue'}
+                    buttonRef={(el) => {
                       itemRefs.current[`statistics:${idx}`] = el;
                     }}
-                    type="button"
-                    onClick={() => setDetailGameId(g.game_id)}
-                    className={`flex flex-col overflow-hidden rounded-xl border text-left transition-all ${
-                      focused
-                        ? 'scale-[1.03] border-[#4C82FF] bg-[#181E2B] ring-2 ring-[#4C82FF] shadow-xl'
-                        : 'border-[#232B3D] bg-[#11151E] opacity-85'
-                    }`}
-                  >
-                    <div className="relative aspect-[2/3] w-full overflow-hidden bg-[#0D1017]">
-                      <GameArtwork
-                        gameId={g.game_id}
-                        title={g.canonical_title}
-                        providerId={g.primary_provider_id}
-                        hasArtwork={Boolean(g.cover_cache_path)}
-                        artworkPath={g.cover_cache_path}
-                        kind="cover"
-                        fit="contain"
-                      />
-                      <span className="absolute left-2 top-2 rounded bg-black/80 px-2 py-0.5 text-xs font-extrabold text-[#F5B749]">
-                        #{idx + 1}
-                      </span>
-                    </div>
-                    <div className="p-2.5">
-                      <p className="truncate text-xs font-bold text-white">{g.canonical_title}</p>
-                      <p className="mt-0.5 text-[11px] font-semibold tabular-nums text-[#7AA2FF]">
-                        {formatPlaytime(g.total_playtime_seconds)}
-                      </p>
-                    </div>
-                  </button>
+                    onSelect={() => setDetailGameId(g.game_id)}
+                  />
                 );
               })}
             </div>
@@ -1385,49 +1303,23 @@ export function ConsoleModePage() {
               </span>
             </div>
 
-            <div className="grid flex-1 grid-cols-2 gap-4 overflow-y-auto pb-8 pt-2 sm:grid-cols-3 md:grid-cols-5">
+            <div className="-mx-2 grid flex-1 grid-cols-2 gap-5 overflow-y-auto px-2 pb-10 pt-4 sm:grid-cols-3 md:grid-cols-5">
               {retroGames.map((game, idx) => {
                 const focused = idx === safeGridIdx;
                 return (
-                  <button
+                  <ConsoleGamePosterCard
                     key={game.id}
-                    ref={(el) => {
+                    game={game}
+                    focused={focused}
+                    accentColor="emerald"
+                    buttonRef={(el) => {
                       itemRefs.current[`retro:${idx}`] = el;
                     }}
-                    type="button"
-                    onClick={() => {
+                    onSelect={() => {
                       if (focused) launchMutation.mutate(game.id);
                       else setGridIdx(idx);
                     }}
-                    className={`flex flex-col overflow-hidden rounded-xl border text-left transition-all ${
-                      focused
-                        ? 'scale-[1.03] border-[#2FD187] bg-[#15241D] ring-2 ring-[#2FD187] shadow-xl'
-                        : 'border-[#232B3D] bg-[#11151E] opacity-85'
-                    }`}
-                  >
-                    <div className="relative aspect-[2/3] w-full overflow-hidden bg-[#0D1017]">
-                      <GameArtwork
-                        gameId={game.id}
-                        title={game.canonical_title}
-                        providerId={game.primary_provider_id}
-                        hasArtwork={Boolean(game.cover_cache_path)}
-                        artworkPath={game.cover_cache_path}
-                        kind="cover"
-                        fit="contain"
-                      />
-                      <span className="absolute left-2 top-2 rounded bg-black/80 px-1.5 py-0.5 text-[10px] font-bold text-[#7BE9B5]">
-                        {game.system_name ?? providerDisplayName(game.primary_provider_id)}
-                      </span>
-                    </div>
-                    <div className="p-2.5">
-                      <p className="truncate text-xs font-bold text-white">
-                        {game.canonical_title}
-                      </p>
-                      <p className="mt-0.5 truncate text-[10px] text-[#94A0B8]">
-                        {game.emulator_name ?? providerDisplayName(game.primary_provider_id)}
-                      </p>
-                    </div>
-                  </button>
+                  />
                 );
               })}
             </div>
