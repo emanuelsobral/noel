@@ -371,6 +371,18 @@ impl NexusDatabase {
                     .execute(&mut *tx)
                     .await?;
 
+                    // Always prefer Steam as the primary version when a Steam entry is grouped
+                    // with another store's game.
+                    if item.provider_id == "steam" {
+                        sqlx::query(
+                            "UPDATE games SET preferred_provider_id = 'steam', updated_at = ?1 WHERE id = ?2",
+                        )
+                        .bind(&now)
+                        .bind(&g_id_str)
+                        .execute(&mut *tx)
+                        .await?;
+                    }
+
                     (matched_id, pg_id)
                 }
                 maybe_ambiguous => {
@@ -1225,6 +1237,23 @@ impl NexusDatabase {
             .bind(&source_str)
             .execute(&mut *tx)
             .await?;
+
+        // When a merged/grouped game includes Steam, prefer Steam as the default version.
+        let has_steam: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM provider_games WHERE game_id = ?1 AND provider_id = 'steam'",
+        )
+        .bind(&target_str)
+        .fetch_one(&mut *tx)
+        .await?;
+        if has_steam > 0 {
+            sqlx::query(
+                "UPDATE games SET preferred_provider_id = 'steam', updated_at = ?1 WHERE id = ?2",
+            )
+            .bind(&now)
+            .bind(&target_str)
+            .execute(&mut *tx)
+            .await?;
+        }
 
         Self::recalculate_game_playtime_tx(&mut tx, &target_str, &now).await?;
         Self::refresh_fts_tx(&mut tx, &target_str).await?;
@@ -2153,7 +2182,7 @@ impl NexusDatabase {
     fn map_card_row(row: &sqlx::sqlite::SqliteRow) -> Result<GameCardSummary, DatabaseError> {
         let id_str: String = row.try_get("id")?;
         let provider_csv: Option<String> = row.try_get("provider_ids_csv")?;
-        let provider_ids: Vec<String> = provider_csv
+        let mut provider_ids: Vec<String> = provider_csv
             .map(|s| {
                 s.split(',')
                     .filter(|p| !p.is_empty())
@@ -2161,6 +2190,11 @@ impl NexusDatabase {
                     .collect()
             })
             .unwrap_or_default();
+        provider_ids.sort_by(|a, b| {
+            let ra = if a == "steam" { 0 } else { 1 };
+            let rb = if b == "steam" { 0 } else { 1 };
+            ra.cmp(&rb).then_with(|| a.cmp(b))
+        });
         let preferred_provider_id: Option<String> = row.try_get("preferred_provider_id")?;
         let primary_provider_id = preferred_provider_id.or_else(|| provider_ids.first().cloned());
         let install_rank: i64 = row.try_get("install_rank")?;
@@ -2500,7 +2534,7 @@ impl NexusDatabase {
                 (SELECT MAX(ps.playtime_seconds) FROM playtime_snapshots ps WHERE ps.provider_game_id = pg.id) AS official_playtime_seconds
             FROM provider_games pg
             WHERE pg.game_id = ?1
-            ORDER BY pg.provider_id ASC
+            ORDER BY CASE WHEN pg.provider_id = 'steam' THEN 0 ELSE 1 END, pg.provider_id ASC
             "#,
         )
         .bind(&id_str)
@@ -2546,7 +2580,7 @@ impl NexusDatabase {
             FROM installations i
             JOIN provider_games pg ON pg.id = i.provider_game_id
             WHERE pg.game_id = ?1
-            ORDER BY i.install_state ASC, i.install_path ASC
+            ORDER BY i.install_state ASC, CASE WHEN pg.provider_id = 'steam' THEN 0 ELSE 1 END, i.install_path ASC
             "#,
         )
         .bind(&id_str)
