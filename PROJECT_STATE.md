@@ -9,7 +9,7 @@
 - [x] **Temas e Paletas de Cor (`themes.ts` + `index.css` + `uiStore.ts` + `SettingsPage.tsx`):** 5 temas escuros selecionáveis ao vivo (*Obsidian Blue*, *Steam Slate*, *Midnight Emerald*, *Crimson Forge*, *OLED Pure Black*) com aplicação instantânea via CSS variables e persistência em `user_preferences` (`theme_palette`) + `localStorage`.
 - [x] **Bandeja do Windows (System Tray) & Modo Leve (`src-tauri/src/lib.rs` + `SettingsPage.tsx`):** ícone nativo na bandeja do Windows (`tauri/tray-icon`) com menu (*Abrir NEXUS*, *Modo Console*, *Sair do NEXUS*), restauração por clique esquerdo e toggles configuráveis para minimizar para a bandeja ao fechar (`minimize_to_tray_on_close`) ou ao iniciar um jogo (`minimize_to_tray_on_launch`).
 - [x] **NEXUS Replay / Wrapped (`/replay`, `ReplayPage.tsx`):** retrospectiva visual em 5 slides (com navegação `←`/`→` e modo pôster completo) 100% alimentada pelos dados reais do SQLite (Arquétipo Gamer, MVP #1 com capa `2:3` sem cortes, Top 5, Sagas dominantes, DNA de Gêneros, Ecossistema de Plataformas e Cartão Replay).
-- [x] **Console Mode / Big Picture (`/console`, `ConsoleModePage.tsx`):** interface tela cheia 10-foot com suporte nativo a controles Xbox/XInput e DualSense (Gamepad API) + teclado, backdrop dinâmico em ambient blur, relógio, carrosséis focáveis e lançamento direto.
+- [x] **Console Mode / Big Picture (`/console`, `ConsoleModePage.tsx` + `ConsoleCards.tsx` + `ConsoleGameDetailOverlay.tsx` + `useConsoleGamepad.ts`):** interface tela cheia 10-foot com loop Gamepad ref-backed (1 item por toque, trava de eixo, gatilhos `LT`/`RT` para filtros/sub-abas, `LB`/`RB` para abas), todas as 8 seções do PC adaptadas (Início com indicadores verticais `▲`/`▼` + animação vertical + mosaico de Franquias, Biblioteca em capas `2:3` full-bleed, Conquistas, Estatísticas em 4 sub-abas, Armazenamento com barra segmentada, Wishlist, Emuladores & Recomps e Configurações em 2 colunas com preview ao vivo), overlay de detalhes (`Y`) e sorteador (`Start`).
 - [x] **Franquias e Sagas + Qualidade de Vida:** prateleira universal de Franquias no topo da Home com sub-séries (`Remakes / Remasters`, `Clássicos`, `Emuladores`, `Recomps`, `Série Principal`, `Spin-offs`), catálogo local de anos + edição manual de ano de lançamento em qualquer jogo/ROM/Recomp, filtro configurável de AppIDs legados de Mac (Steam) e prioridade automática para Steam em jogos agrupados.
 
 ### Fases Anteriores (Fases 0–5 — Concluídas)
@@ -49,15 +49,16 @@
 
 ---
 
-## 4. Últimos Resultados de Testes (2026-12-01)
+## 4. Últimos Resultados de Testes (2026-12-02)
 
 - `cargo fmt --all -- --check`: **PASSOU** (0 diffs)
-- `cargo clippy --workspace --exclude nexus-desktop --all-targets -- -D warnings`: **PASSOU** (0 warnings, 0 erros)
-- `cargo test --workspace --exclude nexus-desktop`: **PASSOU** (`86/86` testes unitários, regressão e integração aprovados — incluindo coleções manuais e dinâmicas, tags, sorteador determinístico `SplitMix64`, wishlist local, exportação JSON sem credenciais, backup SQLite `VACUUM INTO`, ROMs multi-disco + M3U, Recomps `.py`/`.bat`/realocação/remoção segura e recomendações Home 4h)
+- `cargo clippy -p nexus-domain -p nexus-database --all-targets -- -D warnings`: **PASSOU** (0 warnings, 0 erros)
+- `cargo test -p nexus-database`: **PASSOU** (`18/18` testes aprovados — incluindo Franquias/Sub-séries universais, Catálogo local de anos, Toggle de AppIDs de Mac da Steam, deduplicação multiplataforma, FTS5, sessões e armazenamento)
+- `cargo check -p nexus-desktop` (incluindo `tauri/tray-icon` e workspace completo): **PASSOU** (0 warnings, 0 erros)
 - `pnpm --filter @nexus/desktop exec tsc --noEmit`: **PASSOU** (0 erros)
-- `pnpm --filter @nexus/desktop exec biome check .`: **PASSOU** (`40` arquivos, 0 erros, 0 warnings)
+- `pnpm --filter @nexus/desktop exec biome check .`: **PASSOU** (`47` arquivos, 0 erros, 0 warnings)
 - `pnpm --filter @nexus/desktop test -- --run` (Vitest): **PASSOU** (`2/2` testes)
-- `pnpm --filter @nexus/desktop build` (Vite + Apache ECharts): **PASSOU** (`dist/` gerado em `12,49 s`)
+- `pnpm --filter @nexus/desktop build` (Vite): **PASSOU** (`dist/` gerado em `5,24 s`)
 
 ---
 
