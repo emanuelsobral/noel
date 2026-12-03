@@ -1,11 +1,13 @@
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
-import { HashRouter, Route, Routes } from 'react-router-dom';
+import { HashRouter, Route, Routes, useNavigate } from 'react-router-dom';
 
 import { AppShell } from './components/AppShell';
 import { isTauriRuntime, nexusApi } from './lib/ipc';
+import { isValidThemePaletteId } from './lib/themes';
 import { AchievementsPage } from './pages/AchievementsPage';
 import { ClassicsPage } from './pages/ClassicsPage';
+import { ConsoleModePage } from './pages/ConsoleModePage';
 import { GameDetailPage } from './pages/GameDetailPage';
 import { GameWavePage } from './pages/GameWavePage';
 import { HomePage } from './pages/HomePage';
@@ -13,6 +15,7 @@ import { HydraPage } from './pages/HydraPage';
 import { IntegrationsPage } from './pages/IntegrationsPage';
 import { LibraryPage } from './pages/LibraryPage';
 import { RecompsPage } from './pages/RecompsPage';
+import { ReplayPage } from './pages/ReplayPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { StatisticsPage } from './pages/StatisticsPage';
 import { StoragePage } from './pages/StoragePage';
@@ -30,6 +33,7 @@ const queryClient = new QueryClient({
 
 function TauriEventBridge() {
   const qc = useQueryClient();
+  const navigate = useNavigate();
   const setDiscoveryProgress = useUiStore((s) => s.setDiscoveryProgress);
   const setDiscovering = useUiStore((s) => s.setDiscovering);
   const setBatchArtworkProgress = useUiStore((s) => s.setBatchArtworkProgress);
@@ -37,12 +41,13 @@ function TauriEventBridge() {
   const setLaunchStatus = useUiStore((s) => s.setLaunchStatus);
   const setActiveSession = useUiStore((s) => s.setActiveSession);
   const setArtworkAnimationMode = useUiStore((s) => s.setArtworkAnimationMode);
+  const setThemePalette = useUiStore((s) => s.setThemePalette);
   const bumpArtworkRevision = useUiStore((s) => s.bumpArtworkRevision);
 
   useEffect(() => {
     if (!isTauriRuntime()) return;
 
-    // Load persisted animation preference from SQLite on boot
+    // Load persisted animation & theme preferences from SQLite on boot
     void nexusApi.getPreference('artwork_animation_mode').then((raw) => {
       if (!raw) return;
       try {
@@ -52,6 +57,20 @@ function TauriEventBridge() {
         }
       } catch {
         // ignore invalid preference JSON
+      }
+    });
+    void nexusApi.getPreference('theme_palette').then((raw) => {
+      if (!raw) return;
+      try {
+        const parsed = JSON.parse(raw);
+        if (isValidThemePaletteId(parsed)) {
+          setThemePalette(parsed);
+        }
+      } catch {
+        const trimmed = raw.trim();
+        if (isValidThemePaletteId(trimmed)) {
+          setThemePalette(trimmed);
+        }
       }
     });
 
@@ -121,6 +140,9 @@ function TauriEventBridge() {
           void qc.invalidateQueries({ queryKey: ['game-achievements'] });
         }
       }),
+      nexusApi.onOpenConsoleMode(() => {
+        navigate('/console');
+      }),
     ]).then((unlisteners) => {
       if (cancelled) {
         for (const u of unlisteners) u();
@@ -135,6 +157,7 @@ function TauriEventBridge() {
     };
   }, [
     qc,
+    navigate,
     setDiscovering,
     setDiscoveryProgress,
     setBatchArtworkProgress,
@@ -142,6 +165,7 @@ function TauriEventBridge() {
     setLaunchStatus,
     setActiveSession,
     setArtworkAnimationMode,
+    setThemePalette,
     bumpArtworkRevision,
   ]);
 
@@ -153,24 +177,33 @@ export function App() {
     <QueryClientProvider client={queryClient}>
       <HashRouter>
         <TauriEventBridge />
-        <AppShell>
-          <Routes>
-            <Route path="/" element={<HomePage />} />
-            <Route path="/library" element={<LibraryPage />} />
-            <Route path="/installed" element={<LibraryPage installedOnly />} />
-            <Route path="/achievements" element={<AchievementsPage />} />
-            <Route path="/statistics" element={<StatisticsPage />} />
-            <Route path="/storage" element={<StoragePage />} />
-            <Route path="/wishlist" element={<WishlistPage />} />
-            <Route path="/recomps" element={<RecompsPage />} />
-            <Route path="/classics" element={<ClassicsPage />} />
-            <Route path="/hydra" element={<HydraPage />} />
-            <Route path="/gamewave" element={<GameWavePage />} />
-            <Route path="/game/:gameId" element={<GameDetailPage />} />
-            <Route path="/integrations" element={<IntegrationsPage />} />
-            <Route path="/settings" element={<SettingsPage />} />
-          </Routes>
-        </AppShell>
+        <Routes>
+          <Route path="/console" element={<ConsoleModePage />} />
+          <Route
+            path="*"
+            element={
+              <AppShell>
+                <Routes>
+                  <Route path="/" element={<HomePage />} />
+                  <Route path="/library" element={<LibraryPage />} />
+                  <Route path="/installed" element={<LibraryPage installedOnly />} />
+                  <Route path="/achievements" element={<AchievementsPage />} />
+                  <Route path="/statistics" element={<StatisticsPage />} />
+                  <Route path="/replay" element={<ReplayPage />} />
+                  <Route path="/storage" element={<StoragePage />} />
+                  <Route path="/wishlist" element={<WishlistPage />} />
+                  <Route path="/recomps" element={<RecompsPage />} />
+                  <Route path="/classics" element={<ClassicsPage />} />
+                  <Route path="/hydra" element={<HydraPage />} />
+                  <Route path="/gamewave" element={<GameWavePage />} />
+                  <Route path="/game/:gameId" element={<GameDetailPage />} />
+                  <Route path="/integrations" element={<IntegrationsPage />} />
+                  <Route path="/settings" element={<SettingsPage />} />
+                </Routes>
+              </AppShell>
+            }
+          />
+        </Routes>
       </HashRouter>
     </QueryClientProvider>
   );

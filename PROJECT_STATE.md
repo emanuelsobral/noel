@@ -1,11 +1,18 @@
 # PROJECT_STATE.md — Estado Vivo do Projeto
 
 **Última atualização:** `2026-12-02`  
-**Fase atual:** **FASE 5 — Organização Avançada & Experiência Steam (CONCLUÍDA!)** + **Redesign Estatísticas/Hall da Fama & Curadoria Real** (**Pronto para Fase 6**)
+**Fase atual:** **FASE 6 — Experiência Premium (CONCLUÍDA!)**
 
 ---
 
-## 1. Objetivos da Fase Atual (Fase 5 — Concluída)
+## 1. Objetivos da Fase Atual (Fase 6 — Concluída)
+- [x] **Temas e Paletas de Cor (`themes.ts` + `index.css` + `uiStore.ts` + `SettingsPage.tsx`):** 5 temas escuros selecionáveis ao vivo (*Obsidian Blue*, *Steam Slate*, *Midnight Emerald*, *Crimson Forge*, *OLED Pure Black*) com aplicação instantânea via CSS variables e persistência em `user_preferences` (`theme_palette`) + `localStorage`.
+- [x] **Bandeja do Windows (System Tray) & Modo Leve (`src-tauri/src/lib.rs` + `SettingsPage.tsx`):** ícone nativo na bandeja do Windows (`tauri/tray-icon`) com menu (*Abrir NEXUS*, *Modo Console*, *Sair do NEXUS*), restauração por clique esquerdo e toggles configuráveis para minimizar para a bandeja ao fechar (`minimize_to_tray_on_close`) ou ao iniciar um jogo (`minimize_to_tray_on_launch`).
+- [x] **NEXUS Replay / Wrapped (`/replay`, `ReplayPage.tsx`):** retrospectiva visual em 5 slides (com navegação `←`/`→` e modo pôster completo) 100% alimentada pelos dados reais do SQLite (Arquétipo Gamer, MVP #1 com capa `2:3` sem cortes, Top 5, Sagas dominantes, DNA de Gêneros, Ecossistema de Plataformas e Cartão Replay).
+- [x] **Console Mode / Big Picture (`/console`, `ConsoleModePage.tsx`):** interface tela cheia 10-foot com suporte nativo a controles Xbox/XInput e DualSense (Gamepad API) + teclado, backdrop dinâmico em ambient blur, relógio, carrosséis focáveis e lançamento direto.
+- [x] **Franquias e Sagas + Qualidade de Vida:** prateleira universal de Franquias no topo da Home com sub-séries (`Remakes / Remasters`, `Clássicos`, `Emuladores`, `Recomps`, `Série Principal`, `Spin-offs`), catálogo local de anos + edição manual de ano de lançamento em qualquer jogo/ROM/Recomp, filtro configurável de AppIDs legados de Mac (Steam) e prioridade automática para Steam em jogos agrupados.
+
+### Fases Anteriores (Fases 0–5 — Concluídas)
 - [x] Criar migration `0007_phase5_collections_tags_wishlist.sql` (`collections`, `collection_games`, `tags`, `game_tags`, `wishlist_items` + índices) e modelos de domínio em `crates/nexus-domain/src/organization.rs` (`DynamicCollectionRules`, `CollectionView`, `TagView`, `WishlistItemView`, `RandomizerInput`/`Result`, `ExportBackupResult`).
 - [x] Implementar **Coleções Manuais e Coleções Dinâmicas** (regras auto-atualizáveis estilo Steam por plataforma, instalado, favoritos, backlog, unidade/disco, gênero, tag, horas jogadas e % conquistas) + **Tags Personalizadas** com cores em `OrganizationService` (`crates/nexus-core/src/organization.rs`) + 17 comandos IPC tipados em Tauri.
 - [x] Implementar **Biblioteca em Modo Split-View (Painel Steam)** (`SteamSplitView.tsx` + `LibraryPage.tsx`): coluna lateral virtualizada com acordeão de coleções e lista compacta navegável por teclado (`↑`/`↓`) + painel direito ao vivo, **Tamanho de capas P/M/G**, toggle rápido **"Pronto para jogar"** e ordenações por **% de Conquistas** e **Recém-adicionados**.
@@ -54,7 +61,7 @@
 
 ---
 
-## 5. Próximas Tarefas (FASE 6 — Experiência Premium · Aguardando Autorização)
-1. **Console Mode (Big Picture / XInput):** navegação completa por controle Xbox/DualSense com foco direcional.
-2. **NEXUS Replay / Wrapped:** retrospectiva anual visual de jogos mais jogados, horas, gêneros e troféus.
-3. **Temas / Paletas de Cor + Game Mode / Bandeja do Windows** (minimização opcional para systray com recursos leves).
+## 5. Próximos Passos Pós-Fase 6 (Opcionais)
+1. **Build Release Windows (`.exe` / instalador NSIS/MSI)** via `pnpm tauri build`.
+2. **Curadoria da Biblioteca Real (Lotes 2 a 7):** revisão opcional dos jogos pausados/zerados com conquistas altas.
+3. **Auditoria de dependências (`cargo-audit`)** e otimização de bundle frontend (code-splitting por rota).

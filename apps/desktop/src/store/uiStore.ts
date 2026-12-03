@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 
+import { applyThemePalette, isValidThemePaletteId, type ThemePaletteId } from '../lib/themes';
 import type {
   AchievementSyncProgressEvent,
   ActiveSessionEvent,
@@ -36,6 +37,20 @@ function readStoredCardSize(): CardSize {
   return 'md';
 }
 
+function readStoredThemePalette(): ThemePaletteId {
+  try {
+    const raw = window.localStorage.getItem('nexus.themePalette');
+    if (isValidThemePaletteId(raw)) {
+      applyThemePalette(raw);
+      return raw;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  applyThemePalette('obsidian');
+  return 'obsidian';
+}
+
 interface UiState {
   sidebarCollapsed: boolean;
   viewMode: LibraryViewMode;
@@ -55,6 +70,7 @@ interface UiState {
   manualModalOpen: boolean;
   editingManualGame: GameDetail | null;
   artworkAnimationMode: ArtworkAnimationMode;
+  themePalette: ThemePaletteId;
   isDiscovering: boolean;
   discoveryMessage: string | null;
   batchArtworkProgress: BatchArtworkProgressEvent | null;
@@ -82,6 +98,7 @@ interface UiState {
   setManualModalOpen: (open: boolean) => void;
   openEditManualGame: (game: GameDetail) => void;
   setArtworkAnimationMode: (mode: ArtworkAnimationMode) => void;
+  setThemePalette: (theme: ThemePaletteId) => void;
   setDiscoveryProgress: (event: DiscoveryProgressEvent | null) => void;
   setDiscovering: (running: boolean) => void;
   setBatchArtworkProgress: (event: BatchArtworkProgressEvent | null) => void;
@@ -110,6 +127,7 @@ export const useUiStore = create<UiState>((set) => ({
   manualModalOpen: false,
   editingManualGame: null,
   artworkAnimationMode: readStoredAnimationMode(),
+  themePalette: readStoredThemePalette(),
   isDiscovering: false,
   discoveryMessage: null,
   batchArtworkProgress: null,
@@ -170,6 +188,15 @@ export const useUiStore = create<UiState>((set) => ({
       // ignore storage errors
     }
     set({ artworkAnimationMode });
+  },
+  setThemePalette: (themePalette) => {
+    applyThemePalette(themePalette);
+    try {
+      window.localStorage.setItem('nexus.themePalette', themePalette);
+    } catch {
+      // ignore storage errors
+    }
+    set({ themePalette });
   },
   setDiscoveryProgress: (event) =>
     set({

@@ -11,6 +11,8 @@ import {
   FolderOpen,
   GitMerge,
   KeyRound,
+  MonitorDown,
+  Palette,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -19,6 +21,7 @@ import { type FormEvent, useEffect, useState } from 'react';
 
 import { formatBytes, providerDisplayName } from '../lib/format';
 import { isTauriRuntime, nexusApi } from '../lib/ipc';
+import { THEME_PALETTES, type ThemePaletteId } from '../lib/themes';
 import { type ArtworkAnimationMode, useUiStore } from '../store/uiStore';
 import type { ExportBackupResult } from '../types/ipc';
 
@@ -26,6 +29,8 @@ export function SettingsPage() {
   const queryClient = useQueryClient();
   const animationMode = useUiStore((s) => s.artworkAnimationMode);
   const setArtworkAnimationMode = useUiStore((s) => s.setArtworkAnimationMode);
+  const themePalette = useUiStore((s) => s.themePalette);
+  const setThemePalette = useUiStore((s) => s.setThemePalette);
   const batchArtworkProgress = useUiStore((s) => s.batchArtworkProgress);
 
   const [apiKeyDraft, setApiKeyDraft] = useState('');
@@ -79,6 +84,38 @@ export function SettingsPage() {
       void queryClient.invalidateQueries({ queryKey: ['statistics'] });
     },
   });
+
+  const trayClosePrefQuery = useQuery({
+    queryKey: ['pref-tray-close'],
+    queryFn: () => nexusApi.getPreference('minimize_to_tray_on_close'),
+  });
+  const trayLaunchPrefQuery = useQuery({
+    queryKey: ['pref-tray-launch'],
+    queryFn: () => nexusApi.getPreference('minimize_to_tray_on_launch'),
+  });
+  const minimizeToTrayOnClose =
+    (trayClosePrefQuery.data ?? 'false').trim().toLowerCase() === 'true';
+  const minimizeToTrayOnLaunch =
+    (trayLaunchPrefQuery.data ?? 'false').trim().toLowerCase() === 'true';
+
+  const toggleTrayPrefMutation = useMutation({
+    mutationFn: ({ key, enabled }: { key: string; enabled: boolean }) =>
+      nexusApi.setPreference(key, enabled ? 'true' : 'false'),
+    onSuccess: (_data, vars) => {
+      void queryClient.invalidateQueries({
+        queryKey: [
+          vars.key === 'minimize_to_tray_on_close' ? 'pref-tray-close' : 'pref-tray-launch',
+        ],
+      });
+    },
+  });
+
+  const handleChangeThemePalette = (id: ThemePaletteId) => {
+    setThemePalette(id);
+    if (isTauriRuntime()) {
+      void nexusApi.setPreference('theme_palette', JSON.stringify(id));
+    }
+  };
 
   useEffect(() => {
     if (steamWebStatusQuery.data?.steam_id && !steamIdDraft) {
@@ -279,6 +316,137 @@ export function SettingsPage() {
       </div>
 
       <div className="mt-6 grid max-w-4xl grid-cols-1 gap-4 md:grid-cols-2">
+        {/* Theme Palettes */}
+        <section className="rounded-xl border border-[#232B3D] bg-[#11151E] p-5 md:col-span-2">
+          <div className="flex items-center gap-2 text-sm font-semibold text-[#EEF2FA]">
+            <Palette className="h-4 w-4 text-[#4C82FF]" />
+            Temas e Paletas de Cor
+          </div>
+          <p className="mt-1 text-xs text-[#94A0B8]">
+            Personalize a aparência do NEXUS Gaming Hub instantaneamente. A paleta escolhida é salva
+            localmente no banco SQLite.
+          </p>
+          <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
+            {THEME_PALETTES.map((t) => {
+              const active = themePalette === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => handleChangeThemePalette(t.id)}
+                  aria-pressed={active}
+                  className={`flex flex-col items-start rounded-xl border p-3 text-left transition ${
+                    active
+                      ? 'border-[#4C82FF] bg-[#181E2B] ring-1 ring-[#4C82FF]/50'
+                      : 'border-[#232B3D] bg-[#0D1017] hover:border-[#3A4868]'
+                  }`}
+                >
+                  <div className="flex w-full items-center justify-between gap-2">
+                    <div className="flex items-center gap-1">
+                      <span
+                        className="h-4 w-4 rounded-full border border-white/15"
+                        style={{ backgroundColor: t.canvas }}
+                      />
+                      <span
+                        className="h-4 w-4 rounded-full border border-white/15"
+                        style={{ backgroundColor: t.surface }}
+                      />
+                      <span
+                        className="h-4 w-4 rounded-full border border-white/25"
+                        style={{ backgroundColor: t.accent }}
+                      />
+                    </div>
+                    {active && <CheckCircle2 className="h-3.5 w-3.5 text-[#2FD187]" />}
+                  </div>
+                  <p className="mt-2.5 text-xs font-semibold text-[#EEF2FA]">{t.name}</p>
+                  <p className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-[#6E7C99]">
+                    {t.description}
+                  </p>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* System Tray & Game Mode */}
+        <section className="rounded-xl border border-[#232B3D] bg-[#11151E] p-5 md:col-span-2">
+          <div className="flex items-center gap-2 text-sm font-semibold text-[#EEF2FA]">
+            <MonitorDown className="h-4 w-4 text-[#4C82FF]" />
+            Bandeja do Windows (System Tray) e Modo Leve
+          </div>
+          <p className="mt-1 text-xs text-[#94A0B8]">
+            Mantenha o NEXUS rodando discretamente na bandeja do Windows para rastrear suas sessões
+            e consumir o mínimo de memória enquanto você joga.
+          </p>
+          <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-[#232B3D] bg-[#0D1017] p-3.5">
+              <div>
+                <p className="text-xs font-semibold text-[#EEF2FA]">
+                  Minimizar para a bandeja ao fechar
+                </p>
+                <p className="mt-0.5 text-[11px] text-[#6E7C99]">
+                  Clicar no X oculta o app na bandeja em vez de encerrar. Use o menu da bandeja para
+                  sair.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={minimizeToTrayOnClose}
+                disabled={toggleTrayPrefMutation.isPending}
+                onClick={() =>
+                  toggleTrayPrefMutation.mutate({
+                    key: 'minimize_to_tray_on_close',
+                    enabled: !minimizeToTrayOnClose,
+                  })
+                }
+                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                  minimizeToTrayOnClose ? 'bg-[#2FD187]' : 'bg-[#2B354C]'
+                }`}
+              >
+                <span
+                  className={`inline-block h-3.5 w-3.5 rounded-full bg-[#090B10] transition-transform ${
+                    minimizeToTrayOnClose ? 'translate-x-4.5' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-[#232B3D] bg-[#0D1017] p-3.5">
+              <div>
+                <p className="text-xs font-semibold text-[#EEF2FA]">
+                  Minimizar para a bandeja ao jogar
+                </p>
+                <p className="mt-0.5 text-[11px] text-[#6E7C99]">
+                  Oculta a janela automaticamente ao iniciar qualquer jogo para foco total e menor
+                  uso de RAM.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={minimizeToTrayOnLaunch}
+                disabled={toggleTrayPrefMutation.isPending}
+                onClick={() =>
+                  toggleTrayPrefMutation.mutate({
+                    key: 'minimize_to_tray_on_launch',
+                    enabled: !minimizeToTrayOnLaunch,
+                  })
+                }
+                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                  minimizeToTrayOnLaunch ? 'bg-[#2FD187]' : 'bg-[#2B354C]'
+                }`}
+              >
+                <span
+                  className={`inline-block h-3.5 w-3.5 rounded-full bg-[#090B10] transition-transform ${
+                    minimizeToTrayOnLaunch ? 'translate-x-4.5' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
+          </div>
+        </section>
+
         {/* Library Platform Filters */}
         <section className="rounded-xl border border-[#232B3D] bg-[#11151E] p-5 md:col-span-2">
           <div className="flex flex-wrap items-start justify-between gap-4">

@@ -1,5 +1,6 @@
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use nexus_core::auth::{LoopbackCallbackServer, generate_pkce_session};
 use nexus_core::events::{DiscoveryProgressEvent, EventSink};
@@ -23,13 +24,32 @@ use nexus_domain::{
 };
 use serde::Serialize;
 use tauri::http::{Response, StatusCode};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 use tracing::{error, info};
 use uuid::Uuid;
 
 struct AppState {
     core: Arc<NexusCore>,
+    minimize_to_tray_on_close: Arc<AtomicBool>,
+    minimize_to_tray_on_launch: Arc<AtomicBool>,
     _log_guard: Option<tracing_appender::non_blocking::WorkerGuard>,
+}
+
+fn parse_bool_pref(raw: Option<&str>) -> bool {
+    matches!(
+        raw.map(str::trim),
+        Some("true") | Some("TRUE") | Some("1") | Some("\"true\"")
+    )
+}
+
+fn show_main_window(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
 }
 
 struct TauriEventSink {
@@ -289,6 +309,7 @@ async fn cancel_discovery(state: State<'_, AppState>) -> Result<(), String> {
 
 #[tauri::command]
 async fn launch_game(
+    app: AppHandle,
     state: State<'_, AppState>,
     game_id: String,
     installation_id: Option<String>,
@@ -298,11 +319,17 @@ async fn launch_game(
         Some(raw) => Some(parse_uuid(&raw)?),
         None => None,
     };
-    state
+    let result = state
         .core
         .launch_game(g_id, inst_id)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    if state.minimize_to_tray_on_launch.load(Ordering::Relaxed)
+        && let Some(win) = app.get_webview_window("main")
+    {
+        let _ = win.hide();
+    }
+    Ok(result)
 }
 
 #[tauri::command]
@@ -395,11 +422,22 @@ async fn set_preference(
     key: String,
     value_json: String,
 ) -> Result<(), String> {
+    let trimmed = key.trim();
     state
         .core
-        .set_preference(key.trim(), &value_json)
+        .set_preference(trimmed, &value_json)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    if trimmed == "minimize_to_tray_on_close" {
+        state
+            .minimize_to_tray_on_close
+            .store(parse_bool_pref(Some(&value_json)), Ordering::Relaxed);
+    } else if trimmed == "minimize_to_tray_on_launch" {
+        state
+            .minimize_to_tray_on_launch
+            .store(parse_bool_pref(Some(&value_json)), Ordering::Relaxed);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -1547,11 +1585,79 @@ pub fn run() {
                 }
             });
 
+            let close_pref = tauri::async_runtime::block_on(
+                core.get_preference("minimize_to_tray_on_close"),
+            )
+            .ok()
+            .flatten();
+            let launch_pref = tauri::async_runtime::block_on(
+                core.get_preference("minimize_to_tray_on_launch"),
+            )
+            .ok()
+            .flatten();
+            let minimize_to_tray_on_close =
+                Arc::new(AtomicBool::new(parse_bool_pref(close_pref.as_deref())));
+            let minimize_to_tray_on_launch =
+                Arc::new(AtomicBool::new(parse_bool_pref(launch_pref.as_deref())));
+
+            // Configure native Windows System Tray icon and menu
+            let open_item = MenuItem::with_id(app, "open", "Abrir NEXUS", true, None::<&str>)?;
+            let console_item = MenuItem::with_id(
+                app,
+                "console",
+                "Modo Console (Big Picture)",
+                true,
+                None::<&str>,
+            )?;
+            let quit_item = MenuItem::with_id(app, "quit", "Sair do NEXUS", true, None::<&str>)?;
+            let tray_menu = Menu::with_items(app, &[&open_item, &console_item, &quit_item])?;
+
+            let mut tray_builder = TrayIconBuilder::with_id("nexus-tray")
+                .tooltip("NEXUS Gaming Hub")
+                .menu(&tray_menu)
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event| match event.id().as_ref() {
+                    "open" => show_main_window(app),
+                    "console" => {
+                        show_main_window(app);
+                        let _ = app.emit("nexus://open-console-mode", ());
+                    }
+                    "quit" => app.exit(0),
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        show_main_window(tray.app_handle());
+                    }
+                });
+            if let Some(icon) = app.default_window_icon().cloned() {
+                tray_builder = tray_builder.icon(icon);
+            }
+            if let Err(err) = tray_builder.build(app) {
+                error!(error = %err, "Falha ao inicializar ícone na bandeja do Windows");
+            }
+
             app.manage(AppState {
                 core,
+                minimize_to_tray_on_close,
+                minimize_to_tray_on_launch,
                 _log_guard: log_guard,
             });
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event
+                && let Some(state) = window.try_state::<AppState>()
+                && state.minimize_to_tray_on_close.load(Ordering::Relaxed)
+            {
+                api.prevent_close();
+                let _ = window.hide();
+            }
         })
         .invoke_handler(tauri::generate_handler![
             get_dashboard_summary,

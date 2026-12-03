@@ -9,6 +9,7 @@ import {
   HardDrive,
   Home,
   Library,
+  MonitorPlay,
   PanelLeftClose,
   PanelLeftOpen,
   Plug,
@@ -17,6 +18,7 @@ import {
   Rocket,
   Search,
   Settings,
+  Sparkles,
   Trophy,
   X,
 } from 'lucide-react';
@@ -37,6 +39,7 @@ const PRIMARY_NAV_ITEMS = [
   { to: '/installed', label: 'Instalados', icon: CheckCircle2 },
   { to: '/achievements', label: 'Conquistas', icon: Trophy },
   { to: '/statistics', label: 'Estatísticas', icon: BarChart3 },
+  { to: '/replay', label: 'NEXUS Replay', icon: Sparkles },
   { to: '/storage', label: 'Armazenamento', icon: HardDrive },
   { to: '/wishlist', label: 'Wishlist', icon: Bookmark },
 ];
@@ -256,6 +259,16 @@ export function AppShell({ children }: AppShellProps) {
                 {discoveryMessage ?? 'Escaneando bibliotecas...'}
               </span>
             )}
+
+            <button
+              type="button"
+              onClick={() => navigate('/console')}
+              title="Abrir Modo Console (Big Picture com suporte a controle)"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#232B3D] bg-[#181E2B] px-3 py-1.5 text-xs font-medium text-[#EEF2FA] hover:border-[#4C82FF]"
+            >
+              <MonitorPlay className="h-3.5 w-3.5 text-[#4C82FF]" />
+              Modo Console
+            </button>
 
             <button
               type="button"

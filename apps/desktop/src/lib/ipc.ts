@@ -520,4 +520,7 @@ export const nexusApi = {
     cb: (event: AchievementSyncProgressEvent) => void,
   ): Promise<UnlistenFn> =>
     listen<AchievementSyncProgressEvent>('nexus://achievement-sync-progress', (e) => cb(e.payload)),
+
+  onOpenConsoleMode: (cb: () => void): Promise<UnlistenFn> =>
+    listen('nexus://open-console-mode', () => cb()),
 };
