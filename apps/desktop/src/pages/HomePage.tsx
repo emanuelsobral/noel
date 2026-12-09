@@ -86,7 +86,10 @@ function HorizontalCarouselRow({
   };
 
   return (
-    <section className="space-y-3">
+    <section
+      className="space-y-3"
+      style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 380px' }}
+    >
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">

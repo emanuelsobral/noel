@@ -36,13 +36,15 @@ export function ConsoleAchievementGallery({
     count: Math.ceil(games.length / columns),
     getScrollElement: () => viewport.current,
     estimateSize: () => 212,
-    overscan: 2,
+    overscan: 1,
   });
+  const rowsRef = useRef(rows);
+  rowsRef.current = rows;
   const row = Math.floor(selected / columns);
   const game = games[selected];
   useLayoutEffect(() => {
-    if (game) rows.scrollToIndex(row, { align: 'auto' });
-  }, [game, row, rows]);
+    if (game) rowsRef.current.scrollToIndex(row, { align: 'auto' });
+  }, [game, row]);
   if (!game) return null;
   const completed = game.unlocked_count === game.total_count;
   const percentage = Math.floor((1000 * game.unlocked_count) / game.total_count) / 10;
@@ -86,8 +88,9 @@ export function ConsoleAchievementGallery({
               key={item.key}
               className="absolute inset-x-0 top-0 grid gap-3 px-2 py-2"
               style={{
-                transform: `translateY(${item.start}px)`,
+                transform: `translate3d(0, ${item.start}px, 0)`,
                 gridTemplateColumns: `repeat(${columns}, minmax(0,1fr))`,
+                contain: 'layout style paint',
               }}
             >
               {games.slice(item.index * columns, (item.index + 1) * columns).map((entry) => {

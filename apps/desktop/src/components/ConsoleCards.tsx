@@ -260,32 +260,35 @@ export const ConsoleFranchiseMosaicCard = memo(function ConsoleFranchiseMosaicCa
 });
 
 /** Home keeps the artwork prominent; detailed metadata remains on the game's page. */
-export const ConsoleHomeGameCard = memo(function ConsoleHomeGameCard({
-  game,
-  focused,
-  onSelect,
-}: Pick<ConsoleGamePosterCardProps, 'game' | 'focused' | 'onSelect'>) {
-  return (
-    <button
-      type="button"
-      aria-label={game.canonical_title}
-      aria-pressed={focused}
-      onClick={onSelect}
-      className={`console-home-game ${focused ? 'is-selected' : ''}`}
-    >
-      <div className="console-home-cover">
-        <GameArtwork
-          gameId={game.id}
-          title={game.canonical_title}
-          providerId={game.primary_provider_id}
-          hasArtwork={Boolean(game.cover_cache_path)}
-          artworkPath={game.cover_cache_path}
-          kind="cover"
-          fit="cover"
-          isHovered={focused}
-        />
-      </div>
-      <p className="mt-3 truncate text-sm font-semibold">{game.canonical_title}</p>
-    </button>
-  );
-});
+export const ConsoleHomeGameCard = memo(
+  function ConsoleHomeGameCard({
+    game,
+    focused,
+    onSelect,
+  }: Pick<ConsoleGamePosterCardProps, 'game' | 'focused' | 'onSelect'>) {
+    return (
+      <button
+        type="button"
+        aria-label={game.canonical_title}
+        aria-pressed={focused}
+        onClick={onSelect}
+        className={`console-home-game ${focused ? 'is-selected' : ''}`}
+      >
+        <div className="console-home-cover">
+          <GameArtwork
+            gameId={game.id}
+            title={game.canonical_title}
+            providerId={game.primary_provider_id}
+            hasArtwork={Boolean(game.cover_cache_path)}
+            artworkPath={game.cover_cache_path}
+            kind="cover"
+            fit="cover"
+            isHovered={focused}
+          />
+        </div>
+        <p className="mt-3 truncate text-sm font-semibold">{game.canonical_title}</p>
+      </button>
+    );
+  },
+  (prev, next) => prev.game === next.game && prev.focused === next.focused,
+);

@@ -54,17 +54,19 @@ export function ConsoleLibraryGrid({
     count: Math.ceil(games.length / columns),
     getScrollElement: () => viewport.current,
     estimateSize: () => height,
-    overscan: 2,
+    overscan: 1,
   });
+  const rowsRef = useRef(rows);
+  rowsRef.current = rows;
   useLayoutEffect(() => {
     onColumns(columns);
-    if (height > 0) rows.measure();
-  }, [columns, height, onColumns, rows]);
+    if (height > 0) rowsRef.current.measure();
+  }, [columns, height, onColumns]);
   const row = Math.floor(selected / columns);
   const selectionKey = games[selected]?.id;
   useLayoutEffect(() => {
-    if (selectionKey && filter && width) rows.scrollToIndex(row, { align: 'auto' });
-  }, [row, rows, width, filter, selectionKey]);
+    if (selectionKey && filter && width) rowsRef.current.scrollToIndex(row, { align: 'auto' });
+  }, [row, width, filter, selectionKey]);
   const game = games[selected];
   return (
     <div className="console-library-layout">
@@ -116,8 +118,9 @@ export function ConsoleLibraryGrid({
               key={item.key}
               className="console-library-row"
               style={{
-                transform: `translateY(${item.start}px)`,
+                transform: `translate3d(0, ${item.start}px, 0)`,
                 gridTemplateColumns: `repeat(${columns}, minmax(0,1fr))`,
+                contain: 'layout style paint',
               }}
             >
               {games.slice(item.index * columns, (item.index + 1) * columns).map((game, col) => {

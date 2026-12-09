@@ -113,14 +113,17 @@ export function GameGrid({
     count: rowCount,
     getScrollElement: () => scrollContainerRef.current,
     estimateSize: () => rowHeight,
-    overscan: 3,
+    overscan: 1,
   });
+
+  const virtualizerRef = useRef(rowVirtualizer);
+  virtualizerRef.current = rowVirtualizer;
 
   useEffect(() => {
     if (rowHeight > 0) {
-      rowVirtualizer.measure();
+      virtualizerRef.current.measure();
     }
-  }, [rowHeight, rowVirtualizer]);
+  }, [rowHeight]);
 
   return (
     <div
@@ -142,7 +145,8 @@ export function GameGrid({
                   left: 0,
                   width: '100%',
                   height: `${LIST_ROW_HEIGHT - 6}px`,
-                  transform: `translateY(${virtualRow.start}px)`,
+                  transform: `translate3d(0, ${virtualRow.start}px, 0)`,
+                  contain: 'layout style paint',
                 }}
                 className="flex items-center justify-between gap-4 rounded-xl border border-subtle-border/70 bg-surface px-4 transition-colors hover:border-accent/60 hover:bg-elevated"
               >
@@ -229,10 +233,11 @@ export function GameGrid({
                 top: 0,
                 left: 0,
                 width: '100%',
-                transform: `translateY(${virtualRow.start}px)`,
+                transform: `translate3d(0, ${virtualRow.start}px, 0)`,
                 display: 'grid',
                 gridTemplateColumns: `repeat(${columnCount}, minmax(0, 1fr))`,
                 gap: `${CARD_GAP}px`,
+                contain: 'layout style paint',
               }}
             >
               {rowGames.map((game) => {
@@ -267,7 +272,7 @@ export function GameGrid({
                     className="group relative flex flex-col"
                     data-testid="game-card"
                   >
-                    <div className="relative aspect-[2/3] w-full overflow-hidden rounded-2xl border border-subtle-border bg-surface shadow-md transition-all duration-200 group-hover:-translate-y-1.5 group-hover:scale-[1.02] group-hover:border-accent group-hover:ring-2 group-hover:ring-accent/45 group-hover:shadow-2xl">
+                    <div className="relative aspect-[2/3] w-full overflow-hidden rounded-2xl border border-subtle-border bg-surface shadow-md transition-transform duration-150 group-hover:-translate-y-1.5 group-hover:scale-[1.02] group-hover:border-accent group-hover:ring-2 group-hover:ring-accent/45">
                       <button
                         type="button"
                         onClick={() => navigate(`/game/${game.id}`)}
