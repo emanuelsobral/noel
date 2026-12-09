@@ -42,7 +42,7 @@ pub struct NexusCore {
     discovery: Arc<DiscoveryEngine>,
     launcher: LaunchEngine,
     artwork: ArtworkService,
-    steam_api: Arc<SteamWebApiService>,
+    pub(crate) steam_api: Arc<SteamWebApiService>,
     auth: AuthService,
     sync_manager: Arc<SyncManager>,
     achievements: Arc<AchievementService>,
@@ -72,6 +72,7 @@ impl NexusCore {
         let spawner: Arc<dyn ProcessSpawner> = Arc::new(WindowsProcessSpawner);
         let launcher = LaunchEngine::new(db.clone(), Arc::clone(&events), spawner);
         let artwork = ArtworkService::new(db.clone(), paths.clone())?;
+        let _ = artwork.purge_cached_icons().await;
         let steam_api = Arc::new(SteamWebApiService::new(db.clone())?);
         let auth = AuthService::new(db.clone())?;
         let sync_manager = Arc::new(SyncManager::new(
@@ -229,6 +230,21 @@ impl NexusCore {
         filter: &LibraryFilter,
     ) -> Result<Vec<GameCardSummary>, CoreError> {
         Ok(self.db.list_games(filter).await?)
+    }
+
+    pub async fn fill_missing_game_description(
+        &self,
+        game_id: Uuid,
+    ) -> Result<GameDetail, CoreError> {
+        crate::descriptions::fill_missing_description(&self.db, game_id).await
+    }
+
+    pub async fn get_game_artwork_path(
+        &self,
+        game_id: Uuid,
+        kind: ArtworkKind,
+    ) -> Result<Option<String>, CoreError> {
+        Ok(self.db.get_game_artwork_path(game_id, kind).await?)
     }
 
     pub async fn get_game_detail(&self, game_id: Uuid) -> Result<GameDetail, CoreError> {
@@ -418,8 +434,16 @@ impl NexusCore {
         self.steam_api.delete_credentials().await
     }
 
+    pub async fn classify_steam_software(&self) -> Result<u64, CoreError> {
+        self.steam_api.classify_software().await
+    }
+
     pub async fn sync_steam_owned_games(&self) -> Result<SteamWebApiSyncSummary, CoreError> {
         self.steam_api.sync_owned_games().await
+    }
+
+    pub async fn fill_library_logos(&self, changed: impl Fn(Uuid)) -> Result<(), CoreError> {
+        self.artwork.fill_library_logos(changed).await
     }
 
     pub fn steamgriddb_status(&self) -> Result<SteamGridDbStatus, CoreError> {

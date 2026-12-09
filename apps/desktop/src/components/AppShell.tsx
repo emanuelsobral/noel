@@ -39,7 +39,7 @@ const PRIMARY_NAV_ITEMS = [
   { to: '/installed', label: 'Instalados', icon: CheckCircle2 },
   { to: '/achievements', label: 'Conquistas', icon: Trophy },
   { to: '/statistics', label: 'Estatísticas', icon: BarChart3 },
-  { to: '/replay', label: 'NEXUS Replay', icon: Sparkles },
+  { to: '/replay', label: 'N.o.e.L Replay', icon: Sparkles },
   { to: '/storage', label: 'Armazenamento', icon: HardDrive },
   { to: '/wishlist', label: 'Wishlist', icon: Bookmark },
 ];
@@ -108,24 +108,24 @@ export function AppShell({ children }: AppShellProps) {
   });
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-[#090B10] text-[#EEF2FA]">
+    <div className="flex h-screen w-screen overflow-hidden bg-canvas text-ink-primary">
       <aside
         aria-label="Navegação principal"
-        className={`flex shrink-0 flex-col border-r border-[#232B3D] bg-[#11151E] transition-[width] duration-150 ${
-          sidebarCollapsed ? 'w-16' : 'w-56'
+        className={`flex shrink-0 flex-col border-r border-subtle-border bg-surface/95 backdrop-blur-xl transition-[width] duration-150 ${
+          sidebarCollapsed ? 'w-16' : 'w-60'
         }`}
       >
-        <div className="flex h-14 items-center justify-between border-b border-[#232B3D] px-3">
+        <div className="flex h-14 items-center justify-between border-b border-subtle-border px-3">
           {!sidebarCollapsed && (
             <div className="flex items-center gap-2.5 pl-1">
-              <div className="flex h-7 w-7 items-center justify-center rounded-md bg-[#4C82FF]/15 text-sm font-bold text-[#4C82FF]">
+              <div className="flex h-7 w-7 items-center justify-center rounded-lg border border-accent/35 bg-accent/15 text-sm font-extrabold text-accent">
                 N
               </div>
               <span
-                className="text-sm font-bold tracking-tight text-[#EEF2FA]"
+                className="text-sm font-extrabold tracking-tight text-ink-primary"
                 style={{ fontFamily: 'var(--font-display)' }}
               >
-                NEXUS
+                N.o.e.L
               </span>
             </div>
           )}
@@ -133,7 +133,7 @@ export function AppShell({ children }: AppShellProps) {
             type="button"
             onClick={toggleSidebar}
             aria-label={sidebarCollapsed ? 'Expandir barra lateral' : 'Recolher barra lateral'}
-            className="rounded-md p-1.5 text-[#94A0B8] hover:bg-[#181E2B] hover:text-[#EEF2FA]"
+            className="rounded-lg p-1.5 text-ink-secondary transition-colors hover:bg-elevated hover:text-ink-primary"
           >
             {sidebarCollapsed ? (
               <PanelLeftOpen className="h-4 w-4" />
@@ -143,7 +143,7 @@ export function AppShell({ children }: AppShellProps) {
           </button>
         </div>
 
-        <nav className="flex-1 space-y-4 overflow-y-auto p-2">
+        <nav className="flex-1 space-y-4 overflow-y-auto p-2.5">
           <div className="space-y-1">
             {PRIMARY_NAV_ITEMS.map(({ to, label, icon: Icon }) => (
               <NavLink
@@ -152,10 +152,10 @@ export function AppShell({ children }: AppShellProps) {
                 end={to === '/'}
                 title={sidebarCollapsed ? label : undefined}
                 className={({ isActive }) =>
-                  `flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+                  `flex items-center gap-3 rounded-xl border px-3 py-2 text-sm font-medium transition-all ${
                     isActive
-                      ? 'bg-[#4C82FF]/15 text-[#EEF2FA]'
-                      : 'text-[#94A0B8] hover:bg-[#181E2B] hover:text-[#EEF2FA]'
+                      ? 'border-accent/35 bg-accent/15 text-ink-primary shadow-sm'
+                      : 'border-transparent text-ink-secondary hover:bg-elevated/80 hover:text-ink-primary'
                   }`
                 }
               >
@@ -165,9 +165,9 @@ export function AppShell({ children }: AppShellProps) {
             ))}
           </div>
 
-          <div className="space-y-1 border-t border-[#232B3D] pt-3">
+          <div className="space-y-1 border-t border-subtle-border pt-3">
             {!sidebarCollapsed && (
-              <div className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[#6E7C99]">
+              <div className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-ink-secondary/70">
                 Especializados
               </div>
             )}
@@ -177,10 +177,10 @@ export function AppShell({ children }: AppShellProps) {
                 to={to}
                 title={sidebarCollapsed ? label : undefined}
                 className={({ isActive }) =>
-                  `flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+                  `flex items-center gap-3 rounded-xl border px-3 py-2 text-sm font-medium transition-all ${
                     isActive
-                      ? 'bg-[#4C82FF]/15 text-[#EEF2FA]'
-                      : 'text-[#94A0B8] hover:bg-[#181E2B] hover:text-[#EEF2FA]'
+                      ? 'border-accent/35 bg-accent/15 text-ink-primary shadow-sm'
+                      : 'border-transparent text-ink-secondary hover:bg-elevated/80 hover:text-ink-primary'
                   }`
                 }
               >
@@ -190,17 +190,17 @@ export function AppShell({ children }: AppShellProps) {
             ))}
           </div>
 
-          <div className="space-y-1 border-t border-[#232B3D] pt-3">
+          <div className="space-y-1 border-t border-subtle-border pt-3">
             {SYSTEM_NAV_ITEMS.map(({ to, label, icon: Icon }) => (
               <NavLink
                 key={to}
                 to={to}
                 title={sidebarCollapsed ? label : undefined}
                 className={({ isActive }) =>
-                  `flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+                  `flex items-center gap-3 rounded-xl border px-3 py-2 text-sm font-medium transition-all ${
                     isActive
-                      ? 'bg-[#4C82FF]/15 text-[#EEF2FA]'
-                      : 'text-[#94A0B8] hover:bg-[#181E2B] hover:text-[#EEF2FA]'
+                      ? 'border-accent/35 bg-accent/15 text-ink-primary shadow-sm'
+                      : 'border-transparent text-ink-secondary hover:bg-elevated/80 hover:text-ink-primary'
                   }`
                 }
               >
@@ -212,16 +212,19 @@ export function AppShell({ children }: AppShellProps) {
         </nav>
 
         {!sidebarCollapsed && (
-          <div className="border-t border-[#232B3D] p-3 text-[11px] text-[#6E7C99]">
-            NEXUS Gaming Hub · Fase 4
+          <div className="border-t border-subtle-border p-3 text-[11px] leading-tight text-ink-secondary/75">
+            <span className="font-semibold text-ink-primary">N.o.e.L</span>
+            <span className="mt-0.5 block text-[10px]">
+              Núcleo Organizado de Entretenimento Local
+            </span>
           </div>
         )}
       </aside>
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-[#232B3D] bg-[#11151E]/95 px-5">
+        <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-subtle-border bg-surface/85 px-5 backdrop-blur-xl">
           <search className="relative flex max-w-md flex-1 items-center">
-            <Search className="pointer-events-none absolute left-3 h-4 w-4 text-[#6E7C99]" />
+            <Search className="pointer-events-none absolute left-3 h-4 w-4 text-ink-secondary/70" />
             <input
               ref={searchInputRef}
               type="search"
@@ -234,7 +237,7 @@ export function AppShell({ children }: AppShellProps) {
               }}
               placeholder="Buscar na biblioteca... (Ctrl+K)"
               aria-label="Buscar jogos na biblioteca"
-              className="w-full rounded-lg border border-[#232B3D] bg-[#090B10] py-1.5 pl-9 pr-3 text-sm text-[#EEF2FA] placeholder:text-[#5B6780] focus:border-[#4C82FF] focus:outline-none"
+              className="w-full rounded-xl border border-subtle-border bg-canvas/90 py-1.5 pl-9 pr-3 text-sm text-ink-primary placeholder:text-ink-secondary/60 transition-colors focus:border-accent focus:outline-none"
             />
           </search>
 
@@ -242,9 +245,9 @@ export function AppShell({ children }: AppShellProps) {
             {activeSession?.active && (
               <Link
                 to={`/game/${activeSession.game_id}`}
-                className="hidden items-center gap-2 rounded-lg border border-[#2FD187]/40 bg-[#10261D] px-2.5 py-1 text-xs font-medium text-[#2FD187] hover:border-[#2FD187] md:inline-flex"
+                className="hidden items-center gap-2 rounded-xl border border-emerald-400/40 bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-300 hover:border-emerald-400 md:inline-flex"
               >
-                <span className="h-2 w-2 animate-pulse rounded-full bg-[#2FD187]" />
+                <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-400" />
                 <span className="max-w-[180px] truncate">Jogando: {activeSession.game_title}</span>
               </Link>
             )}
@@ -253,9 +256,9 @@ export function AppShell({ children }: AppShellProps) {
               <span
                 role="status"
                 aria-live="polite"
-                className="hidden items-center gap-2 text-xs text-[#94A0B8] lg:inline-flex"
+                className="hidden items-center gap-2 text-xs text-ink-secondary lg:inline-flex"
               >
-                <span className="h-2 w-2 animate-pulse rounded-full bg-[#4C82FF]" />
+                <span className="h-2 w-2 animate-pulse rounded-full bg-accent" />
                 {discoveryMessage ?? 'Escaneando bibliotecas...'}
               </span>
             )}
@@ -264,16 +267,16 @@ export function AppShell({ children }: AppShellProps) {
               type="button"
               onClick={() => navigate('/console')}
               title="Abrir Modo Console (Big Picture com suporte a controle)"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#232B3D] bg-[#181E2B] px-3 py-1.5 text-xs font-medium text-[#EEF2FA] hover:border-[#4C82FF]"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-subtle-border bg-elevated px-3 py-1.5 text-xs font-semibold text-ink-primary transition-colors hover:border-accent"
             >
-              <MonitorPlay className="h-3.5 w-3.5 text-[#4C82FF]" />
+              <MonitorPlay className="h-3.5 w-3.5 text-accent" />
               Modo Console
             </button>
 
             <button
               type="button"
               onClick={() => setManualModalOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#232B3D] bg-[#181E2B] px-3 py-1.5 text-xs font-medium text-[#EEF2FA] hover:border-[#3A4868]"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-subtle-border bg-elevated px-3 py-1.5 text-xs font-medium text-ink-primary transition-colors hover:border-accent/60"
             >
               <Plus className="h-3.5 w-3.5" />
               Adicionar jogo
@@ -283,7 +286,7 @@ export function AppShell({ children }: AppShellProps) {
               type="button"
               disabled={isDiscovering || rescanMutation.isPending}
               onClick={() => rescanMutation.mutate()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#4C82FF] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-3.5 py-1.5 text-xs font-bold text-canvas transition-opacity hover:opacity-90 disabled:opacity-50"
             >
               <RefreshCw
                 className={`h-3.5 w-3.5 ${
@@ -299,10 +302,10 @@ export function AppShell({ children }: AppShellProps) {
           <div
             role="status"
             aria-live="polite"
-            className="flex items-center justify-between border-b border-[#232B3D] bg-[#131C30] px-5 py-2 text-xs text-[#CFE0FF]"
+            className="flex items-center justify-between border-b border-subtle-border bg-elevated/90 px-5 py-2 text-xs text-ink-primary"
           >
             <div className="flex items-center gap-3">
-              <span className="h-2 w-2 animate-pulse rounded-full bg-[#4C82FF]" />
+              <span className="h-2 w-2 animate-pulse rounded-full bg-accent" />
               <span>
                 Buscando artes faltantes ({batchArtworkProgress.processed}/
                 {batchArtworkProgress.total})
@@ -316,7 +319,7 @@ export function AppShell({ children }: AppShellProps) {
             <button
               type="button"
               onClick={() => void nexusApi.cancelBatchArtwork()}
-              className="inline-flex items-center gap-1 rounded border border-[#232B3D] bg-[#090B10]/60 px-2.5 py-1 text-[11px] text-[#EEF2FA] hover:border-[#F05D6C]"
+              className="inline-flex items-center gap-1 rounded-lg border border-subtle-border bg-canvas/70 px-2.5 py-1 text-[11px] text-ink-primary hover:border-status-danger"
             >
               <X className="h-3 w-3" />
               Cancelar
@@ -328,10 +331,10 @@ export function AppShell({ children }: AppShellProps) {
           <div
             role="status"
             aria-live="polite"
-            className="flex items-center justify-between border-b border-[#232B3D] bg-[#141A2E] px-5 py-2 text-xs text-[#CFE0FF]"
+            className="flex items-center justify-between border-b border-subtle-border bg-elevated/90 px-5 py-2 text-xs text-ink-primary"
           >
             <div className="flex items-center gap-3">
-              <span className="h-2 w-2 animate-pulse rounded-full bg-[#F5B749]" />
+              <span className="h-2 w-2 animate-pulse rounded-full bg-amber-400" />
               <span>
                 Sincronizando conquistas Steam ({achievementSyncProgress.processed}/
                 {achievementSyncProgress.total})
@@ -346,7 +349,7 @@ export function AppShell({ children }: AppShellProps) {
             <button
               type="button"
               onClick={() => void nexusApi.cancelAchievementSync()}
-              className="inline-flex items-center gap-1 rounded border border-[#232B3D] bg-[#090B10]/60 px-2.5 py-1 text-[11px] text-[#EEF2FA] hover:border-[#F05D6C]"
+              className="inline-flex items-center gap-1 rounded-lg border border-subtle-border bg-canvas/70 px-2.5 py-1 text-[11px] text-ink-primary hover:border-status-danger"
             >
               <X className="h-3 w-3" />
               Cancelar
@@ -358,13 +361,13 @@ export function AppShell({ children }: AppShellProps) {
           <div
             role="status"
             aria-live="polite"
-            className="flex items-center justify-between border-b border-[#232B3D] bg-[#141B2B] px-5 py-2 text-xs text-[#CFE0FF]"
+            className="flex items-center justify-between border-b border-subtle-border bg-elevated/90 px-5 py-2 text-xs text-ink-primary"
           >
             <span>{lastLaunchStatus.message}</span>
             <button
               type="button"
               onClick={() => setLaunchStatus(null)}
-              className="text-[#94A0B8] hover:text-[#EEF2FA]"
+              className="text-ink-secondary hover:text-ink-primary"
             >
               Fechar
             </button>

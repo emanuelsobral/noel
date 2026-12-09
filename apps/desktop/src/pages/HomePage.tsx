@@ -5,7 +5,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
-  Disc3,
   Flame,
   HardDrive,
   Library,
@@ -17,6 +16,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
+import { ConsoleFranchiseMosaicCard, ConsoleGamePosterCard } from '../components/ConsoleCards';
 import { FranchiseShelfSection } from '../components/FranchiseShelfSection';
 import { GameArtwork } from '../components/GameArtwork';
 import {
@@ -27,7 +27,7 @@ import {
 } from '../lib/format';
 import { nexusApi } from '../lib/ipc';
 import { useUiStore } from '../store/uiStore';
-import type { GameCardSummary } from '../types/ipc';
+import type { FranchiseShelf, GameCardSummary } from '../types/ipc';
 
 interface CarouselRowProps {
   title: string;
@@ -91,18 +91,18 @@ function HorizontalCarouselRow({
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <h2
-              className="text-lg font-bold tracking-tight text-[#EEF2FA]"
+              className="text-lg font-bold tracking-tight text-ink-primary"
               style={{ fontFamily: 'var(--font-display)' }}
             >
               {title}
             </h2>
             {badge && (
-              <span className="rounded-full border border-[#4C82FF]/35 bg-[#4C82FF]/12 px-2.5 py-0.5 text-[10px] font-semibold text-[#CFE0FF]">
+              <span className="rounded-full border border-accent/35 bg-accent/15 px-2.5 py-0.5 text-[10px] font-semibold text-ink-primary">
                 {badge}
               </span>
             )}
           </div>
-          {subtitle && <p className="mt-0.5 text-xs text-[#94A0B8]">{subtitle}</p>}
+          {subtitle && <p className="mt-0.5 text-xs text-ink-secondary">{subtitle}</p>}
         </div>
 
         <div className="flex items-center gap-2">
@@ -110,7 +110,7 @@ function HorizontalCarouselRow({
             <button
               type="button"
               onClick={onSeeAll}
-              className="inline-flex items-center gap-1 text-xs font-medium text-[#94A0B8] transition-colors hover:text-[#4C82FF]"
+              className="inline-flex items-center gap-1 text-xs font-medium text-ink-secondary transition-colors hover:text-accent"
             >
               Ver todos
               <ArrowRight className="h-3.5 w-3.5" />
@@ -125,7 +125,7 @@ function HorizontalCarouselRow({
             type="button"
             aria-label={`Rolar "${title}" para a esquerda`}
             onClick={() => scrollByPage(-1)}
-            className="absolute -left-3 top-1/2 z-20 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-[#232B3D] bg-[#090B10]/90 text-[#EEF2FA] shadow-xl backdrop-blur-sm transition-all hover:scale-105 hover:border-[#4C82FF] hover:bg-[#11151E]"
+            className="absolute -left-3 top-1/2 z-20 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-subtle-border bg-canvas/90 text-ink-primary shadow-xl backdrop-blur-md transition-all hover:scale-105 hover:border-accent hover:bg-surface"
           >
             <ChevronLeft className="h-5 w-5" />
           </button>
@@ -136,7 +136,7 @@ function HorizontalCarouselRow({
             type="button"
             aria-label={`Rolar "${title}" para a direita`}
             onClick={() => scrollByPage(1)}
-            className="absolute -right-3 top-1/2 z-20 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-[#232B3D] bg-[#090B10]/90 text-[#EEF2FA] shadow-xl backdrop-blur-sm transition-all hover:scale-105 hover:border-[#4C82FF] hover:bg-[#11151E]"
+            className="absolute -right-3 top-1/2 z-20 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-subtle-border bg-canvas/90 text-ink-primary shadow-xl backdrop-blur-md transition-all hover:scale-105 hover:border-accent hover:bg-surface"
           >
             <ChevronRight className="h-5 w-5" />
           </button>
@@ -144,7 +144,7 @@ function HorizontalCarouselRow({
 
         <div
           ref={scrollerRef}
-          className="scrollbar-none -mt-1 flex gap-4 overflow-x-auto overscroll-x-contain pb-3 pt-2 scroll-smooth"
+          className="scrollbar-none -mt-1 flex gap-4 overflow-x-auto overscroll-x-contain px-1 pb-4 pt-3 scroll-smooth"
         >
           {games.map((game) => {
             const achTotal = game.achievement_total ?? 0;
@@ -157,9 +157,9 @@ function HorizontalCarouselRow({
                   key={game.id}
                   onMouseEnter={() => setHoveredId(game.id)}
                   onMouseLeave={() => setHoveredId((cur) => (cur === game.id ? null : cur))}
-                  className="group w-64 shrink-0 overflow-hidden rounded-xl border border-[#232B3D] bg-[#11151E] transition-all duration-200 hover:-translate-y-0.5 hover:border-[#4C82FF]/75 hover:shadow-lg hover:shadow-[#4C82FF]/10"
+                  className="group w-72 shrink-0 overflow-hidden rounded-2xl border border-subtle-border bg-surface transition-all duration-200 hover:-translate-y-1 hover:border-accent/80 hover:shadow-xl"
                 >
-                  <div className="relative h-36 w-full overflow-hidden bg-[#141925]">
+                  <div className="relative h-36 w-full overflow-hidden bg-elevated">
                     <button
                       type="button"
                       onClick={() => navigate(`/game/${game.id}`)}
@@ -177,9 +177,9 @@ function HorizontalCarouselRow({
                         className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
                       />
                     </button>
-                    <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#11151E] via-[#11151E]/25 to-transparent" />
+                    <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-surface via-surface/25 to-transparent" />
 
-                    <span className="pointer-events-none absolute left-2.5 top-2.5 rounded-md border border-[#232B3D] bg-[#090B10]/85 px-2 py-0.5 text-[10px] font-medium text-[#CBD5E8] backdrop-blur-sm">
+                    <span className="pointer-events-none absolute left-2.5 top-2.5 rounded-lg border border-subtle-border bg-canvas/85 px-2 py-0.5 text-[10px] font-medium text-ink-primary backdrop-blur-md">
                       {game.primary_provider_id === 'classics' && game.system_name
                         ? game.system_name
                         : providerDisplayName(game.primary_provider_id)}
@@ -188,7 +188,7 @@ function HorizontalCarouselRow({
                     {game.is_installed && game.volume_root && (
                       <span
                         title={`Instalado na unidade ${game.volume_root.replace(/\\+$/, '')}`}
-                        className="pointer-events-none absolute bottom-2.5 left-2.5 inline-flex items-center gap-1 rounded-md border border-[#2FD187]/40 bg-[#090B10]/85 px-1.5 py-0.5 text-[10px] font-semibold text-[#2FD187] backdrop-blur-sm"
+                        className="pointer-events-none absolute bottom-2.5 left-2.5 inline-flex items-center gap-1 rounded-lg border border-emerald-400/40 bg-canvas/85 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300 backdrop-blur-md"
                       >
                         <HardDrive className="h-2.5 w-2.5" />
                         {game.volume_root.replace(/\\+$/, '')}
@@ -202,7 +202,7 @@ function HorizontalCarouselRow({
                           e.stopPropagation();
                           onQuickLaunch(game);
                         }}
-                        className="absolute bottom-2.5 right-2.5 inline-flex items-center gap-1.5 rounded-lg bg-[#4C82FF] px-3 py-1.5 text-xs font-semibold text-white shadow-md transition-colors hover:bg-[#3B71EE]"
+                        className="absolute bottom-2.5 right-2.5 inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-bold text-canvas shadow-md transition-opacity hover:opacity-90"
                       >
                         <Play className="h-3 w-3 fill-current" />
                         Continuar
@@ -210,22 +210,22 @@ function HorizontalCarouselRow({
                     )}
                   </div>
 
-                  <div className="p-3">
+                  <div className="p-3.5">
                     <button
                       type="button"
                       onClick={() => navigate(`/game/${game.id}`)}
-                      className="block w-full truncate text-left text-sm font-semibold text-[#EEF2FA] hover:text-[#4C82FF]"
+                      className="block w-full truncate text-left text-sm font-bold text-ink-primary hover:text-accent"
                     >
                       {game.canonical_title}
                     </button>
 
-                    <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-[#94A0B8]">
+                    <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-ink-secondary">
                       <span className="inline-flex items-center gap-1 tabular-nums">
-                        <Clock className="h-3 w-3 text-[#6E7C99]" />
+                        <Clock className="h-3 w-3 opacity-75" />
                         {formatPlaytime(game.total_playtime_seconds)}
                       </span>
                       {game.last_played_at && (
-                        <span className="truncate text-[10px] text-[#6E7C99]">
+                        <span className="truncate text-[10px] opacity-75">
                           {formatDateTimePtBr(game.last_played_at)}
                         </span>
                       )}
@@ -233,19 +233,19 @@ function HorizontalCarouselRow({
 
                     {achPct != null && (
                       <div className="mt-2.5">
-                        <div className="flex items-center justify-between text-[10px] text-[#94A0B8]">
+                        <div className="flex items-center justify-between text-[10px] text-ink-secondary">
                           <span className="inline-flex items-center gap-1">
-                            <Trophy className="h-2.5 w-2.5 text-[#F5B749]" />
+                            <Trophy className="h-2.5 w-2.5 text-amber-400" />
                             {achUnlocked}/{achTotal}
                           </span>
-                          <span className="font-semibold tabular-nums text-[#CBD5E8]">
+                          <span className="font-semibold tabular-nums text-ink-primary">
                             {achPct.toFixed(0)}%
                           </span>
                         </div>
-                        <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-[#1C2436]">
+                        <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-elevated">
                           <div
                             className={`h-full rounded-full ${
-                              achPct >= 100 ? 'bg-[#2FD187]' : 'bg-[#4C82FF]'
+                              achPct >= 100 ? 'bg-emerald-400' : 'bg-accent'
                             }`}
                             style={{ width: `${achPct}%` }}
                           />
@@ -258,87 +258,13 @@ function HorizontalCarouselRow({
             }
 
             return (
-              <article
-                key={game.id}
-                onMouseEnter={() => setHoveredId(game.id)}
-                onMouseLeave={() => setHoveredId((cur) => (cur === game.id ? null : cur))}
-                className="group w-40 shrink-0 transition-transform duration-200 hover:-translate-y-1"
-              >
-                <div className="relative aspect-[2/3] w-full overflow-hidden rounded-xl border border-[#232B3D] bg-[#141925] shadow-md transition-colors group-hover:border-[#4C82FF]/80">
-                  <button
-                    type="button"
-                    onClick={() => navigate(`/game/${game.id}`)}
-                    className="block h-full w-full text-left"
-                    aria-label={`Abrir detalhes de ${game.canonical_title}`}
-                  >
-                    <GameArtwork
-                      gameId={game.id}
-                      title={game.canonical_title}
-                      providerId={game.primary_provider_id}
-                      hasArtwork={Boolean(game.cover_cache_path)}
-                      artworkPath={game.cover_cache_path}
-                      kind="cover"
-                      isHovered={hoveredId === game.id}
-                      className="transition-transform duration-300 group-hover:scale-105"
-                    />
-                  </button>
-
-                  <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-[#090B10]/90 via-[#090B10]/35 to-transparent opacity-0 transition-opacity group-hover:opacity-100" />
-
-                  {(game.disc_count ?? 0) >= 2 && (
-                    <span className="pointer-events-none absolute left-2 top-2 inline-flex items-center gap-1 rounded-md border border-[#4C82FF]/45 bg-[#090B10]/85 px-1.5 py-0.5 text-[10px] font-semibold text-[#CFE0FF] backdrop-blur-sm">
-                      <Disc3 className="h-2.5 w-2.5 text-[#4C82FF]" />
-                      {game.disc_count}
-                    </span>
-                  )}
-
-                  {game.is_installed && game.volume_root && (
-                    <span
-                      title={`Instalado na unidade ${game.volume_root.replace(/\\+$/, '')}`}
-                      className="pointer-events-none absolute bottom-2.5 left-2.5 inline-flex items-center gap-1 rounded-md border border-[#2FD187]/40 bg-[#090B10]/85 px-1.5 py-0.5 text-[10px] font-semibold text-[#2FD187] backdrop-blur-sm"
-                    >
-                      <HardDrive className="h-2.5 w-2.5" />
-                      {game.volume_root.replace(/\\+$/, '')}
-                    </span>
-                  )}
-
-                  {game.is_installed && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onQuickLaunch(game);
-                      }}
-                      className="absolute bottom-2.5 right-2.5 inline-flex items-center gap-1 rounded-lg bg-[#4C82FF] px-2.5 py-1.5 text-[11px] font-semibold text-white opacity-0 shadow-md transition-opacity hover:bg-[#3B71EE] group-hover:opacity-100 focus:opacity-100"
-                    >
-                      <Play className="h-3 w-3 fill-current" />
-                      Jogar
-                    </button>
-                  )}
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => navigate(`/game/${game.id}`)}
-                  className="mt-2 block w-full truncate text-left text-xs font-semibold text-[#EEF2FA] hover:text-[#4C82FF]"
-                >
-                  {game.canonical_title}
-                </button>
-                <p className="mt-0.5 flex items-center justify-between gap-1 text-[11px] text-[#94A0B8]">
-                  <span className="truncate">
-                    {game.provider_ids.length > 1
-                      ? `${providerDisplayName(game.primary_provider_id)} +${game.provider_ids.length - 1}`
-                      : game.primary_provider_id === 'classics' && game.system_name
-                        ? game.system_name
-                        : providerDisplayName(game.primary_provider_id)}
-                  </span>
-                  <span
-                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                      game.is_installed ? 'bg-[#2FD187]' : 'bg-[#4E5A73]'
-                    }`}
-                  />
-                </p>
-              </article>
+              <div key={game.id} className="w-56 shrink-0">
+                <ConsoleGamePosterCard
+                  game={game}
+                  focused={false}
+                  onSelect={() => navigate(`/game/${game.id}`)}
+                />
+              </div>
             );
           })}
         </div>
@@ -388,10 +314,48 @@ export function HomePage() {
     },
   });
 
+  const personalCollectionsQuery = useQuery({
+    queryKey: ['home-personal-collections'],
+    queryFn: async (): Promise<FranchiseShelf[]> => {
+      const collections = await nexusApi.listCollections();
+      const shelves = await Promise.all(
+        collections.map(async (col) => {
+          const games = await nexusApi.listGames({
+            search: null,
+            provider_id: null,
+            installed_only: false,
+            favorites_only: false,
+            include_hidden: false,
+            volume_root: null,
+            backlog_status: null,
+            collection_id: col.id,
+            tag_id: null,
+            sort: 'playtime_desc',
+          });
+          return {
+            id: `collection:${col.id}`,
+            name: col.name,
+            games_count: col.game_count,
+            installed_count: games.filter((g) => g.is_installed).length,
+            completed_count: games.filter(
+              (g) => g.backlog_status === 'completed' || g.backlog_status === 'completed_100',
+            ).length,
+            total_playtime_seconds: games.reduce((sum, g) => sum + g.total_playtime_seconds, 0),
+            sub_series: [],
+            games,
+          };
+        }),
+      );
+      return shelves;
+    },
+    staleTime: 60_000,
+  });
+  const personalCollectionShelves = personalCollectionsQuery.data ?? [];
+
   if (dashboardQuery.isLoading) {
     return (
       <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden p-6">
-        <div className="mx-auto max-w-7xl space-y-6">
+        <div className="mx-auto w-full max-w-[1920px] space-y-6">
           <div className="h-72 w-full animate-pulse rounded-2xl bg-[#141925]" />
           <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
             {['m1', 'm2', 'm3', 'm4'].map((k) => (
@@ -442,7 +406,7 @@ export function HomePage() {
           className="text-2xl font-bold text-[#EEF2FA]"
           style={{ fontFamily: 'var(--font-display)' }}
         >
-          Bem-vindo ao NEXUS Gaming Hub
+          Bem-vindo ao N.o.e.L
         </h1>
         <p className="mt-2 max-w-md text-sm text-[#94A0B8]">
           Execute uma descoberta local para importar seus jogos da Steam, Epic Games, GOG GALAXY,
@@ -470,10 +434,10 @@ export function HomePage() {
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-6 py-6">
-      <div className="mx-auto max-w-7xl space-y-9 pb-8">
+      <div className="mx-auto w-full max-w-[1920px] space-y-9 pb-8">
         {/* Hero Spotlight Banner */}
         {hero && (
-          <section className="relative h-72 w-full overflow-hidden rounded-2xl border border-[#232B3D] bg-[#11151E] shadow-2xl md:h-80">
+          <section className="relative h-80 w-full overflow-hidden rounded-3xl border border-subtle-border bg-surface shadow-2xl md:h-[380px]">
             <GameArtwork
               gameId={hero.id}
               title={hero.canonical_title}
@@ -482,26 +446,27 @@ export function HomePage() {
               artworkPath={hero.banner_cache_path ?? hero.cover_cache_path}
               kind={hero.banner_cache_path ? 'banner' : 'cover'}
               forceAnimate
-              className="opacity-65"
+              adaptiveBackdrop
+              className="opacity-80"
             />
-            <div className="absolute inset-0 bg-gradient-to-r from-[#090B10]/95 via-[#090B10]/65 to-transparent" />
-            <div className="absolute inset-0 bg-gradient-to-t from-[#090B10]/95 via-transparent to-transparent" />
+            <div className="absolute inset-0 bg-gradient-to-r from-canvas via-canvas/65 to-transparent" />
+            <div className="absolute inset-0 bg-gradient-to-t from-canvas via-canvas/20 to-transparent" />
 
-            <div className="absolute inset-0 flex flex-col justify-end p-6 md:p-8">
+            <div className="absolute inset-0 flex flex-col justify-end p-6 md:p-9">
               <div className="max-w-xl">
                 <div className="flex flex-wrap items-center gap-2 text-xs">
-                  <span className="inline-flex items-center gap-1 rounded-full border border-[#4C82FF]/45 bg-[#4C82FF]/15 px-2.5 py-0.5 font-medium text-[#CFE0FF]">
-                    <Flame className="h-3 w-3 text-[#4C82FF]" />
+                  <span className="inline-flex items-center gap-1 rounded-full border border-accent/45 bg-accent/15 px-3 py-0.5 font-semibold text-ink-primary backdrop-blur-md">
+                    <Flame className="h-3 w-3 text-accent" />
                     {hero.last_played_at ? 'Continuar jogando' : 'Em destaque na sua biblioteca'}
                   </span>
-                  <span className="rounded border border-[#232B3D] bg-[#090B10]/80 px-2 py-0.5 text-[#94A0B8]">
+                  <span className="rounded-lg border border-subtle-border bg-canvas/80 px-2.5 py-0.5 text-ink-secondary backdrop-blur-md">
                     {hero.provider_ids.map((id) => providerDisplayName(id)).join(' · ')}
                   </span>
                   <span
-                    className={`rounded px-2 py-0.5 font-medium ${
+                    className={`rounded-lg px-2.5 py-0.5 font-semibold ${
                       hero.is_installed
-                        ? 'bg-[#2FD187]/15 text-[#2FD187]'
-                        : 'bg-[#F5B749]/15 text-[#F5B749]'
+                        ? 'bg-emerald-500/15 text-emerald-300'
+                        : 'bg-amber-500/15 text-amber-300'
                     }`}
                   >
                     {hero.is_installed ? 'Instalado' : 'Na biblioteca'}
@@ -509,7 +474,7 @@ export function HomePage() {
                   {hero.is_installed && hero.volume_root && (
                     <span
                       title={`Instalado na unidade ${hero.volume_root.replace(/\\+$/, '')}`}
-                      className="inline-flex items-center gap-1 rounded border border-[#2FD187]/40 bg-[#090B10]/80 px-2 py-0.5 font-semibold text-[#2FD187]"
+                      className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/35 bg-canvas/80 px-2.5 py-0.5 font-semibold text-emerald-300"
                     >
                       <HardDrive className="h-3 w-3" />
                       Disco {hero.volume_root.replace(/\\+$/, '')}
@@ -518,7 +483,7 @@ export function HomePage() {
                 </div>
 
                 {hero.logo_cache_path ? (
-                  <div className="mt-3 h-16 max-w-sm">
+                  <div className="mt-3 h-20 max-w-md md:h-24">
                     <GameArtwork
                       gameId={hero.id}
                       title={hero.canonical_title}
@@ -532,14 +497,14 @@ export function HomePage() {
                   </div>
                 ) : (
                   <h1
-                    className="mt-2 text-2xl font-bold tracking-tight text-[#EEF2FA] md:text-3xl"
+                    className="mt-3 text-3xl font-extrabold tracking-tight text-ink-primary md:text-4xl"
                     style={{ fontFamily: 'var(--font-display)' }}
                   >
                     {hero.canonical_title}
                   </h1>
                 )}
 
-                <div className="mt-2 flex flex-wrap items-center gap-4 text-xs text-[#94A0B8]">
+                <div className="mt-2.5 flex flex-wrap items-center gap-4 text-xs text-ink-secondary">
                   <span className="inline-flex items-center gap-1 tabular-nums">
                     <Clock className="h-3.5 w-3.5" />
                     {formatPlaytime(hero.total_playtime_seconds)}
@@ -552,13 +517,13 @@ export function HomePage() {
                   )}
                 </div>
 
-                <div className="mt-4 flex flex-wrap items-center gap-2.5">
+                <div className="mt-5 flex flex-wrap items-center gap-3">
                   {hero.is_installed && (
                     <button
                       type="button"
                       disabled={launchMutation.isPending}
                       onClick={() => launchMutation.mutate(hero)}
-                      className="inline-flex items-center gap-2 rounded-xl bg-[#4C82FF] px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-[#4C82FF]/20 transition-colors hover:bg-[#3B71EE] disabled:opacity-50"
+                      className="inline-flex items-center gap-2 rounded-xl bg-accent px-6 py-2.5 text-sm font-bold text-canvas shadow-xl transition-opacity hover:opacity-90 disabled:opacity-50"
                     >
                       <Play className="h-4 w-4 fill-current" />
                       {hero.last_played_at ? 'Continuar jogando' : 'Jogar agora'}
@@ -567,7 +532,7 @@ export function HomePage() {
                   <button
                     type="button"
                     onClick={() => navigate(`/game/${hero.id}`)}
-                    className="rounded-xl border border-[#232B3D] bg-[#181E2B]/90 px-4 py-2.5 text-sm font-medium text-[#EEF2FA] backdrop-blur-sm transition-colors hover:border-[#4C82FF]"
+                    className="rounded-xl border border-subtle-border bg-elevated/90 px-5 py-2.5 text-sm font-semibold text-ink-primary backdrop-blur-md transition-colors hover:border-accent"
                   >
                     Ver detalhes
                   </button>
@@ -643,9 +608,9 @@ export function HomePage() {
 
         {/* ROW 4+ — 4.4. SEUS GÊNEROS MAIS JOGADOS (DINÂMICO POR TEMPO JOGADO) */}
         {genreShelves.length > 0 && (
-          <div className="space-y-8 border-t border-[#232B3D]/60 pt-6">
-            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#6E7C99]">
-              <Sparkles className="h-3.5 w-3.5 text-[#4C82FF]" />
+          <div className="space-y-8 border-t border-subtle-border/60 pt-6">
+            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-ink-secondary">
+              <Sparkles className="h-3.5 w-3.5 text-accent" />
               <span>Seus gêneros mais jogados</span>
             </div>
 
@@ -666,21 +631,51 @@ export function HomePage() {
           </div>
         )}
 
+        {/* Personal Collections Fan Row (Big Picture style) */}
+        {personalCollectionShelves.length > 0 && (
+          <section className="space-y-3 border-t border-subtle-border/60 pt-6">
+            <div>
+              <h2
+                className="text-lg font-bold tracking-tight text-ink-primary"
+                style={{ fontFamily: 'var(--font-display)' }}
+              >
+                Minhas coleções
+              </h2>
+              <p className="mt-0.5 text-xs text-ink-secondary">
+                Suas coleções personalizadas em leque, sincronizadas com a Biblioteca.
+              </p>
+            </div>
+            <div className="-mx-2 flex gap-5 overflow-x-auto px-2 pb-4 pt-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              {personalCollectionShelves.map((shelf) => (
+                <ConsoleFranchiseMosaicCard
+                  key={shelf.id}
+                  shelf={shelf}
+                  focused={false}
+                  onSelect={() => {
+                    resetFilters();
+                    navigate('/library');
+                  }}
+                />
+              ))}
+            </div>
+          </section>
+        )}
+
         {/* Compact Library Overview Footer Strip */}
-        <section className="grid grid-cols-2 gap-3 border-t border-[#232B3D]/60 pt-6 md:grid-cols-4">
+        <section className="grid grid-cols-2 gap-3 border-t border-subtle-border/60 pt-6 md:grid-cols-4">
           <button
             type="button"
             onClick={() => {
               resetFilters();
               navigate('/library');
             }}
-            className="rounded-xl border border-[#232B3D] bg-[#11151E] p-4 text-left transition-colors hover:border-[#4C82FF]/60"
+            className="rounded-2xl border border-subtle-border bg-surface p-4 text-left transition-colors hover:border-accent/70"
           >
-            <div className="flex items-center justify-between text-xs text-[#94A0B8]">
+            <div className="flex items-center justify-between text-xs text-ink-secondary">
               <span>Total na biblioteca</span>
-              <Library className="h-4 w-4 text-[#4C82FF]" />
+              <Library className="h-4 w-4 text-accent" />
             </div>
-            <div className="mt-1.5 text-xl font-bold tabular-nums text-[#EEF2FA]">
+            <div className="mt-1.5 text-xl font-bold tabular-nums text-ink-primary">
               {data.total_games}
             </div>
           </button>
@@ -691,13 +686,13 @@ export function HomePage() {
               resetFilters();
               navigate('/installed');
             }}
-            className="rounded-xl border border-[#232B3D] bg-[#11151E] p-4 text-left transition-colors hover:border-[#2FD187]/60"
+            className="rounded-2xl border border-subtle-border bg-surface p-4 text-left transition-colors hover:border-emerald-400/70"
           >
-            <div className="flex items-center justify-between text-xs text-[#94A0B8]">
+            <div className="flex items-center justify-between text-xs text-ink-secondary">
               <span>Instalados</span>
-              <HardDrive className="h-4 w-4 text-[#2FD187]" />
+              <HardDrive className="h-4 w-4 text-emerald-400" />
             </div>
-            <div className="mt-1.5 text-xl font-bold tabular-nums text-[#EEF2FA]">
+            <div className="mt-1.5 text-xl font-bold tabular-nums text-ink-primary">
               {data.installed_games}
             </div>
           </button>
@@ -705,13 +700,13 @@ export function HomePage() {
           <button
             type="button"
             onClick={() => navigate('/storage')}
-            className="rounded-xl border border-[#232B3D] bg-[#11151E] p-4 text-left transition-colors hover:border-[#4C82FF]/60"
+            className="rounded-2xl border border-subtle-border bg-surface p-4 text-left transition-colors hover:border-accent/70"
           >
-            <div className="flex items-center justify-between text-xs text-[#94A0B8]">
+            <div className="flex items-center justify-between text-xs text-ink-secondary">
               <span>Espaço ocupado</span>
-              <HardDrive className="h-4 w-4 text-[#94A0B8]" />
+              <HardDrive className="h-4 w-4 text-ink-secondary" />
             </div>
-            <div className="mt-1.5 text-xl font-bold tabular-nums text-[#EEF2FA]">
+            <div className="mt-1.5 text-xl font-bold tabular-nums text-ink-primary">
               {formatBytes(data.total_installed_bytes)}
             </div>
           </button>
@@ -719,13 +714,13 @@ export function HomePage() {
           <button
             type="button"
             onClick={() => navigate('/statistics')}
-            className="rounded-xl border border-[#232B3D] bg-[#11151E] p-4 text-left transition-colors hover:border-[#F5B749]/60"
+            className="rounded-2xl border border-subtle-border bg-surface p-4 text-left transition-colors hover:border-amber-400/70"
           >
-            <div className="flex items-center justify-between text-xs text-[#94A0B8]">
+            <div className="flex items-center justify-between text-xs text-ink-secondary">
               <span>Tempo total jogado</span>
-              <Clock className="h-4 w-4 text-[#F5B749]" />
+              <Clock className="h-4 w-4 text-amber-400" />
             </div>
-            <div className="mt-1.5 text-xl font-bold tabular-nums text-[#EEF2FA]">
+            <div className="mt-1.5 text-xl font-bold tabular-nums text-ink-primary">
               {formatPlaytime(data.total_playtime_seconds)}
             </div>
           </button>

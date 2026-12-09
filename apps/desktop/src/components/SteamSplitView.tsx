@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+﻿import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   ChevronDown,
@@ -88,14 +88,14 @@ export function SteamSplitView({
   return (
     <div className="flex min-h-0 flex-1 overflow-hidden">
       {/* Left Steam-style Sidebar */}
-      <aside className="flex w-72 shrink-0 flex-col border-r border-[#232B3D] bg-[#0D1017] min-h-0">
+      <aside className="flex w-72 shrink-0 flex-col border-r border-subtle-border bg-canvas min-h-0">
         {/* Collections Quick Panel */}
-        <div className="shrink-0 border-b border-[#232B3D] px-3 py-2.5">
+        <div className="shrink-0 border-b border-subtle-border px-3 py-2.5">
           <div className="flex items-center justify-between">
             <button
               type="button"
               onClick={() => setCollectionsExpanded((v) => !v)}
-              className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#94A0B8] hover:text-[#EEF2FA]"
+              className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-secondary hover:text-ink-primary"
             >
               {collectionsExpanded ? (
                 <ChevronDown className="h-3.5 w-3.5" />
@@ -108,7 +108,7 @@ export function SteamSplitView({
               type="button"
               onClick={onOpenNewCollection}
               title="Criar nova coleção manual ou dinâmica"
-              className="rounded p-1 text-[#94A0B8] hover:bg-[#1B2233] hover:text-[#4C82FF]"
+              className="rounded p-1 text-ink-secondary hover:bg-[#1B2233] hover:text-accent"
             >
               <Plus className="h-3.5 w-3.5" />
             </button>
@@ -121,12 +121,12 @@ export function SteamSplitView({
                 onClick={() => onSelectCollection(null)}
                 className={`flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-xs transition ${
                   activeCollectionId === null
-                    ? 'bg-[#1A2438] font-semibold text-[#EEF2FA]'
-                    : 'text-[#94A0B8] hover:bg-[#141A26] hover:text-[#EEF2FA]'
+                    ? 'bg-[#1A2438] font-semibold text-ink-primary'
+                    : 'text-ink-secondary hover:bg-[#141A26] hover:text-ink-primary'
                 }`}
               >
                 <span className="flex items-center gap-2 truncate">
-                  <FolderHeart className="h-3.5 w-3.5 text-[#4C82FF]" />
+                  <FolderHeart className="h-3.5 w-3.5 text-accent" />
                   Todos os jogos
                 </span>
               </button>
@@ -138,8 +138,8 @@ export function SteamSplitView({
                     key={col.id}
                     className={`group flex items-center justify-between rounded-md px-2 py-1 text-xs transition ${
                       active
-                        ? 'bg-[#1A2438] font-semibold text-[#EEF2FA]'
-                        : 'text-[#94A0B8] hover:bg-[#141A26] hover:text-[#EEF2FA]'
+                        ? 'bg-[#1A2438] font-semibold text-ink-primary'
+                        : 'text-ink-secondary hover:bg-[#141A26] hover:text-ink-primary'
                     }`}
                   >
                     <button
@@ -155,7 +155,7 @@ export function SteamSplitView({
                       {col.is_dynamic && <Sparkles className="h-3 w-3 shrink-0 text-[#2FD187]" />}
                     </button>
                     <div className="ml-1 flex shrink-0 items-center gap-1">
-                      <span className="tabular-nums text-[10px] text-[#6E7C99]">
+                      <span className="tabular-nums text-[10px] text-ink-secondary">
                         {col.game_count}
                       </span>
                       <button
@@ -165,7 +165,7 @@ export function SteamSplitView({
                           e.stopPropagation();
                           deleteCollectionMutation.mutate(col.id);
                         }}
-                        className="rounded p-0.5 text-[#6E7C99] opacity-0 hover:text-[#F05D6C] group-hover:opacity-100"
+                        className="rounded p-0.5 text-ink-secondary opacity-0 hover:text-[#F05D6C] group-hover:opacity-100"
                       >
                         <Trash2 className="h-3 w-3" />
                       </button>
@@ -206,11 +206,11 @@ export function SteamSplitView({
                   }}
                   className={`flex items-center gap-2.5 rounded-lg px-2 text-left transition ${
                     isSelected
-                      ? 'bg-[#4C82FF]/22 text-white ring-1 ring-[#4C82FF]/50'
+                      ? 'bg-accent/22 text-white ring-1 ring-[#4C82FF]/50'
                       : 'hover:bg-[#151B28]'
                   }`}
                 >
-                  <div className="h-7 w-5 shrink-0 overflow-hidden rounded border border-[#232B3D] bg-[#141925]">
+                  <div className="h-7 w-5 shrink-0 overflow-hidden rounded border border-subtle-border bg-elevated">
                     <GameArtwork
                       gameId={game.id}
                       title={game.canonical_title}
@@ -226,7 +226,7 @@ export function SteamSplitView({
                         ? 'font-semibold text-white'
                         : game.is_installed
                           ? 'font-medium text-[#E2E8F4]'
-                          : 'text-[#6E7C99]'
+                          : 'text-ink-secondary'
                     }`}
                   >
                     {game.canonical_title}
@@ -257,7 +257,7 @@ export function SteamSplitView({
             }}
           />
         ) : (
-          <div className="flex flex-1 items-center justify-center p-8 text-sm text-[#94A0B8]">
+          <div className="flex flex-1 items-center justify-center p-8 text-sm text-ink-secondary">
             Selecione um jogo na coluna à esquerda para ver seus detalhes.
           </div>
         )}

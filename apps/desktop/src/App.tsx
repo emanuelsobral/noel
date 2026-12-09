@@ -1,35 +1,73 @@
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
-import { useEffect } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { HashRouter, Route, Routes, useNavigate } from 'react-router-dom';
 
 import { AppShell } from './components/AppShell';
+import { StartupSplash } from './components/StartupSplash';
 import { isTauriRuntime, nexusApi } from './lib/ipc';
 import { isValidThemePaletteId } from './lib/themes';
-import { AchievementsPage } from './pages/AchievementsPage';
-import { ClassicsPage } from './pages/ClassicsPage';
-import { ConsoleModePage } from './pages/ConsoleModePage';
-import { GameDetailPage } from './pages/GameDetailPage';
-import { GameWavePage } from './pages/GameWavePage';
-import { HomePage } from './pages/HomePage';
-import { HydraPage } from './pages/HydraPage';
-import { IntegrationsPage } from './pages/IntegrationsPage';
-import { LibraryPage } from './pages/LibraryPage';
-import { RecompsPage } from './pages/RecompsPage';
-import { ReplayPage } from './pages/ReplayPage';
-import { SettingsPage } from './pages/SettingsPage';
-import { StatisticsPage } from './pages/StatisticsPage';
-import { StoragePage } from './pages/StoragePage';
-import { WishlistPage } from './pages/WishlistPage';
 import { useUiStore } from './store/uiStore';
+
+const AchievementsPage = lazy(() =>
+  import('./pages/AchievementsPage').then((m) => ({ default: m.AchievementsPage })),
+);
+const ClassicsPage = lazy(() =>
+  import('./pages/ClassicsPage').then((m) => ({ default: m.ClassicsPage })),
+);
+const ConsoleModePage = lazy(() =>
+  import('./pages/ConsoleModePage').then((m) => ({ default: m.ConsoleModePage })),
+);
+const GameDetailPage = lazy(() =>
+  import('./pages/GameDetailPage').then((m) => ({ default: m.GameDetailPage })),
+);
+const GameWavePage = lazy(() =>
+  import('./pages/GameWavePage').then((m) => ({ default: m.GameWavePage })),
+);
+const HomePage = lazy(() => import('./pages/HomePage').then((m) => ({ default: m.HomePage })));
+const HydraPage = lazy(() => import('./pages/HydraPage').then((m) => ({ default: m.HydraPage })));
+const IntegrationsPage = lazy(() =>
+  import('./pages/IntegrationsPage').then((m) => ({ default: m.IntegrationsPage })),
+);
+const LibraryPage = lazy(() =>
+  import('./pages/LibraryPage').then((m) => ({ default: m.LibraryPage })),
+);
+const RecompsPage = lazy(() =>
+  import('./pages/RecompsPage').then((m) => ({ default: m.RecompsPage })),
+);
+const ReplayPage = lazy(() =>
+  import('./pages/ReplayPage').then((m) => ({ default: m.ReplayPage })),
+);
+const SettingsPage = lazy(() =>
+  import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })),
+);
+const StatisticsPage = lazy(() =>
+  import('./pages/StatisticsPage').then((m) => ({ default: m.StatisticsPage })),
+);
+const StoragePage = lazy(() =>
+  import('./pages/StoragePage').then((m) => ({ default: m.StoragePage })),
+);
+const WishlistPage = lazy(() =>
+  import('./pages/WishlistPage').then((m) => ({ default: m.WishlistPage })),
+);
 
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      staleTime: 10_000,
+      staleTime: 30_000,
+      gcTime: 5 * 60_000,
+      refetchOnWindowFocus: false,
       retry: 1,
     },
   },
 });
+
+function PageLoadingFallback() {
+  return (
+    <div className="flex min-h-0 flex-1 items-center justify-center bg-canvas p-8 text-xs text-ink-secondary">
+      Carregando…
+    </div>
+  );
+}
 
 function TauriEventBridge() {
   const qc = useQueryClient();
@@ -92,6 +130,14 @@ function TauriEventBridge() {
     let cancelled = false;
 
     void Promise.all([
+      nexusApi.onLogoUpdated((id) => {
+        void qc.invalidateQueries({ queryKey: ['dashboard'] });
+        void qc.invalidateQueries({ queryKey: ['games'] });
+        void qc.invalidateQueries({ queryKey: ['game-detail', id] });
+      }),
+      nexusApi.onGameMediaUpdated((gameId) => {
+        void qc.invalidateQueries({ queryKey: ['game-media', gameId] });
+      }),
       nexusApi.onDiscoveryProgress((ev) => setDiscoveryProgress(ev)),
       nexusApi.onDiscoveryCompleted(() => {
         setDiscovering(false);
@@ -176,34 +222,39 @@ export function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <HashRouter>
+        <StartupSplash />
         <TauriEventBridge />
-        <Routes>
-          <Route path="/console" element={<ConsoleModePage />} />
-          <Route
-            path="*"
-            element={
-              <AppShell>
-                <Routes>
-                  <Route path="/" element={<HomePage />} />
-                  <Route path="/library" element={<LibraryPage />} />
-                  <Route path="/installed" element={<LibraryPage installedOnly />} />
-                  <Route path="/achievements" element={<AchievementsPage />} />
-                  <Route path="/statistics" element={<StatisticsPage />} />
-                  <Route path="/replay" element={<ReplayPage />} />
-                  <Route path="/storage" element={<StoragePage />} />
-                  <Route path="/wishlist" element={<WishlistPage />} />
-                  <Route path="/recomps" element={<RecompsPage />} />
-                  <Route path="/classics" element={<ClassicsPage />} />
-                  <Route path="/hydra" element={<HydraPage />} />
-                  <Route path="/gamewave" element={<GameWavePage />} />
-                  <Route path="/game/:gameId" element={<GameDetailPage />} />
-                  <Route path="/integrations" element={<IntegrationsPage />} />
-                  <Route path="/settings" element={<SettingsPage />} />
-                </Routes>
-              </AppShell>
-            }
-          />
-        </Routes>
+        <Suspense fallback={<PageLoadingFallback />}>
+          <Routes>
+            <Route path="/console" element={<ConsoleModePage />} />
+            <Route
+              path="*"
+              element={
+                <AppShell>
+                  <Suspense fallback={<PageLoadingFallback />}>
+                    <Routes>
+                      <Route path="/" element={<HomePage />} />
+                      <Route path="/library" element={<LibraryPage />} />
+                      <Route path="/installed" element={<LibraryPage installedOnly />} />
+                      <Route path="/achievements" element={<AchievementsPage />} />
+                      <Route path="/statistics" element={<StatisticsPage />} />
+                      <Route path="/replay" element={<ReplayPage />} />
+                      <Route path="/storage" element={<StoragePage />} />
+                      <Route path="/wishlist" element={<WishlistPage />} />
+                      <Route path="/recomps" element={<RecompsPage />} />
+                      <Route path="/classics" element={<ClassicsPage />} />
+                      <Route path="/hydra" element={<HydraPage />} />
+                      <Route path="/gamewave" element={<GameWavePage />} />
+                      <Route path="/game/:gameId" element={<GameDetailPage />} />
+                      <Route path="/integrations" element={<IntegrationsPage />} />
+                      <Route path="/settings" element={<SettingsPage />} />
+                    </Routes>
+                  </Suspense>
+                </AppShell>
+              }
+            />
+          </Routes>
+        </Suspense>
       </HashRouter>
     </QueryClientProvider>
   );

@@ -27,6 +27,8 @@ import { Link } from 'react-router-dom';
 
 import { ArtworkPickerModal } from '../components/ArtworkPickerModal';
 import { GameGrid } from '../components/GameGrid';
+import { RetroSystemArt } from '../components/RetroSystemShelf';
+import { groupRetroSystems } from '../lib/consoleRetro';
 import { BACKLOG_LABELS, formatBytes, formatDateTimePtBr } from '../lib/format';
 import { nexusApi } from '../lib/ipc';
 import { useUiStore } from '../store/uiStore';
@@ -296,9 +298,20 @@ export function ClassicsPage() {
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'pt-BR'));
   }, [romFolders, classicsGames]);
 
+  const [selectedConsoleKey, setSelectedConsoleKey] = useState<string>('all');
+  const retroSystems = useMemo(() => groupRetroSystems(classicsGames), [classicsGames]);
+  const selectedConsoleGameIds = useMemo(() => {
+    if (selectedConsoleKey === 'all') return null;
+    const found = retroSystems.find((s) => s.key === selectedConsoleKey);
+    return new Set((found?.games ?? []).map((g) => g.id));
+  }, [retroSystems, selectedConsoleKey]);
+
   const filteredGames = useMemo(() => {
     const needle = searchFilter.trim().toLowerCase();
     return classicsGames.filter((g) => {
+      if (selectedConsoleGameIds && !selectedConsoleGameIds.has(g.id)) {
+        return false;
+      }
       if (systemFilter !== 'all' && (g.system_name ?? '') !== systemFilter) {
         return false;
       }
@@ -318,7 +331,15 @@ export function ClassicsPage() {
       }
       return true;
     });
-  }, [classicsGames, searchFilter, systemFilter, emulatorFilter, statusFilter, favoritesOnly]);
+  }, [
+    classicsGames,
+    searchFilter,
+    selectedConsoleGameIds,
+    systemFilter,
+    emulatorFilter,
+    statusFilter,
+    favoritesOnly,
+  ]);
 
   const hasActiveFilters =
     searchFilter.trim().length > 0 ||
@@ -356,23 +377,23 @@ export function ClassicsPage() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#232B3D] bg-[#0D1017] px-6 py-4">
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-subtle-border bg-canvas px-6 py-4">
         <div>
           <div className="flex flex-wrap items-center gap-2.5">
             <h1
-              className="text-xl font-semibold tracking-tight text-[#EEF2FA]"
+              className="text-xl font-semibold tracking-tight text-ink-primary"
               style={{ fontFamily: 'var(--font-display)' }}
             >
               Classics & Emuladores
             </h1>
-            <span className="rounded border border-[#4C82FF]/35 bg-[#4C82FF]/15 px-2 py-0.5 text-[11px] font-medium text-[#CFE0FF]">
+            <span className="rounded border border-accent/35 bg-accent/15 px-2 py-0.5 text-[11px] font-medium text-ink-primary">
               {detectedCount} emulador(es) detectado(s)
             </span>
-            <span className="rounded border border-[#232B3D] bg-[#11151E] px-2 py-0.5 text-[11px] text-[#94A0B8]">
+            <span className="rounded border border-subtle-border bg-surface px-2 py-0.5 text-[11px] text-ink-secondary">
               {classicsGames.length} clássico(s) indexado(s)
             </span>
           </div>
-          <p className="mt-1 text-xs text-[#94A0B8]">
+          <p className="mt-1 text-xs text-ink-secondary">
             Gerencie seus emuladores locais, pastas de ROMs próprias, backups locais de Memory
             Cards/saves, RetroAchievements e troféus locais (shadPS4/RPCS3).
           </p>
@@ -381,16 +402,16 @@ export function ClassicsPage() {
         <div className="flex flex-wrap items-center gap-2">
           <Link
             to="/recomps"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#232B3D] bg-[#181E2B] px-3 py-2 text-xs font-medium text-[#EEF2FA] hover:border-[#4C82FF]"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-subtle-border bg-elevated px-3 py-2 text-xs font-medium text-ink-primary hover:border-accent"
           >
-            <Rocket className="h-3.5 w-3.5 text-[#4C82FF]" />
+            <Rocket className="h-3.5 w-3.5 text-accent" />
             Recomps & Portes Nativos
           </Link>
           <button
             type="button"
             disabled={scanRomsMutation.isPending}
             onClick={() => scanRomsMutation.mutate()}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#4C82FF] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
           >
             <RefreshCw
               className={`h-3.5 w-3.5 ${scanRomsMutation.isPending ? 'animate-spin' : ''}`}
@@ -400,7 +421,7 @@ export function ClassicsPage() {
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2 border-b border-[#232B3D] bg-[#0B0E15] px-6 py-2.5">
+      <div className="flex flex-wrap items-center gap-2 border-b border-subtle-border bg-[#0B0E15] px-6 py-2.5">
         {(
           [
             { id: 'library', label: 'Biblioteca & Pastas de ROMs', icon: Gamepad2 },
@@ -418,8 +439,8 @@ export function ClassicsPage() {
             onClick={() => setActiveTab(id)}
             className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
               activeTab === id
-                ? 'border-[#4C82FF] bg-[#4C82FF]/15 text-[#EEF2FA]'
-                : 'border-[#232B3D] bg-[#11151E] text-[#94A0B8] hover:border-[#3A4868] hover:text-[#EEF2FA]'
+                ? 'border-accent bg-accent/15 text-ink-primary'
+                : 'border-subtle-border bg-surface text-ink-secondary hover:border-[#3A4868] hover:text-ink-primary'
             }`}
           >
             <Icon className="h-3.5 w-3.5" />
@@ -431,7 +452,7 @@ export function ClassicsPage() {
       {statusMessage && (
         <div
           role="status"
-          className="border-b border-[#4C82FF]/30 bg-[#131C30] px-6 py-2.5 text-xs text-[#CFE0FF]"
+          className="border-b border-accent/30 bg-elevated px-6 py-2.5 text-xs text-ink-primary"
         >
           {statusMessage}
         </div>
@@ -440,18 +461,18 @@ export function ClassicsPage() {
       {activeTab === 'library' ? (
         <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-hidden p-5">
           {/* Collapsible ROM Folders Box */}
-          <section className="shrink-0 rounded-xl border border-[#232B3D] bg-[#11151E]">
+          <section className="shrink-0 rounded-xl border border-subtle-border bg-surface">
             <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
               <button
                 type="button"
                 onClick={() => setFoldersExpandedOverride(!isFoldersExpanded)}
                 className="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-left"
               >
-                <FolderPlus className="h-4 w-4 shrink-0 text-[#4C82FF]" />
-                <span className="text-xs font-semibold text-[#EEF2FA]">
+                <FolderPlus className="h-4 w-4 shrink-0 text-accent" />
+                <span className="text-xs font-semibold text-ink-primary">
                   Pastas locais de ROMs / ISOs
                 </span>
-                <span className="rounded border border-[#232B3D] bg-[#0D1017] px-2 py-0.5 text-[11px] text-[#94A0B8]">
+                <span className="rounded border border-subtle-border bg-canvas px-2 py-0.5 text-[11px] text-ink-secondary">
                   {romFolders.length} monitorada(s)
                 </span>
                 {!isFoldersExpanded && romFolders.length > 0 && (
@@ -459,13 +480,15 @@ export function ClassicsPage() {
                     {romFolders.slice(0, 5).map((rf) => (
                       <span
                         key={rf.id}
-                        className="rounded border border-[#4C82FF]/25 bg-[#4C82FF]/10 px-2 py-0.5 text-[10px] text-[#CFE0FF]"
+                        className="rounded border border-accent/25 bg-accent/10 px-2 py-0.5 text-[10px] text-ink-primary"
                       >
                         {rf.system_name} · {rf.emulator_name}
                       </span>
                     ))}
                     {romFolders.length > 5 && (
-                      <span className="text-[10px] text-[#6E7C99]">+{romFolders.length - 5}</span>
+                      <span className="text-[10px] text-ink-secondary">
+                        +{romFolders.length - 5}
+                      </span>
                     )}
                   </div>
                 )}
@@ -474,7 +497,7 @@ export function ClassicsPage() {
               <button
                 type="button"
                 onClick={() => setFoldersExpandedOverride(!isFoldersExpanded)}
-                className="inline-flex items-center gap-1 rounded-lg border border-[#232B3D] bg-[#181E2B] px-2.5 py-1 text-[11px] font-medium text-[#CBD5E8] hover:border-[#4C82FF] hover:text-[#EEF2FA]"
+                className="inline-flex items-center gap-1 rounded-lg border border-subtle-border bg-elevated px-2.5 py-1 text-[11px] font-medium text-ink-primary/85 hover:border-accent hover:text-ink-primary"
               >
                 {isFoldersExpanded ? (
                   <>
@@ -491,14 +514,17 @@ export function ClassicsPage() {
             </div>
 
             {isFoldersExpanded && (
-              <div className="border-t border-[#232B3D] px-4 pb-4 pt-3">
-                <p className="text-[11px] text-[#94A0B8]">
+              <div className="border-t border-subtle-border px-4 pb-4 pt-3">
+                <p className="text-[11px] text-ink-secondary">
                   O NEXUS apenas indexa seus arquivos locais — nunca baixa ROMs nem BIOS.
                 </p>
 
                 <div className="mt-3 grid grid-cols-1 gap-2.5 md:grid-cols-12">
                   <div className="md:col-span-3">
-                    <label htmlFor="classics-system" className="block text-[11px] text-[#94A0B8]">
+                    <label
+                      htmlFor="classics-system"
+                      className="block text-[11px] text-ink-secondary"
+                    >
                       Sistema / Console
                     </label>
                     <select
@@ -510,7 +536,7 @@ export function ClassicsPage() {
                         const preset = SYSTEM_PRESETS.find((s) => s.code === code);
                         if (preset) setSelectedEmulator(preset.defaultEmu);
                       }}
-                      className="mt-1 w-full rounded-lg border border-[#232B3D] bg-[#090B10] px-2.5 py-1.5 text-xs text-[#EEF2FA]"
+                      className="mt-1 w-full rounded-lg border border-subtle-border bg-canvas px-2.5 py-1.5 text-xs text-ink-primary"
                     >
                       {SYSTEM_PRESETS.map((s) => (
                         <option key={s.code} value={s.code}>
@@ -521,14 +547,14 @@ export function ClassicsPage() {
                   </div>
 
                   <div className="md:col-span-3">
-                    <label htmlFor="classics-emu" className="block text-[11px] text-[#94A0B8]">
+                    <label htmlFor="classics-emu" className="block text-[11px] text-ink-secondary">
                       Emulador
                     </label>
                     <select
                       id="classics-emu"
                       value={selectedEmulator}
                       onChange={(e) => setSelectedEmulator(e.target.value)}
-                      className="mt-1 w-full rounded-lg border border-[#232B3D] bg-[#090B10] px-2.5 py-1.5 text-xs text-[#EEF2FA]"
+                      className="mt-1 w-full rounded-lg border border-subtle-border bg-canvas px-2.5 py-1.5 text-xs text-ink-primary"
                     >
                       {emulators.map((emu) => (
                         <option key={emu.id} value={emu.id}>
@@ -539,7 +565,10 @@ export function ClassicsPage() {
                   </div>
 
                   <div className="md:col-span-4">
-                    <label htmlFor="classics-folder" className="block text-[11px] text-[#94A0B8]">
+                    <label
+                      htmlFor="classics-folder"
+                      className="block text-[11px] text-ink-secondary"
+                    >
                       Pasta local das ROMs
                     </label>
                     <div className="mt-1 flex gap-1.5">
@@ -549,12 +578,12 @@ export function ClassicsPage() {
                         value={romFolderInput}
                         onChange={(e) => setRomFolderInput(e.target.value)}
                         placeholder="Ex.: D:\ROMs\GameCube"
-                        className="min-w-0 flex-1 rounded-lg border border-[#232B3D] bg-[#090B10] px-2.5 py-1.5 text-xs text-[#EEF2FA] placeholder:text-[#5B6780]"
+                        className="min-w-0 flex-1 rounded-lg border border-subtle-border bg-canvas px-2.5 py-1.5 text-xs text-ink-primary placeholder:text-[#5B6780]"
                       />
                       <button
                         type="button"
                         onClick={() => void handlePickRomFolder()}
-                        className="rounded-lg border border-[#232B3D] bg-[#181E2B] px-2.5 py-1.5 text-xs text-[#EEF2FA] hover:border-[#4C82FF]"
+                        className="rounded-lg border border-subtle-border bg-elevated px-2.5 py-1.5 text-xs text-ink-primary hover:border-accent"
                         title="Selecionar pasta"
                       >
                         <FolderOpen className="h-3.5 w-3.5" />
@@ -567,7 +596,7 @@ export function ClassicsPage() {
                       type="button"
                       disabled={!romFolderInput.trim() || addRomFolderMutation.isPending}
                       onClick={() => addRomFolderMutation.mutate()}
-                      className="w-full rounded-lg bg-[#4C82FF] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
+                      className="w-full rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
                     >
                       Adicionar pasta
                     </button>
@@ -575,26 +604,26 @@ export function ClassicsPage() {
                 </div>
 
                 {romFolders.length > 0 && (
-                  <div className="mt-3 max-h-36 space-y-1.5 overflow-y-auto border-t border-[#232B3D] pt-3 pr-1">
+                  <div className="mt-3 max-h-36 space-y-1.5 overflow-y-auto border-t border-subtle-border pt-3 pr-1">
                     {romFolders.map((rf) => (
                       <div
                         key={rf.id}
-                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#232B3D] bg-[#0D1017] px-3 py-1.5 text-xs"
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-subtle-border bg-canvas px-3 py-1.5 text-xs"
                       >
                         <div className="min-w-0 flex items-center gap-2">
-                          <span className="shrink-0 font-semibold text-[#EEF2FA]">
+                          <span className="shrink-0 font-semibold text-ink-primary">
                             {rf.system_name}
                           </span>
-                          <span className="text-[#6E7C99]">·</span>
-                          <span className="shrink-0 text-[#4C82FF]">{rf.emulator_name}</span>
-                          <span className="truncate font-mono text-[11px] text-[#94A0B8]">
+                          <span className="text-ink-secondary">·</span>
+                          <span className="shrink-0 text-accent">{rf.emulator_name}</span>
+                          <span className="truncate font-mono text-[11px] text-ink-secondary">
                             {rf.folder_path}
                           </span>
                         </div>
                         <button
                           type="button"
                           onClick={() => removeRomFolderMutation.mutate(rf.id)}
-                          className="inline-flex shrink-0 items-center gap-1 rounded border border-[#232B3D] px-2 py-0.5 text-[11px] text-[#F05D6C] hover:border-[#F05D6C]"
+                          className="inline-flex shrink-0 items-center gap-1 rounded border border-subtle-border px-2 py-0.5 text-[11px] text-[#F05D6C] hover:border-[#F05D6C]"
                         >
                           <Trash2 className="h-3 w-3" />
                           Remover
@@ -610,22 +639,22 @@ export function ClassicsPage() {
           {/* Filters Bar */}
           <section
             aria-label="Filtros da biblioteca clássica"
-            className="flex shrink-0 flex-wrap items-center gap-2.5 rounded-xl border border-[#232B3D] bg-[#11151E] px-4 py-2.5"
+            className="flex shrink-0 flex-wrap items-center gap-2.5 rounded-xl border border-subtle-border bg-surface px-4 py-2.5"
           >
-            <div className="flex items-center gap-1.5 text-xs font-medium text-[#94A0B8]">
-              <Filter className="h-3.5 w-3.5 text-[#4C82FF]" />
+            <div className="flex items-center gap-1.5 text-xs font-medium text-ink-secondary">
+              <Filter className="h-3.5 w-3.5 text-accent" />
               <span>Filtros</span>
             </div>
 
             <div className="relative min-w-[180px] flex-1 max-w-xs">
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#6E7C99]" />
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-secondary" />
               <input
                 type="search"
                 value={searchFilter}
                 onChange={(e) => setSearchFilter(e.target.value)}
                 placeholder="Buscar clássico..."
                 aria-label="Buscar clássico por nome"
-                className="w-full rounded-lg border border-[#232B3D] bg-[#090B10] py-1.5 pl-8 pr-3 text-xs text-[#EEF2FA] placeholder:text-[#5B6780] focus:border-[#4C82FF] focus:outline-none"
+                className="w-full rounded-lg border border-subtle-border bg-canvas py-1.5 pl-8 pr-3 text-xs text-ink-primary placeholder:text-[#5B6780] focus:border-accent focus:outline-none"
               />
             </div>
 
@@ -633,7 +662,7 @@ export function ClassicsPage() {
               aria-label="Filtrar por sistema ou console"
               value={systemFilter}
               onChange={(e) => setSystemFilter(e.target.value)}
-              className="rounded-lg border border-[#232B3D] bg-[#090B10] px-2.5 py-1.5 text-xs text-[#EEF2FA] focus:border-[#4C82FF] focus:outline-none"
+              className="rounded-lg border border-subtle-border bg-canvas px-2.5 py-1.5 text-xs text-ink-primary focus:border-accent focus:outline-none"
             >
               <option value="all">Todos os sistemas</option>
               {availableSystems.map((sys) => (
@@ -647,7 +676,7 @@ export function ClassicsPage() {
               aria-label="Filtrar por emulador"
               value={emulatorFilter}
               onChange={(e) => setEmulatorFilter(e.target.value)}
-              className="rounded-lg border border-[#232B3D] bg-[#090B10] px-2.5 py-1.5 text-xs text-[#EEF2FA] focus:border-[#4C82FF] focus:outline-none"
+              className="rounded-lg border border-subtle-border bg-canvas px-2.5 py-1.5 text-xs text-ink-primary focus:border-accent focus:outline-none"
             >
               <option value="all">Todos os emuladores</option>
               {availableEmulators.map((emu) => (
@@ -661,7 +690,7 @@ export function ClassicsPage() {
               aria-label="Filtrar por status do jogo"
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value as BacklogStatus | 'all')}
-              className="rounded-lg border border-[#232B3D] bg-[#090B10] px-2.5 py-1.5 text-xs text-[#EEF2FA] focus:border-[#4C82FF] focus:outline-none"
+              className="rounded-lg border border-subtle-border bg-canvas px-2.5 py-1.5 text-xs text-ink-primary focus:border-accent focus:outline-none"
             >
               <option value="all">Todos os status</option>
               {STATUS_FILTER_OPTIONS.map((opt) => (
@@ -677,7 +706,7 @@ export function ClassicsPage() {
               className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
                 favoritesOnly
                   ? 'border-[#F5B749]/60 bg-[#F5B749]/15 text-[#FDE3AC]'
-                  : 'border-[#232B3D] bg-[#090B10] text-[#94A0B8] hover:border-[#3A4868] hover:text-[#EEF2FA]'
+                  : 'border-subtle-border bg-canvas text-ink-secondary hover:border-[#3A4868] hover:text-ink-primary'
               }`}
             >
               <Star
@@ -690,22 +719,22 @@ export function ClassicsPage() {
               <button
                 type="button"
                 onClick={clearFilters}
-                className="inline-flex items-center gap-1 rounded-lg border border-[#232B3D] px-2.5 py-1.5 text-xs text-[#94A0B8] hover:border-[#F05D6C] hover:text-[#F05D6C]"
+                className="inline-flex items-center gap-1 rounded-lg border border-subtle-border px-2.5 py-1.5 text-xs text-ink-secondary hover:border-[#F05D6C] hover:text-[#F05D6C]"
               >
                 <X className="h-3.5 w-3.5" />
                 Limpar
               </button>
             )}
 
-            <div className="ml-auto flex items-center gap-1 rounded-lg border border-[#232B3D] bg-[#090B10] p-0.5">
+            <div className="ml-auto flex items-center gap-1 rounded-lg border border-subtle-border bg-canvas p-0.5">
               <button
                 type="button"
                 aria-label="Visualização em grade"
                 onClick={() => setViewMode('grid')}
                 className={`rounded-md p-1.5 ${
                   viewMode === 'grid'
-                    ? 'bg-[#4C82FF]/20 text-[#EEF2FA]'
-                    : 'text-[#6E7C99] hover:text-[#EEF2FA]'
+                    ? 'bg-accent/20 text-ink-primary'
+                    : 'text-ink-secondary hover:text-ink-primary'
                 }`}
               >
                 <LayoutGrid className="h-3.5 w-3.5" />
@@ -716,8 +745,8 @@ export function ClassicsPage() {
                 onClick={() => setViewMode('list')}
                 className={`rounded-md p-1.5 ${
                   viewMode === 'list'
-                    ? 'bg-[#4C82FF]/20 text-[#EEF2FA]'
-                    : 'text-[#6E7C99] hover:text-[#EEF2FA]'
+                    ? 'bg-accent/20 text-ink-primary'
+                    : 'text-ink-secondary hover:text-ink-primary'
                 }`}
               >
                 <List className="h-3.5 w-3.5" />
@@ -725,34 +754,111 @@ export function ClassicsPage() {
             </div>
           </section>
 
+          {/* Visual Console / Platform Strip (aligned with Big Picture) */}
+          {retroSystems.length > 0 && (
+            <div className="flex shrink-0 items-center gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              <button
+                type="button"
+                onClick={() => setSelectedConsoleKey('all')}
+                className={`inline-flex shrink-0 items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
+                  selectedConsoleKey === 'all'
+                    ? 'border-accent bg-accent/15 text-ink-primary shadow-sm'
+                    : 'border-subtle-border bg-surface text-ink-secondary hover:border-accent/60 hover:text-ink-primary'
+                }`}
+              >
+                Todos ({classicsGames.length})
+              </button>
+              {retroSystems.map((sys) => {
+                const active = selectedConsoleKey === sys.key;
+                return (
+                  <button
+                    key={sys.key}
+                    type="button"
+                    onClick={() => setSelectedConsoleKey(sys.key)}
+                    className={`inline-flex shrink-0 items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
+                      active
+                        ? 'border-accent bg-accent/15 text-ink-primary shadow-sm'
+                        : 'border-subtle-border bg-surface text-ink-secondary hover:border-accent/60 hover:text-ink-primary'
+                    }`}
+                  >
+                    <span className="flex h-5 w-5 items-center justify-center [&>img]:max-h-5 [&>img]:max-w-5 [&>img]:object-contain">
+                      <RetroSystemArt system={sys.key} kind="color" />
+                    </span>
+                    <span>{sys.name}</span>
+                    <span className="rounded bg-canvas/80 px-1.5 py-0.5 text-[10px] tabular-nums opacity-80">
+                      {sys.games.length}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {selectedConsoleKey !== 'all' &&
+            (() => {
+              const activeSys = retroSystems.find((s) => s.key === selectedConsoleKey);
+              if (!activeSys) return null;
+              return (
+                <div className="flex shrink-0 items-center justify-between gap-5 rounded-2xl border border-accent/35 bg-gradient-to-r from-surface via-elevated to-surface px-6 py-4 shadow-lg">
+                  <div className="flex items-center gap-5">
+                    <div className="flex h-16 w-28 shrink-0 items-center justify-center rounded-xl border border-subtle-border bg-canvas/80 p-2 [&>img]:max-h-14 [&>img]:max-w-24 [&>img]:object-contain">
+                      <RetroSystemArt system={activeSys.key} kind="hero" />
+                    </div>
+                    <div>
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-accent">
+                        Plataforma selecionada
+                      </p>
+                      <h3
+                        className="text-xl font-extrabold text-ink-primary"
+                        style={{ fontFamily: 'var(--font-display)' }}
+                      >
+                        {activeSys.name}
+                      </h3>
+                      <p className="text-xs text-ink-secondary">
+                        {activeSys.games.length}{' '}
+                        {activeSys.games.length === 1 ? 'jogo indexado' : 'jogos indexados'}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedConsoleKey('all')}
+                    className="rounded-xl border border-subtle-border bg-canvas px-3.5 py-1.5 text-xs font-semibold text-ink-secondary hover:border-accent hover:text-ink-primary"
+                  >
+                    Mostrar todos
+                  </button>
+                </div>
+              );
+            })()}
+
           {/* Classics Games Box — fills remaining height cleanly with zero overflow */}
           <section className="flex min-h-0 flex-1 flex-col">
             <div className="mb-2 flex shrink-0 items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold text-[#EEF2FA]">
+              <h2 className="text-sm font-semibold text-ink-primary">
                 Biblioteca Clássica ({filteredGames.length}
                 {hasActiveFilters ? ` de ${classicsGames.length}` : ''})
               </h2>
             </div>
 
             {classicsGames.length === 0 ? (
-              <div className="flex flex-1 items-center justify-center rounded-xl border border-[#232B3D] bg-[#11151E] p-10 text-center text-xs text-[#94A0B8]">
+              <div className="flex flex-1 items-center justify-center rounded-xl border border-subtle-border bg-surface p-10 text-center text-xs text-ink-secondary">
                 Nenhum jogo clássico indexado ainda. Adicione uma pasta de ROMs acima ou sincronize
                 sua conta RetroAchievements na aba{' '}
                 <strong className="ml-1">Saves, Memory Cards & Troféus</strong>.
               </div>
             ) : filteredGames.length === 0 ? (
-              <div className="flex flex-1 flex-col items-center justify-center gap-3 rounded-xl border border-[#232B3D] bg-[#0D1017] p-10 text-center text-xs text-[#94A0B8]">
+              <div className="flex flex-1 flex-col items-center justify-center gap-3 rounded-xl border border-subtle-border bg-canvas p-10 text-center text-xs text-ink-secondary">
                 <span>Nenhum clássico corresponde aos filtros selecionados.</span>
                 <button
                   type="button"
                   onClick={clearFilters}
-                  className="rounded-lg border border-[#4C82FF]/40 bg-[#4C82FF]/15 px-3 py-1.5 text-xs font-medium text-[#CFE0FF] hover:bg-[#4C82FF]/25"
+                  className="rounded-lg border border-accent/40 bg-accent/15 px-3 py-1.5 text-xs font-medium text-ink-primary hover:bg-accent/25"
                 >
                   Limpar filtros
                 </button>
               </div>
             ) : (
-              <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-[#232B3D] bg-[#0D1017]">
+              <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-subtle-border bg-canvas">
                 <GameGrid
                   games={filteredGames}
                   viewMode={viewMode}
@@ -776,43 +882,43 @@ export function ClassicsPage() {
               {emulators.map((emu) => (
                 <div
                   key={emu.id}
-                  className="flex flex-col justify-between rounded-xl border border-[#232B3D] bg-[#11151E] p-5"
+                  className="flex flex-col justify-between rounded-xl border border-subtle-border bg-surface p-5"
                 >
                   <div>
                     <div className="flex items-center justify-between gap-2">
-                      <h2 className="text-sm font-semibold text-[#EEF2FA]">{emu.display_name}</h2>
+                      <h2 className="text-sm font-semibold text-ink-primary">{emu.display_name}</h2>
                       <span
                         className={`rounded px-2 py-0.5 text-[11px] font-medium ${
                           emu.is_detected
                             ? 'bg-[#2FD187]/15 text-[#2FD187]'
-                            : 'bg-[#181E2B] text-[#6E7C99]'
+                            : 'bg-elevated text-ink-secondary'
                         }`}
                       >
                         {emu.is_detected ? 'Detectado neste PC' : 'Não configurado'}
                       </span>
                     </div>
-                    <div className="mt-1.5 text-xs text-[#94A0B8]">
+                    <div className="mt-1.5 text-xs text-ink-secondary">
                       Sistemas: {emu.supported_systems.join(', ')}
                     </div>
                     <div className="mt-3 space-y-1 text-[11px]">
-                      <div className="truncate font-mono text-[#CBD5E8]">
-                        <span className="text-[#6E7C99]">Executável: </span>
+                      <div className="truncate font-mono text-ink-primary/85">
+                        <span className="text-ink-secondary">Executável: </span>
                         {emu.exe_path ?? 'Não definido (selecione o .exe)'}
                       </div>
                       {emu.user_data_dir && (
-                        <div className="truncate font-mono text-[#94A0B8]">
-                          <span className="text-[#6E7C99]">Dados/Saves: </span>
+                        <div className="truncate font-mono text-ink-secondary">
+                          <span className="text-ink-secondary">Dados/Saves: </span>
                           {emu.user_data_dir}
                         </div>
                       )}
                     </div>
                   </div>
 
-                  <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-[#232B3D] pt-3">
+                  <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-subtle-border pt-3">
                     <button
                       type="button"
                       onClick={() => void handlePickEmulatorExe(emu.id)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#232B3D] bg-[#181E2B] px-3 py-1.5 text-xs font-medium text-[#EEF2FA] hover:border-[#4C82FF]"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-subtle-border bg-elevated px-3 py-1.5 text-xs font-medium text-ink-primary hover:border-accent"
                     >
                       <FolderOpen className="h-3.5 w-3.5" />
                       {emu.exe_path ? 'Alterar .exe' : 'Selecionar .exe'}
@@ -822,7 +928,7 @@ export function ClassicsPage() {
                         type="button"
                         disabled={launchEmuMutation.isPending}
                         onClick={() => launchEmuMutation.mutate(emu.id)}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#4C82FF] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#3B71EE]"
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#3B71EE]"
                       >
                         <Play className="h-3.5 w-3.5" />
                         Abrir emulador
@@ -838,9 +944,9 @@ export function ClassicsPage() {
             <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
               {/* RetroAchievements + Local Emulator Trophies */}
               <section className="space-y-5">
-                <div className="rounded-xl border border-[#232B3D] bg-[#11151E] p-5">
+                <div className="rounded-xl border border-subtle-border bg-surface p-5">
                   <div className="flex items-center justify-between gap-2">
-                    <h2 className="flex items-center gap-2 text-sm font-semibold text-[#EEF2FA]">
+                    <h2 className="flex items-center gap-2 text-sm font-semibold text-ink-primary">
                       <Trophy className="h-4 w-4 text-[#F5B749]" />
                       RetroAchievements (API Oficial · Opt-in)
                     </h2>
@@ -848,7 +954,7 @@ export function ClassicsPage() {
                       className={`rounded px-2 py-0.5 text-[11px] font-medium ${
                         overview?.retroachievements.configured
                           ? 'bg-[#2FD187]/15 text-[#2FD187]'
-                          : 'bg-[#181E2B] text-[#94A0B8]'
+                          : 'bg-elevated text-ink-secondary'
                       }`}
                     >
                       {overview?.retroachievements.configured
@@ -856,15 +962,15 @@ export function ClassicsPage() {
                         : 'Não configurado'}
                     </span>
                   </div>
-                  <p className="mt-1.5 text-xs text-[#94A0B8]">
+                  <p className="mt-1.5 text-xs text-ink-secondary">
                     Sua Web API Key é armazenada exclusivamente no{' '}
-                    <strong className="text-[#CBD5E8]">Windows Credential Manager</strong> (nunca em
-                    texto claro no SQLite).
+                    <strong className="text-ink-primary/85">Windows Credential Manager</strong>{' '}
+                    (nunca em texto claro no SQLite).
                   </p>
 
                   <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div>
-                      <label htmlFor="ra-user" className="block text-[11px] text-[#94A0B8]">
+                      <label htmlFor="ra-user" className="block text-[11px] text-ink-secondary">
                         Usuário RetroAchievements
                       </label>
                       <input
@@ -873,11 +979,11 @@ export function ClassicsPage() {
                         value={raUserInput}
                         onChange={(e) => setRaUserInput(e.target.value)}
                         placeholder={overview?.retroachievements.username ?? 'Seu usuário RA'}
-                        className="mt-1 w-full rounded-lg border border-[#232B3D] bg-[#090B10] px-3 py-2 text-xs text-[#EEF2FA]"
+                        className="mt-1 w-full rounded-lg border border-subtle-border bg-canvas px-3 py-2 text-xs text-ink-primary"
                       />
                     </div>
                     <div>
-                      <label htmlFor="ra-key" className="block text-[11px] text-[#94A0B8]">
+                      <label htmlFor="ra-key" className="block text-[11px] text-ink-secondary">
                         Web API Key
                       </label>
                       <input
@@ -886,7 +992,7 @@ export function ClassicsPage() {
                         value={raKeyInput}
                         onChange={(e) => setRaKeyInput(e.target.value)}
                         placeholder="Cole sua Web API Key (retroachievements.org/settings)"
-                        className="mt-1 w-full rounded-lg border border-[#232B3D] bg-[#090B10] px-3 py-2 text-xs text-[#EEF2FA]"
+                        className="mt-1 w-full rounded-lg border border-subtle-border bg-canvas px-3 py-2 text-xs text-ink-primary"
                       />
                     </div>
                   </div>
@@ -896,7 +1002,7 @@ export function ClassicsPage() {
                       type="button"
                       disabled={saveRaMutation.isPending}
                       onClick={() => saveRaMutation.mutate()}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#4C82FF] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
                     >
                       <KeyRound className="h-3.5 w-3.5" />
                       Salvar credenciais
@@ -905,7 +1011,7 @@ export function ClassicsPage() {
                       type="button"
                       disabled={!overview?.retroachievements.configured || syncRaMutation.isPending}
                       onClick={() => syncRaMutation.mutate()}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#232B3D] bg-[#181E2B] px-3.5 py-2 text-xs font-medium text-[#EEF2FA] hover:border-[#F5B749] disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-subtle-border bg-elevated px-3.5 py-2 text-xs font-medium text-ink-primary hover:border-[#F5B749] disabled:opacity-50"
                     >
                       <RefreshCw
                         className={`h-3.5 w-3.5 ${syncRaMutation.isPending ? 'animate-spin' : ''}`}
@@ -916,7 +1022,7 @@ export function ClassicsPage() {
                       <button
                         type="button"
                         onClick={() => deleteRaMutation.mutate()}
-                        className="rounded-lg border border-[#232B3D] px-3 py-2 text-xs text-[#F05D6C] hover:border-[#F05D6C]"
+                        className="rounded-lg border border-subtle-border px-3 py-2 text-xs text-[#F05D6C] hover:border-[#F05D6C]"
                       >
                         Remover chave
                       </button>
@@ -924,17 +1030,17 @@ export function ClassicsPage() {
                   </div>
                 </div>
 
-                <div className="rounded-xl border border-[#232B3D] bg-[#11151E] p-5">
+                <div className="rounded-xl border border-subtle-border bg-surface p-5">
                   <div className="flex items-center justify-between gap-2">
-                    <h2 className="flex items-center gap-2 text-sm font-semibold text-[#EEF2FA]">
+                    <h2 className="flex items-center gap-2 text-sm font-semibold text-ink-primary">
                       <ShieldCheck className="h-4 w-4 text-[#38BDF8]" />
                       Troféus Locais de Emuladores (shadPS4 / RPCS3)
                     </h2>
                   </div>
-                  <p className="mt-1.5 text-xs text-[#94A0B8]">
+                  <p className="mt-1.5 text-xs text-ink-secondary">
                     Lê somente leitura os arquivos locais{' '}
-                    <code className="text-[#CBD5E8]">TROP.XML</code> e{' '}
-                    <code className="text-[#CBD5E8]">TROPCONF.SFM</code> do shadPS4 e RPCS3,
+                    <code className="text-ink-primary/85">TROP.XML</code> e{' '}
+                    <code className="text-ink-primary/85">TROPCONF.SFM</code> do shadPS4 e RPCS3,
                     exibidos na aba Conquistas com o selo{' '}
                     <strong className="text-[#BAE6FD]">Emulador (Local)</strong>.
                   </p>
@@ -950,7 +1056,7 @@ export function ClassicsPage() {
                       />
                       Importar troféus locais agora
                     </button>
-                    <Link to="/achievements" className="text-xs text-[#4C82FF] hover:underline">
+                    <Link to="/achievements" className="text-xs text-accent hover:underline">
                       Ver na Central de Conquistas →
                     </Link>
                   </div>
@@ -959,35 +1065,35 @@ export function ClassicsPage() {
 
               {/* Local Save & Memory Card Backups */}
               <section className="space-y-4">
-                <div className="rounded-xl border border-[#232B3D] bg-[#11151E] p-5">
-                  <h2 className="flex items-center gap-2 text-sm font-semibold text-[#EEF2FA]">
+                <div className="rounded-xl border border-subtle-border bg-surface p-5">
+                  <h2 className="flex items-center gap-2 text-sm font-semibold text-ink-primary">
                     <Archive className="h-4 w-4 text-[#2FD187]" />
                     Backup Local de Saves & Memory Cards
                   </h2>
-                  <p className="mt-1 text-xs text-[#94A0B8]">
+                  <p className="mt-1 text-xs text-ink-secondary">
                     Crie snapshots locais (ou direto na sua pasta OneDrive/Google Drive) sem
                     precisar de assinatura paga.
                   </p>
 
                   <div className="mt-4 space-y-2.5">
                     {(overview?.save_targets.length ?? 0) === 0 ? (
-                      <div className="rounded-lg border border-[#232B3D] bg-[#0D1017] p-4 text-xs text-[#94A0B8]">
+                      <div className="rounded-lg border border-subtle-border bg-canvas p-4 text-xs text-ink-secondary">
                         Nenhuma pasta de saves/Memory Cards detectada ainda.
                       </div>
                     ) : (
                       overview?.save_targets.map((target) => (
                         <div
                           key={target.source_id}
-                          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#232B3D] bg-[#0D1017] p-3 text-xs"
+                          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-subtle-border bg-canvas p-3 text-xs"
                         >
                           <div className="min-w-0 flex-1">
-                            <div className="font-semibold text-[#EEF2FA]">
+                            <div className="font-semibold text-ink-primary">
                               {target.source_label}
                             </div>
-                            <div className="mt-0.5 truncate font-mono text-[10px] text-[#6E7C99]">
+                            <div className="mt-0.5 truncate font-mono text-[10px] text-ink-secondary">
                               {target.source_path}
                             </div>
-                            <div className="mt-1 text-[11px] tabular-nums text-[#94A0B8]">
+                            <div className="mt-1 text-[11px] tabular-nums text-ink-secondary">
                               {target.file_count} arquivo(s) · {formatBytes(target.size_bytes)}
                             </div>
                           </div>
@@ -1007,7 +1113,7 @@ export function ClassicsPage() {
                               type="button"
                               disabled={backupSaveMutation.isPending}
                               onClick={() => void handleBackupToCustomFolder(target.source_id)}
-                              className="rounded-lg border border-[#232B3D] bg-[#181E2B] px-2.5 py-1.5 text-[11px] text-[#CBD5E8] hover:border-[#4C82FF]"
+                              className="rounded-lg border border-subtle-border bg-elevated px-2.5 py-1.5 text-[11px] text-ink-primary/85 hover:border-accent"
                               title="Escolher pasta destino (ex.: OneDrive/Drive)"
                             >
                               Escolher pasta...
@@ -1019,23 +1125,23 @@ export function ClassicsPage() {
                   </div>
 
                   {(overview?.recent_backups.length ?? 0) > 0 && (
-                    <div className="mt-5 border-t border-[#232B3D] pt-4">
-                      <h3 className="text-xs font-semibold text-[#CBD5E8]">
+                    <div className="mt-5 border-t border-subtle-border pt-4">
+                      <h3 className="text-xs font-semibold text-ink-primary/85">
                         Backups recentes ({overview?.recent_backups.length})
                       </h3>
                       <div className="mt-2 max-h-48 space-y-1.5 overflow-y-auto pr-1">
                         {overview?.recent_backups.map((b) => (
                           <div
                             key={b.id}
-                            className="rounded-lg border border-[#232B3D] bg-[#0D1017] px-3 py-2 text-[11px]"
+                            className="rounded-lg border border-subtle-border bg-canvas px-3 py-2 text-[11px]"
                           >
                             <div className="flex items-center justify-between gap-2">
-                              <span className="font-medium text-[#EEF2FA]">{b.source_label}</span>
-                              <span className="tabular-nums text-[#94A0B8]">
+                              <span className="font-medium text-ink-primary">{b.source_label}</span>
+                              <span className="tabular-nums text-ink-secondary">
                                 {b.file_count} arqs · {formatBytes(b.size_bytes)}
                               </span>
                             </div>
-                            <div className="mt-0.5 truncate font-mono text-[10px] text-[#6E7C99]">
+                            <div className="mt-0.5 truncate font-mono text-[10px] text-ink-secondary">
                               {b.backup_path} · {formatDateTimePtBr(b.created_at)}
                             </div>
                           </div>

@@ -29,6 +29,8 @@ import { ArtworkPickerModal } from '../components/ArtworkPickerModal';
 import { GameArtwork } from '../components/GameArtwork';
 import { GameGrid } from '../components/GameGrid';
 import { RemoveRecompModal, type RemoveRecompTarget } from '../components/RemoveRecompModal';
+import { RetroSystemArt } from '../components/RetroSystemShelf';
+import { groupRetroSystems } from '../lib/consoleRetro';
 import { formatBytes } from '../lib/format';
 import { nexusApi } from '../lib/ipc';
 import { useUiStore } from '../store/uiStore';
@@ -79,7 +81,7 @@ export function RecompsPage() {
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [newTitle, setNewTitle] = useState('');
   const [newExe, setNewExe] = useState('');
-  const [newPlatform, setNewPlatform] = useState('Nintendo 64');
+  const [newPlatform, setNewPlatform] = useState('');
   const [newArgs, setNewArgs] = useState('');
   const [newWorkingDir, setNewWorkingDir] = useState('');
   const [newProjectUrl, setNewProjectUrl] = useState('');
@@ -438,10 +440,16 @@ export function RecompsPage() {
     }
   };
 
+  const [selectedConsoleKey, setSelectedConsoleKey] = useState<string>('all');
   const allGames = gamesQuery.data ?? [];
   const availableGames = useMemo(() => allGames.filter((g) => g.is_installed), [allGames]);
   const unavailableGames = useMemo(() => allGames.filter((g) => !g.is_installed), [allGames]);
-  const displayedGames = originFilter === 'unavailable' ? unavailableGames : availableGames;
+  const baseDisplayedGames = originFilter === 'unavailable' ? unavailableGames : availableGames;
+  const retroSystems = useMemo(() => groupRetroSystems(baseDisplayedGames), [baseDisplayedGames]);
+  const displayedGames = useMemo(() => {
+    if (selectedConsoleKey === 'all') return baseDisplayedGames;
+    return retroSystems.find((s) => s.key === selectedConsoleKey)?.games ?? [];
+  }, [baseDisplayedGames, retroSystems, selectedConsoleKey]);
   const customCount = useMemo(
     () => availableGames.filter((g) => g.provider_ids.includes('recomps')).length,
     [availableGames],
@@ -454,14 +462,14 @@ export function RecompsPage() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#232B3D] bg-[#0D1017] px-6 py-4">
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-subtle-border bg-canvas px-6 py-4">
         <div>
           <div className="flex flex-wrap items-center gap-2.5">
             <h1
-              className="flex items-center gap-2 text-xl font-semibold tracking-tight text-[#EEF2FA]"
+              className="flex items-center gap-2 text-xl font-semibold tracking-tight text-ink-primary"
               style={{ fontFamily: 'var(--font-display)' }}
             >
-              <Rocket className="h-5 w-5 text-[#4C82FF]" />
+              <Rocket className="h-5 w-5 text-accent" />
               Recomps & Portes Nativos
             </h1>
             <span className="rounded border border-[#2FD187]/35 bg-[#2FD187]/15 px-2 py-0.5 text-[11px] font-medium text-[#2FD187]">
@@ -478,7 +486,7 @@ export function RecompsPage() {
               </button>
             )}
           </div>
-          <p className="mt-1 text-xs text-[#94A0B8]">
+          <p className="mt-1 text-xs text-ink-secondary">
             Central dedicada a recompilações nativas e portes de PC (Zelda 64, Sonic Unleashed,
             OpenGOAL, Ship of Harkinian, CBFD-Recompiled) — unificando seus Recomps locais (
             {customCount}) com os instalados pelo GameWave ({gamewaveCount}).
@@ -489,7 +497,7 @@ export function RecompsPage() {
           <button
             type="button"
             onClick={() => setAddModalOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#4C82FF] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#3B71EE]"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#3B71EE]"
           >
             <Plus className="h-3.5 w-3.5" />
             Adicionar Recomp
@@ -498,7 +506,7 @@ export function RecompsPage() {
           <button
             type="button"
             onClick={() => void handleStartBatchScan()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#4C82FF]/40 bg-[#4C82FF]/15 px-3 py-2 text-xs font-medium text-[#CFE0FF] hover:bg-[#4C82FF]/25"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-accent/40 bg-accent/15 px-3 py-2 text-xs font-medium text-ink-primary hover:bg-accent/25"
           >
             <FolderSearch className="h-3.5 w-3.5" />
             Escanear pasta em lote
@@ -508,7 +516,7 @@ export function RecompsPage() {
             type="button"
             disabled={verifyMutation.isPending}
             onClick={handleManualVerify}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#232B3D] bg-[#181E2B] px-3 py-2 text-xs font-medium text-[#EEF2FA] hover:border-[#2FD187]"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-subtle-border bg-elevated px-3 py-2 text-xs font-medium text-ink-primary hover:border-[#2FD187]"
             title="Verificar se pastas e executáveis continuam presentes no disco"
           >
             <ShieldCheck
@@ -521,7 +529,7 @@ export function RecompsPage() {
             type="button"
             disabled={refreshGameWaveMutation.isPending}
             onClick={() => refreshGameWaveMutation.mutate()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#232B3D] bg-[#181E2B] px-3 py-2 text-xs font-medium text-[#EEF2FA] hover:border-[#3A4868]"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-subtle-border bg-elevated px-3 py-2 text-xs font-medium text-ink-primary hover:border-[#3A4868]"
             title="Atualizar portes instalados do GameWave"
           >
             <RefreshCw
@@ -534,7 +542,7 @@ export function RecompsPage() {
             <button
               type="button"
               onClick={() => setExclusionsModalOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#232B3D] bg-[#11151E] px-3 py-2 text-xs font-medium text-[#94A0B8] hover:border-[#3A4868] hover:text-[#EEF2FA]"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-subtle-border bg-surface px-3 py-2 text-xs font-medium text-ink-secondary hover:border-[#3A4868] hover:text-ink-primary"
               title="Gerenciar Recomps removidas que não serão reimportadas automaticamente"
             >
               <History className="h-3.5 w-3.5" />
@@ -544,7 +552,7 @@ export function RecompsPage() {
 
           <Link
             to="/gamewave"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#232B3D] bg-[#11151E] px-3 py-2 text-xs font-medium text-[#94A0B8] hover:border-[#3A4868] hover:text-[#EEF2FA]"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-subtle-border bg-surface px-3 py-2 text-xs font-medium text-ink-secondary hover:border-[#3A4868] hover:text-ink-primary"
           >
             <Compass className="h-3.5 w-3.5" />
             Catálogo GameWave
@@ -555,7 +563,7 @@ export function RecompsPage() {
       {feedback && (
         <div
           role="status"
-          className="flex items-center justify-between border-b border-[#4C82FF]/30 bg-[#131C30] px-6 py-2 text-xs text-[#CFE0FF]"
+          className="flex items-center justify-between border-b border-accent/30 bg-elevated px-6 py-2 text-xs text-ink-primary"
         >
           <span>{feedback}</span>
           <button
@@ -571,9 +579,9 @@ export function RecompsPage() {
 
       {/* Quick Launch & Pin Management Strip (available Recomps only) */}
       {availableGames.length > 0 && originFilter !== 'unavailable' && (
-        <div className="border-b border-[#232B3D]/70 bg-[#0D111A] px-6 py-2.5">
+        <div className="border-b border-subtle-border/70 bg-surface px-6 py-2.5">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-[#6E7C99]">
+            <span className="inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-ink-secondary">
               <Play className="h-3 w-3 text-[#2FD187]" />
               Acesso rápido:
             </span>
@@ -584,8 +592,8 @@ export function RecompsPage() {
                   key={g.id}
                   className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs ${
                     g.is_pinned
-                      ? 'border-[#4C82FF]/50 bg-[#4C82FF]/15 text-[#EEF2FA]'
-                      : 'border-[#232B3D] bg-[#11151E] text-[#CBD5E8]'
+                      ? 'border-accent/50 bg-accent/15 text-ink-primary'
+                      : 'border-subtle-border bg-surface text-ink-primary/85'
                   }`}
                 >
                   <Link
@@ -594,7 +602,7 @@ export function RecompsPage() {
                   >
                     {g.canonical_title}
                   </Link>
-                  <span className="rounded bg-[#090B10]/70 px-1.5 py-0.5 text-[9px] text-[#94A0B8]">
+                  <span className="rounded bg-canvas/70 px-1.5 py-0.5 text-[9px] text-ink-secondary">
                     {isUserRecomp ? 'Local' : 'GameWave'}
                   </span>
                   <button
@@ -609,7 +617,7 @@ export function RecompsPage() {
                     type="button"
                     onClick={() => togglePinMutation.mutate(g)}
                     title={g.is_pinned ? 'Desafixar' : 'Fixar no topo'}
-                    className="rounded p-0.5 text-[#94A0B8] hover:text-[#4C82FF]"
+                    className="rounded p-0.5 text-ink-secondary hover:text-accent"
                   >
                     {g.is_pinned ? <PinOff className="h-3 w-3" /> : <Pin className="h-3 w-3" />}
                   </button>
@@ -617,7 +625,7 @@ export function RecompsPage() {
                     type="button"
                     onClick={() => void handleRelocateFolder(g)}
                     title="Alterar pasta de instalação"
-                    className="rounded p-0.5 text-[#94A0B8] hover:text-[#4C82FF]"
+                    className="rounded p-0.5 text-ink-secondary hover:text-accent"
                   >
                     <FolderSync className="h-3 w-3" />
                   </button>
@@ -625,7 +633,7 @@ export function RecompsPage() {
                     type="button"
                     onClick={() => void handleOpenQuickEdit(g)}
                     title="Localizar executável, argumentos e processo"
-                    className="rounded p-0.5 text-[#94A0B8] hover:text-[#EEF2FA]"
+                    className="rounded p-0.5 text-ink-secondary hover:text-ink-primary"
                   >
                     <Settings2 className="h-3 w-3" />
                   </button>
@@ -633,7 +641,7 @@ export function RecompsPage() {
                     type="button"
                     onClick={() => void handleOpenRemoveModal(g)}
                     title="Remover do launcher"
-                    className="rounded p-0.5 text-[#94A0B8] hover:text-[#F05D6C]"
+                    className="rounded p-0.5 text-ink-secondary hover:text-[#F05D6C]"
                   >
                     <Trash2 className="h-3 w-3" />
                   </button>
@@ -645,21 +653,21 @@ export function RecompsPage() {
       )}
 
       {/* Search & Origin Filter Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#232B3D]/70 bg-[#0B0E15] px-6 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-subtle-border/70 bg-[#0B0E15] px-6 py-2.5">
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="relative">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#6E7C99]" />
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-secondary" />
             <input
               type="search"
               value={localSearch}
               onChange={(e) => setLocalSearch(e.target.value)}
               placeholder="Filtrar Recomps e Portes..."
               aria-label="Filtrar Recomps e Portes"
-              className="w-64 rounded-lg border border-[#232B3D] bg-[#090B10] py-1.5 pl-8 pr-3 text-xs text-[#EEF2FA] placeholder:text-[#5B6780] focus:border-[#4C82FF] focus:outline-none"
+              className="w-64 rounded-lg border border-subtle-border bg-canvas py-1.5 pl-8 pr-3 text-xs text-ink-primary placeholder:text-[#5B6780] focus:border-accent focus:outline-none"
             />
           </div>
 
-          <fieldset className="inline-flex rounded-lg border border-[#232B3D] bg-[#11151E] p-0.5">
+          <fieldset className="inline-flex rounded-lg border border-subtle-border bg-surface p-0.5">
             {(
               [
                 { id: 'all', label: `Disponíveis (${availableGames.length})` },
@@ -677,8 +685,8 @@ export function RecompsPage() {
                   originFilter === opt.id
                     ? opt.id === 'unavailable'
                       ? 'bg-[#F5B749]/20 text-[#FDE3AC]'
-                      : 'bg-[#232B3D] text-[#EEF2FA]'
-                    : 'text-[#94A0B8] hover:text-[#EEF2FA]'
+                      : 'bg-[#232B3D] text-ink-primary'
+                    : 'text-ink-secondary hover:text-ink-primary'
                 }`}
               >
                 {opt.label}
@@ -688,7 +696,7 @@ export function RecompsPage() {
         </div>
 
         <fieldset
-          className="inline-flex rounded-lg border border-[#232B3D] bg-[#11151E] p-0.5"
+          className="inline-flex rounded-lg border border-subtle-border bg-surface p-0.5"
           aria-label="Modo de visualização"
         >
           <button
@@ -698,8 +706,8 @@ export function RecompsPage() {
             onClick={() => setViewMode('grid')}
             className={`rounded-md p-1.5 ${
               viewMode === 'grid'
-                ? 'bg-[#232B3D] text-[#EEF2FA]'
-                : 'text-[#94A0B8] hover:text-[#EEF2FA]'
+                ? 'bg-[#232B3D] text-ink-primary'
+                : 'text-ink-secondary hover:text-ink-primary'
             }`}
           >
             <LayoutGrid className="h-3.5 w-3.5" />
@@ -711,8 +719,8 @@ export function RecompsPage() {
             onClick={() => setViewMode('list')}
             className={`rounded-md p-1.5 ${
               viewMode === 'list'
-                ? 'bg-[#232B3D] text-[#EEF2FA]'
-                : 'text-[#94A0B8] hover:text-[#EEF2FA]'
+                ? 'bg-[#232B3D] text-ink-primary'
+                : 'text-ink-secondary hover:text-ink-primary'
             }`}
           >
             <List className="h-3.5 w-3.5" />
@@ -720,21 +728,98 @@ export function RecompsPage() {
         </fieldset>
       </div>
 
+      {retroSystems.length > 0 && originFilter !== 'unavailable' && (
+        <div className="flex shrink-0 items-center gap-2 overflow-x-auto border-b border-subtle-border bg-surface/60 px-6 py-2.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <button
+            type="button"
+            onClick={() => setSelectedConsoleKey('all')}
+            className={`inline-flex shrink-0 items-center gap-2 rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition ${
+              selectedConsoleKey === 'all'
+                ? 'border-accent bg-accent/15 text-ink-primary shadow-sm'
+                : 'border-subtle-border bg-surface text-ink-secondary hover:border-accent/60 hover:text-ink-primary'
+            }`}
+          >
+            Todas as plataformas ({baseDisplayedGames.length})
+          </button>
+          {retroSystems.map((sys) => {
+            const active = selectedConsoleKey === sys.key;
+            return (
+              <button
+                key={sys.key}
+                type="button"
+                onClick={() => setSelectedConsoleKey(sys.key)}
+                className={`inline-flex shrink-0 items-center gap-2 rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition ${
+                  active
+                    ? 'border-accent bg-accent/15 text-ink-primary shadow-sm'
+                    : 'border-subtle-border bg-surface text-ink-secondary hover:border-accent/60 hover:text-ink-primary'
+                }`}
+              >
+                <span className="flex h-5 w-5 items-center justify-center [&>img]:max-h-5 [&>img]:max-w-5 [&>img]:object-contain">
+                  <RetroSystemArt system={sys.key} kind="color" />
+                </span>
+                <span>{sys.name}</span>
+                <span className="rounded bg-canvas/80 px-1.5 py-0.5 text-[10px] tabular-nums opacity-80">
+                  {sys.games.length}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {selectedConsoleKey !== 'all' &&
+        originFilter !== 'unavailable' &&
+        (() => {
+          const activeSys = retroSystems.find((s) => s.key === selectedConsoleKey);
+          if (!activeSys) return null;
+          return (
+            <div className="mx-6 mt-4 flex shrink-0 items-center justify-between gap-5 rounded-2xl border border-accent/35 bg-gradient-to-r from-surface via-elevated to-surface px-6 py-4 shadow-lg">
+              <div className="flex items-center gap-5">
+                <div className="flex h-16 w-28 shrink-0 items-center justify-center rounded-xl border border-subtle-border bg-canvas/80 p-2 [&>img]:max-h-14 [&>img]:max-w-24 [&>img]:object-contain">
+                  <RetroSystemArt system={activeSys.key} kind="hero" />
+                </div>
+                <div>
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-accent">
+                    Plataforma selecionada
+                  </p>
+                  <h3
+                    className="text-xl font-extrabold text-ink-primary"
+                    style={{ fontFamily: 'var(--font-display)' }}
+                  >
+                    {activeSys.name}
+                  </h3>
+                  <p className="text-xs text-ink-secondary">
+                    {activeSys.games.length}{' '}
+                    {activeSys.games.length === 1 ? 'porte / recomp' : 'portes / recomps'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedConsoleKey('all')}
+                className="rounded-xl border border-subtle-border bg-canvas px-3.5 py-1.5 text-xs font-semibold text-ink-secondary hover:border-accent hover:text-ink-primary"
+              >
+                Mostrar todas
+              </button>
+            </div>
+          );
+        })()}
+
       {gamesQuery.isLoading ? (
         <div className="grid grid-cols-2 gap-5 p-6 sm:grid-cols-4 lg:grid-cols-6">
           {['r1', 'r2', 'r3', 'r4', 'r5', 'r6'].map((slot) => (
-            <div key={slot} className="aspect-[2/3] animate-pulse rounded-lg bg-[#141925]" />
+            <div key={slot} className="aspect-[2/3] animate-pulse rounded-lg bg-elevated" />
           ))}
         </div>
       ) : originFilter === 'unavailable' ? (
         <div className="min-h-0 flex-1 overflow-y-auto p-6">
           {unavailableGames.length === 0 ? (
-            <div className="flex flex-col items-center justify-center rounded-xl border border-[#232B3D] bg-[#11151E] p-12 text-center">
+            <div className="flex flex-col items-center justify-center rounded-xl border border-subtle-border bg-surface p-12 text-center">
               <ShieldCheck className="h-10 w-10 text-[#2FD187]" />
-              <p className="mt-3 text-sm font-semibold text-[#EEF2FA]">
+              <p className="mt-3 text-sm font-semibold text-ink-primary">
                 Todas as suas Recomps estão íntegras e acessíveis
               </p>
-              <p className="mt-1 text-xs text-[#94A0B8]">
+              <p className="mt-1 text-xs text-ink-secondary">
                 Nenhuma pasta ou executável ausente foi detectado.
               </p>
             </div>
@@ -750,10 +835,10 @@ export function RecompsPage() {
                 return (
                   <div
                     key={g.id}
-                    className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#232B3D] bg-[#11151E] p-4"
+                    className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-subtle-border bg-surface p-4"
                   >
                     <div className="flex min-w-0 items-center gap-3.5">
-                      <div className="h-16 w-12 shrink-0 overflow-hidden rounded-lg bg-[#0D1017] opacity-75">
+                      <div className="h-16 w-12 shrink-0 overflow-hidden rounded-lg bg-canvas opacity-75">
                         <GameArtwork
                           gameId={g.id}
                           title={g.canonical_title}
@@ -767,7 +852,7 @@ export function RecompsPage() {
                       <div className="min-w-0">
                         <Link
                           to={`/game/${g.id}`}
-                          className="truncate text-sm font-semibold text-[#EEF2FA] hover:text-[#4C82FF]"
+                          className="truncate text-sm font-semibold text-ink-primary hover:text-accent"
                         >
                           {g.canonical_title}
                         </Link>
@@ -799,7 +884,7 @@ export function RecompsPage() {
                       <button
                         type="button"
                         onClick={() => void handleRelocateFolder(g)}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#4C82FF] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#3B71EE]"
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#3B71EE]"
                       >
                         <FolderSync className="h-3.5 w-3.5" />
                         Alterar pasta
@@ -807,7 +892,7 @@ export function RecompsPage() {
                       <button
                         type="button"
                         onClick={() => void handleOpenQuickEdit(g)}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#232B3D] bg-[#181E2B] px-3 py-1.5 text-xs font-medium text-[#EEF2FA] hover:border-[#4C82FF]"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-subtle-border bg-elevated px-3 py-1.5 text-xs font-medium text-ink-primary hover:border-accent"
                       >
                         <Settings2 className="h-3.5 w-3.5" />
                         Localizar executável
@@ -815,7 +900,7 @@ export function RecompsPage() {
                       <button
                         type="button"
                         onClick={handleManualVerify}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#232B3D] bg-[#181E2B] px-2.5 py-1.5 text-xs text-[#94A0B8] hover:text-[#EEF2FA]"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-subtle-border bg-elevated px-2.5 py-1.5 text-xs text-ink-secondary hover:text-ink-primary"
                         title="Verificar novamente"
                       >
                         <RefreshCw className="h-3.5 w-3.5" />
@@ -838,10 +923,10 @@ export function RecompsPage() {
       ) : displayedGames.length === 0 ? (
         <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
           <Rocket className="h-10 w-10 text-[#5B6780]" />
-          <p className="mt-3 text-base font-semibold text-[#EEF2FA]">
+          <p className="mt-3 text-base font-semibold text-ink-primary">
             Nenhum Recomp ou Port Nativo disponível neste filtro
           </p>
-          <p className="mt-1 max-w-md text-xs text-[#94A0B8]">
+          <p className="mt-1 max-w-md text-xs text-ink-secondary">
             Clique em <strong>Adicionar Recomp</strong> para cadastrar qualquer recompilação do seu
             PC (como Zelda 64 Recompiled, Sonic Unleashed Recompiled, Ship of Harkinian) ou use{' '}
             <strong>Escanear pasta em lote</strong>.
@@ -878,15 +963,15 @@ export function RecompsPage() {
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-lg rounded-xl border border-[#232B3D] bg-[#11151E] p-6 shadow-2xl">
+          <div className="w-full max-w-lg rounded-xl border border-subtle-border bg-surface p-6 shadow-2xl">
             <div className="flex items-center justify-between">
-              <h2 className="text-base font-semibold text-[#EEF2FA]">
+              <h2 className="text-base font-semibold text-ink-primary">
                 Adicionar Recomp / Port Nativo
               </h2>
               <button
                 type="button"
                 onClick={() => setAddModalOpen(false)}
-                className="rounded p-1 text-[#94A0B8] hover:bg-[#181E2B]"
+                className="rounded p-1 text-ink-secondary hover:bg-elevated"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -894,7 +979,7 @@ export function RecompsPage() {
 
             <div className="mt-4 space-y-3 text-xs">
               <div>
-                <label htmlFor="recomp-exe" className="block text-[#94A0B8]">
+                <label htmlFor="recomp-exe" className="block text-ink-secondary">
                   Executável ou script (.exe, .bat, .cmd, .py, .pyw) *
                 </label>
                 <div className="mt-1 flex gap-1.5">
@@ -904,12 +989,12 @@ export function RecompsPage() {
                     value={newExe}
                     onChange={(e) => setNewExe(e.target.value)}
                     placeholder="Ex.: D:\Recomps\Port\game.exe, run.bat ou launch.py"
-                    className="min-w-0 flex-1 rounded-lg border border-[#232B3D] bg-[#090B10] px-3 py-2 font-mono text-[#EEF2FA]"
+                    className="min-w-0 flex-1 rounded-lg border border-subtle-border bg-canvas px-3 py-2 font-mono text-ink-primary"
                   />
                   <button
                     type="button"
                     onClick={() => void handlePickAddExe()}
-                    className="rounded-lg border border-[#232B3D] bg-[#181E2B] px-2.5 py-2 text-[#EEF2FA] hover:border-[#4C82FF]"
+                    className="rounded-lg border border-subtle-border bg-elevated px-2.5 py-2 text-ink-primary hover:border-accent"
                     title="Selecionar executável ou script (.exe, .bat, .cmd, .py, .pyw)"
                   >
                     <FolderOpen className="h-3.5 w-3.5" />
@@ -919,7 +1004,7 @@ export function RecompsPage() {
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
-                  <label htmlFor="recomp-title" className="block text-[#94A0B8]">
+                  <label htmlFor="recomp-title" className="block text-ink-secondary">
                     Nome do jogo *
                   </label>
                   <input
@@ -928,19 +1013,20 @@ export function RecompsPage() {
                     value={newTitle}
                     onChange={(e) => setNewTitle(e.target.value)}
                     placeholder="Ex.: Majora's Mask Recompiled"
-                    className="mt-1 w-full rounded-lg border border-[#232B3D] bg-[#090B10] px-3 py-2 text-[#EEF2FA]"
+                    className="mt-1 w-full rounded-lg border border-subtle-border bg-canvas px-3 py-2 text-ink-primary"
                   />
                 </div>
                 <div>
-                  <label htmlFor="recomp-console" className="block text-[#94A0B8]">
+                  <label htmlFor="recomp-console" className="block text-ink-secondary">
                     Console / Plataforma original
                   </label>
                   <select
                     id="recomp-console"
                     value={newPlatform}
                     onChange={(e) => setNewPlatform(e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-[#232B3D] bg-[#090B10] px-3 py-2 text-[#EEF2FA]"
+                    className="mt-1 w-full rounded-lg border border-subtle-border bg-canvas px-3 py-2 text-ink-primary"
                   >
+                    <option value="">Não informada</option>
                     {CONSOLE_ORIGINS.map((c) => (
                       <option key={c} value={c}>
                         {c}
@@ -951,7 +1037,7 @@ export function RecompsPage() {
               </div>
 
               <div>
-                <label htmlFor="recomp-args" className="block text-[#94A0B8]">
+                <label htmlFor="recomp-args" className="block text-ink-secondary">
                   Argumentos opcionais (ex.: --fullscreen)
                 </label>
                 <input
@@ -959,12 +1045,12 @@ export function RecompsPage() {
                   type="text"
                   value={newArgs}
                   onChange={(e) => setNewArgs(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-[#232B3D] bg-[#090B10] px-3 py-2 font-mono text-[#EEF2FA]"
+                  className="mt-1 w-full rounded-lg border border-subtle-border bg-canvas px-3 py-2 font-mono text-ink-primary"
                 />
               </div>
 
               <div>
-                <label htmlFor="recomp-wd" className="block text-[#94A0B8]">
+                <label htmlFor="recomp-wd" className="block text-ink-secondary">
                   Diretório de trabalho (opcional — usa a pasta do arquivo por padrão)
                 </label>
                 <input
@@ -972,12 +1058,12 @@ export function RecompsPage() {
                   type="text"
                   value={newWorkingDir}
                   onChange={(e) => setNewWorkingDir(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-[#232B3D] bg-[#090B10] px-3 py-2 font-mono text-[#EEF2FA]"
+                  className="mt-1 w-full rounded-lg border border-subtle-border bg-canvas px-3 py-2 font-mono text-ink-primary"
                 />
               </div>
 
               <div>
-                <label htmlFor="recomp-url" className="block text-[#94A0B8]">
+                <label htmlFor="recomp-url" className="block text-ink-secondary">
                   Link do projeto / GitHub (opcional)
                 </label>
                 <input
@@ -986,7 +1072,7 @@ export function RecompsPage() {
                   value={newProjectUrl}
                   onChange={(e) => setNewProjectUrl(e.target.value)}
                   placeholder="https://github.com/..."
-                  className="mt-1 w-full rounded-lg border border-[#232B3D] bg-[#090B10] px-3 py-2 text-[#EEF2FA]"
+                  className="mt-1 w-full rounded-lg border border-subtle-border bg-canvas px-3 py-2 text-ink-primary"
                 />
               </div>
             </div>
@@ -995,7 +1081,7 @@ export function RecompsPage() {
               <button
                 type="button"
                 onClick={() => setAddModalOpen(false)}
-                className="rounded-lg border border-[#232B3D] px-4 py-2 text-xs text-[#94A0B8] hover:text-[#EEF2FA]"
+                className="rounded-lg border border-subtle-border px-4 py-2 text-xs text-ink-secondary hover:text-ink-primary"
               >
                 Cancelar
               </button>
@@ -1003,7 +1089,7 @@ export function RecompsPage() {
                 type="button"
                 disabled={!newTitle.trim() || !newExe.trim() || addRecompMutation.isPending}
                 onClick={() => addRecompMutation.mutate()}
-                className="rounded-lg bg-[#4C82FF] px-4 py-2 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
+                className="rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
               >
                 {addRecompMutation.isPending ? 'Adicionando...' : 'Adicionar e buscar capa'}
               </button>
@@ -1019,20 +1105,20 @@ export function RecompsPage() {
           role="dialog"
           aria-modal="true"
         >
-          <div className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-xl border border-[#232B3D] bg-[#11151E] shadow-2xl">
-            <div className="flex items-center justify-between border-b border-[#232B3D] px-5 py-4">
+          <div className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-xl border border-subtle-border bg-surface shadow-2xl">
+            <div className="flex items-center justify-between border-b border-subtle-border px-5 py-4">
               <div>
-                <h2 className="text-base font-semibold text-[#EEF2FA]">
+                <h2 className="text-base font-semibold text-ink-primary">
                   Importar Recomps / Portes em lote
                 </h2>
-                <p className="mt-0.5 truncate font-mono text-[11px] text-[#94A0B8]">
+                <p className="mt-0.5 truncate font-mono text-[11px] text-ink-secondary">
                   {batchFolder}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setBatchModalOpen(false)}
-                className="rounded p-1 text-[#94A0B8] hover:bg-[#181E2B]"
+                className="rounded p-1 text-ink-secondary hover:bg-elevated"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -1040,11 +1126,11 @@ export function RecompsPage() {
 
             <div className="flex-1 overflow-y-auto p-5">
               {batchScanning ? (
-                <div className="py-12 text-center text-xs text-[#94A0B8]">
+                <div className="py-12 text-center text-xs text-ink-secondary">
                   Escaneando subpastas de Recomps...
                 </div>
               ) : batchCandidates.length === 0 ? (
-                <div className="py-12 text-center text-xs text-[#94A0B8]">
+                <div className="py-12 text-center text-xs text-ink-secondary">
                   Nenhum executável ou script (.exe, .bat, .cmd, .py) encontrado nas subpastas
                   diretas de {batchFolder}.
                 </div>
@@ -1053,7 +1139,7 @@ export function RecompsPage() {
                   {batchCandidates.map((cand, idx) => (
                     <div
                       key={cand.executable_path}
-                      className="flex items-start gap-3 rounded-lg border border-[#232B3D] bg-[#0D1017] p-3 text-xs"
+                      className="flex items-start gap-3 rounded-lg border border-subtle-border bg-canvas p-3 text-xs"
                     >
                       <input
                         type="checkbox"
@@ -1079,7 +1165,7 @@ export function RecompsPage() {
                                 ),
                               )
                             }
-                            className="w-full rounded border border-[#232B3D] bg-[#090B10] px-2 py-1 text-xs font-semibold text-[#EEF2FA]"
+                            className="w-full rounded border border-subtle-border bg-canvas px-2 py-1 text-xs font-semibold text-ink-primary"
                           />
                           {cand.already_in_library && (
                             <span className="shrink-0 rounded bg-[#F5B749]/15 px-2 py-0.5 text-[10px] text-[#FDE3AC]">
@@ -1092,7 +1178,7 @@ export function RecompsPage() {
                             </span>
                           )}
                         </div>
-                        <div className="mt-1 truncate font-mono text-[10px] text-[#6E7C99]">
+                        <div className="mt-1 truncate font-mono text-[10px] text-ink-secondary">
                           {cand.executable_path}
                           {cand.size_bytes ? ` · ${formatBytes(cand.size_bytes)}` : ''}
                         </div>
@@ -1103,8 +1189,8 @@ export function RecompsPage() {
               )}
             </div>
 
-            <div className="flex items-center justify-between border-t border-[#232B3D] px-5 py-3.5">
-              <span className="text-xs text-[#94A0B8]">
+            <div className="flex items-center justify-between border-t border-subtle-border px-5 py-3.5">
+              <span className="text-xs text-ink-secondary">
                 {batchCandidates.filter((c) => c.selected).length} selecionado(s) de{' '}
                 {batchCandidates.length}
               </span>
@@ -1112,7 +1198,7 @@ export function RecompsPage() {
                 <button
                   type="button"
                   onClick={() => setBatchModalOpen(false)}
-                  className="rounded-lg border border-[#232B3D] px-3.5 py-2 text-xs text-[#94A0B8] hover:text-[#EEF2FA]"
+                  className="rounded-lg border border-subtle-border px-3.5 py-2 text-xs text-ink-secondary hover:text-ink-primary"
                 >
                   Cancelar
                 </button>
@@ -1123,7 +1209,7 @@ export function RecompsPage() {
                     batchCandidates.filter((c) => c.selected).length === 0
                   }
                   onClick={() => importBatchMutation.mutate()}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#4C82FF] px-4 py-2 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
                 >
                   <Check className="h-3.5 w-3.5" />
                   {importBatchMutation.isPending ? 'Importando...' : 'Importar selecionados'}
@@ -1141,15 +1227,15 @@ export function RecompsPage() {
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-lg rounded-xl border border-[#232B3D] bg-[#11151E] p-6 shadow-2xl">
+          <div className="w-full max-w-lg rounded-xl border border-subtle-border bg-surface p-6 shadow-2xl">
             <div className="flex items-center justify-between">
-              <h2 className="text-base font-semibold text-[#EEF2FA]">
+              <h2 className="text-base font-semibold text-ink-primary">
                 Editar lançamento · {quickEditGame.canonical_title}
               </h2>
               <button
                 type="button"
                 onClick={() => setQuickEditGame(null)}
-                className="rounded p-1 text-[#94A0B8] hover:bg-[#181E2B]"
+                className="rounded p-1 text-ink-secondary hover:bg-elevated"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -1157,7 +1243,7 @@ export function RecompsPage() {
 
             <div className="mt-4 space-y-3 text-xs">
               <div>
-                <label htmlFor="rqe-exe" className="block text-[#94A0B8]">
+                <label htmlFor="rqe-exe" className="block text-ink-secondary">
                   Executável ou script (.exe, .bat, .cmd, .py, .pyw)
                 </label>
                 <div className="mt-1 flex gap-1.5">
@@ -1166,7 +1252,7 @@ export function RecompsPage() {
                     type="text"
                     value={editExe}
                     onChange={(e) => setEditExe(e.target.value)}
-                    className="min-w-0 flex-1 rounded-lg border border-[#232B3D] bg-[#090B10] px-3 py-2 font-mono text-[#EEF2FA]"
+                    className="min-w-0 flex-1 rounded-lg border border-subtle-border bg-canvas px-3 py-2 font-mono text-ink-primary"
                   />
                   <button
                     type="button"
@@ -1174,7 +1260,7 @@ export function RecompsPage() {
                       const picked = await nexusApi.pickRecompExecutableFile();
                       if (picked) setEditExe(picked);
                     }}
-                    className="rounded-lg border border-[#232B3D] bg-[#181E2B] px-2.5 py-2 text-[#EEF2FA] hover:border-[#4C82FF]"
+                    className="rounded-lg border border-subtle-border bg-elevated px-2.5 py-2 text-ink-primary hover:border-accent"
                     title="Selecionar executável ou script (.exe, .bat, .cmd, .py, .pyw)"
                   >
                     <FolderOpen className="h-3.5 w-3.5" />
@@ -1183,7 +1269,7 @@ export function RecompsPage() {
               </div>
 
               <div>
-                <label htmlFor="rqe-args" className="block text-[#94A0B8]">
+                <label htmlFor="rqe-args" className="block text-ink-secondary">
                   Argumentos de lançamento (separados por espaço)
                 </label>
                 <input
@@ -1191,12 +1277,12 @@ export function RecompsPage() {
                   type="text"
                   value={editArgs}
                   onChange={(e) => setEditArgs(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-[#232B3D] bg-[#090B10] px-3 py-2 font-mono text-[#EEF2FA]"
+                  className="mt-1 w-full rounded-lg border border-subtle-border bg-canvas px-3 py-2 font-mono text-ink-primary"
                 />
               </div>
 
               <div>
-                <label htmlFor="rqe-wd" className="block text-[#94A0B8]">
+                <label htmlFor="rqe-wd" className="block text-ink-secondary">
                   Diretório de trabalho
                 </label>
                 <input
@@ -1204,12 +1290,12 @@ export function RecompsPage() {
                   type="text"
                   value={editWorkingDir}
                   onChange={(e) => setEditWorkingDir(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-[#232B3D] bg-[#090B10] px-3 py-2 font-mono text-[#EEF2FA]"
+                  className="mt-1 w-full rounded-lg border border-subtle-border bg-canvas px-3 py-2 font-mono text-ink-primary"
                 />
               </div>
 
               <div>
-                <label htmlFor="rqe-proc" className="block text-[#94A0B8]">
+                <label htmlFor="rqe-proc" className="block text-ink-secondary">
                   Processo monitorado pelo contador de horas
                 </label>
                 <input
@@ -1217,7 +1303,7 @@ export function RecompsPage() {
                   type="text"
                   value={editMonitorProc}
                   onChange={(e) => setEditMonitorProc(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-[#232B3D] bg-[#090B10] px-3 py-2 font-mono text-[#EEF2FA]"
+                  className="mt-1 w-full rounded-lg border border-subtle-border bg-canvas px-3 py-2 font-mono text-ink-primary"
                 />
               </div>
             </div>
@@ -1226,7 +1312,7 @@ export function RecompsPage() {
               <button
                 type="button"
                 onClick={() => setQuickEditGame(null)}
-                className="rounded-lg border border-[#232B3D] px-4 py-2 text-xs text-[#94A0B8] hover:text-[#EEF2FA]"
+                className="rounded-lg border border-subtle-border px-4 py-2 text-xs text-ink-secondary hover:text-ink-primary"
               >
                 Cancelar
               </button>
@@ -1234,7 +1320,7 @@ export function RecompsPage() {
                 type="button"
                 disabled={!editExe.trim() || saveQuickEditMutation.isPending}
                 onClick={() => saveQuickEditMutation.mutate()}
-                className="rounded-lg bg-[#4C82FF] px-4 py-2 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
+                className="rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
               >
                 {saveQuickEditMutation.isPending ? 'Salvando...' : 'Salvar alterações'}
               </button>
@@ -1258,13 +1344,13 @@ export function RecompsPage() {
           role="dialog"
           aria-modal="true"
         >
-          <div className="flex max-h-[80vh] w-full max-w-lg flex-col rounded-xl border border-[#232B3D] bg-[#11151E] shadow-2xl">
-            <div className="flex items-center justify-between border-b border-[#232B3D] px-5 py-4">
+          <div className="flex max-h-[80vh] w-full max-w-lg flex-col rounded-xl border border-subtle-border bg-surface shadow-2xl">
+            <div className="flex items-center justify-between border-b border-subtle-border px-5 py-4">
               <div>
-                <h2 className="text-base font-semibold text-[#EEF2FA]">
+                <h2 className="text-base font-semibold text-ink-primary">
                   Exclusões de importação automática
                 </h2>
-                <p className="mt-0.5 text-xs text-[#94A0B8]">
+                <p className="mt-0.5 text-xs text-ink-secondary">
                   Recomps removidas manualmente não são reimportadas automaticamente. Restaure aqui
                   se quiser permitir a detecção automática novamente.
                 </p>
@@ -1272,25 +1358,25 @@ export function RecompsPage() {
               <button
                 type="button"
                 onClick={() => setExclusionsModalOpen(false)}
-                className="rounded p-1 text-[#94A0B8] hover:bg-[#181E2B]"
+                className="rounded p-1 text-ink-secondary hover:bg-elevated"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
             <div className="flex-1 space-y-2 overflow-y-auto p-5">
               {exclusions.length === 0 ? (
-                <p className="py-6 text-center text-xs text-[#94A0B8]">
+                <p className="py-6 text-center text-xs text-ink-secondary">
                   Nenhuma exclusão registrada.
                 </p>
               ) : (
                 exclusions.map((ex) => (
                   <div
                     key={ex.id}
-                    className="flex items-center justify-between gap-3 rounded-lg border border-[#232B3D] bg-[#0D1017] p-3 text-xs"
+                    className="flex items-center justify-between gap-3 rounded-lg border border-subtle-border bg-canvas p-3 text-xs"
                   >
                     <div className="min-w-0">
-                      <div className="font-semibold text-[#EEF2FA]">{ex.normalized_title}</div>
-                      <div className="truncate font-mono text-[10px] text-[#6E7C99]">
+                      <div className="font-semibold text-ink-primary">{ex.normalized_title}</div>
+                      <div className="truncate font-mono text-[10px] text-ink-secondary">
                         {ex.provider_id}
                         {ex.normalized_path ? ` · ${ex.normalized_path}` : ''}
                       </div>
@@ -1299,7 +1385,7 @@ export function RecompsPage() {
                       type="button"
                       disabled={deleteExclusionMutation.isPending}
                       onClick={() => deleteExclusionMutation.mutate(ex.id)}
-                      className="shrink-0 rounded-lg border border-[#4C82FF]/40 bg-[#4C82FF]/15 px-2.5 py-1 text-[11px] font-medium text-[#CFE0FF] hover:bg-[#4C82FF]/25"
+                      className="shrink-0 rounded-lg border border-accent/40 bg-accent/15 px-2.5 py-1 text-[11px] font-medium text-ink-primary hover:bg-accent/25"
                     >
                       Restaurar
                     </button>

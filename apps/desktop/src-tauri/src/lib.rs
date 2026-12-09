@@ -12,7 +12,7 @@ use nexus_domain::{
     BatchArtworkSummary, BatchImportLocalGameItem, BatchImportSummary, ClassicsOverview,
     CollectionView, ConflictResolutionAction, CreateCollectionInput, CreateTagInput,
     CreateWishlistItemInput, DashboardSummary, DiscoverySummary, EmulatorView, ExportBackupResult,
-    GameAchievementSummary, GameCardSummary, GameDetail, GameWaveCatalogView,
+    GameAchievementSummary, GameCardSummary, GameDetail, GameDlcsView, GameWaveCatalogView,
     GamerStatisticsOverview, ImportConflictView, LaunchStatusEvent, LibraryFilter,
     MAX_ARTWORK_BYTES, ManualGameInput, OAuthStartResult, PlaySessionView, ProviderStatusView,
     RandomizerInput, RandomizerResult, RecompVerificationSummary, ReimportExclusionView,
@@ -20,7 +20,7 @@ use nexus_domain::{
     RomScanSummary, SaveBackupRecord, ScannedLocalGameCandidate, SteamGridDbAsset, SteamGridDbGame,
     SteamGridDbStatus, SteamWebApiStatus, SteamWebApiSyncSummary, StorageOverview,
     SyncProgressEvent, SyncProviderResult, SyncRunView, SyncSummary, TagView, UpdateGameUserData,
-    UpdateLocalLaunchInput, WishlistItemView,
+    UpdateLocalLaunchInput, WishlistItemView, WishlistSyncSummary, detect_valid_image_extension,
 };
 use serde::Serialize;
 use tauri::http::{Response, StatusCode};
@@ -122,6 +122,107 @@ async fn list_games(
     state
         .core
         .list_games(&filter.unwrap_or_default())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn get_game_media(
+    state: State<'_, AppState>,
+    game_id: String,
+) -> Result<Option<nexus_core::game_media::GameMedia>, String> {
+    nexus_core::game_media::get(state.core.db(), parse_uuid(&game_id)?)
+        .await
+        .map_err(|e| e.to_string())
+}
+#[tauri::command]
+async fn refresh_game_media(
+    state: State<'_, AppState>,
+    game_id: String,
+    candidate_id: Option<String>,
+) -> Result<nexus_core::game_media::GameMedia, String> {
+    let candidate = candidate_id.as_deref().map(parse_uuid).transpose()?;
+    nexus_core::game_media::refresh(
+        state.core.db(),
+        state.core.paths(),
+        parse_uuid(&game_id)?,
+        candidate,
+    )
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn classify_steam_software(state: State<'_, AppState>) -> Result<u64, String> {
+    state
+        .core
+        .classify_steam_software()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn search_game_descriptions(
+    state: State<'_, AppState>,
+    game_id: String,
+    query: String,
+) -> Result<nexus_core::descriptions::DescriptionSearch, String> {
+    nexus_core::descriptions::search_descriptions(state.core.db(), parse_uuid(&game_id)?, &query)
+        .await
+        .map_err(|e| e.to_string())
+}
+#[tauri::command]
+async fn get_description_provenance(
+    state: State<'_, AppState>,
+    game_id: String,
+) -> Result<Option<nexus_core::descriptions::DescriptionProvenance>, String> {
+    nexus_core::descriptions::description_provenance(state.core.db(), parse_uuid(&game_id)?)
+        .await
+        .map_err(|e| e.to_string())
+}
+#[tauri::command]
+async fn apply_game_description(
+    state: State<'_, AppState>,
+    game_id: String,
+    candidate_id: String,
+    translate: bool,
+) -> Result<GameDetail, String> {
+    nexus_core::descriptions::apply_description(
+        state.core.db(),
+        parse_uuid(&game_id)?,
+        parse_uuid(&candidate_id)?,
+        translate,
+    )
+    .await
+    .map_err(|e| e.to_string())
+}
+#[tauri::command]
+async fn save_manual_description(
+    state: State<'_, AppState>,
+    game_id: String,
+    text: String,
+) -> Result<GameDetail, String> {
+    nexus_core::descriptions::save_manual_description(state.core.db(), parse_uuid(&game_id)?, &text)
+        .await
+        .map_err(|e| e.to_string())
+}
+#[tauri::command]
+fn description_credentials_status() -> Result<Vec<String>, String> {
+    nexus_core::descriptions::description_credentials_status().map_err(|e| e.to_string())
+}
+#[tauri::command]
+fn set_description_credential(name: String, value: String) -> Result<(), String> {
+    nexus_core::descriptions::set_description_credential(&name, &value).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn fill_missing_game_description(
+    state: State<'_, AppState>,
+    game_id: String,
+) -> Result<GameDetail, String> {
+    state
+        .core
+        .fill_missing_game_description(parse_uuid(&game_id)?)
         .await
         .map_err(|e| e.to_string())
 }
@@ -487,15 +588,32 @@ async fn get_steamgriddb_status(state: State<'_, AppState>) -> Result<SteamGridD
     state.core.steamgriddb_status().map_err(|e| e.to_string())
 }
 
+fn start_logo_lookup(core: Arc<NexusCore>, app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        if core
+            .fill_library_logos(|id| {
+                let _ = app.emit("nexus://logo-updated", id.to_string());
+            })
+            .await
+            .is_err()
+        {
+            error!("Não foi possível concluir a busca automática de logos");
+        }
+    });
+}
+
 #[tauri::command]
 async fn set_steamgriddb_api_key(
     state: State<'_, AppState>,
+    app: AppHandle,
     api_key: String,
 ) -> Result<SteamGridDbStatus, String> {
-    state
+    let status = state
         .core
         .set_steamgriddb_api_key(&api_key)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    start_logo_lookup(Arc::clone(&state.core), app);
+    Ok(status)
 }
 
 #[tauri::command]
@@ -575,6 +693,74 @@ async fn apply_local_artwork(
         .apply_local_artwork(id, kind, &local_path)
         .await
         .map_err(|e| e.to_string())
+}
+
+const SHELF_ARTWORK_EXTS: &[&str] = &["png", "jpg", "webp", "gif", "webm"];
+
+fn sanitize_shelf_key(shelf_id: &str) -> Result<String, String> {
+    let key: String = shelf_id
+        .trim()
+        .chars()
+        .take(96)
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c.to_ascii_lowercase()
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if key.is_empty() || key.chars().all(|c| c == '_') {
+        return Err("identificador de franquia/coleção inválido".into());
+    }
+    Ok(key)
+}
+
+#[tauri::command]
+async fn save_shelf_local_artwork(
+    state: State<'_, AppState>,
+    shelf_id: String,
+    local_path: String,
+) -> Result<String, String> {
+    let key = sanitize_shelf_key(&shelf_id)?;
+    let src = Path::new(local_path.trim());
+    if !src.is_absolute() || !src.is_file() {
+        return Err("arquivo de imagem local inválido ou inexistente".into());
+    }
+    let meta = std::fs::metadata(src).map_err(|e| format!("falha ao ler arquivo: {e}"))?;
+    if meta.len() > MAX_ARTWORK_BYTES as u64 {
+        return Err("imagem selecionada excede o limite seguro de 100 MB".into());
+    }
+    let bytes = std::fs::read(src).map_err(|e| format!("falha ao ler imagem: {e}"))?;
+    let ext = detect_valid_image_extension(&bytes).map_err(|e| e.to_string())?;
+
+    let dir = state.core.paths().cache_dir.join("shelves");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("falha ao criar pasta de cache: {e}"))?;
+    for old_ext in SHELF_ARTWORK_EXTS {
+        let old = dir.join(format!("{key}.{old_ext}"));
+        if old.is_file() {
+            let _ = std::fs::remove_file(old);
+        }
+    }
+    let dest = dir.join(format!("{key}.{ext}"));
+    std::fs::write(&dest, &bytes).map_err(|e| format!("falha ao salvar arte da franquia: {e}"))?;
+    Ok(key)
+}
+
+#[tauri::command]
+async fn clear_shelf_local_artwork(
+    state: State<'_, AppState>,
+    shelf_id: String,
+) -> Result<(), String> {
+    let key = sanitize_shelf_key(&shelf_id)?;
+    let dir = state.core.paths().cache_dir.join("shelves");
+    for old_ext in SHELF_ARTWORK_EXTS {
+        let old = dir.join(format!("{key}.{old_ext}"));
+        if old.is_file() {
+            let _ = std::fs::remove_file(old);
+        }
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -955,12 +1141,29 @@ async fn remove_rom_folder(state: State<'_, AppState>, folder_id: String) -> Res
 }
 
 #[tauri::command]
-async fn scan_rom_folders(state: State<'_, AppState>) -> Result<RomScanSummary, String> {
-    state
+async fn scan_rom_folders(
+    state: State<'_, AppState>,
+    app: AppHandle,
+) -> Result<RomScanSummary, String> {
+    let summary = state
         .core
         .scan_rom_folders()
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    if summary.roms_discovered > 0 {
+        let core = Arc::clone(&state.core);
+        tauri::async_runtime::spawn(async move {
+            if nexus_core::game_media::refresh_scanned_isos(&core, |id| {
+                let _ = app.emit("nexus://game-media-updated", id.to_string());
+            })
+            .await
+            .is_err()
+            {
+                error!("Falha ao atualizar as galerias após varrer as pastas de ROMs");
+            }
+        });
+    }
+    Ok(summary)
 }
 
 #[tauri::command]
@@ -1321,6 +1524,37 @@ async fn delete_wishlist_item(state: State<'_, AppState>, item_id: String) -> Re
 }
 
 #[tauri::command]
+async fn sync_steam_wishlist(state: State<'_, AppState>) -> Result<WishlistSyncSummary, String> {
+    state
+        .core
+        .sync_steam_wishlist()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn refresh_wishlist_deals(state: State<'_, AppState>) -> Result<WishlistSyncSummary, String> {
+    state
+        .core
+        .refresh_wishlist_deals()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn get_game_dlcs(
+    state: State<'_, AppState>,
+    game_id: String,
+) -> Result<GameDlcsView, String> {
+    let id = parse_uuid(&game_id)?;
+    state
+        .core
+        .get_game_dlcs(id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn list_game_play_sessions(
     state: State<'_, AppState>,
     game_id: String,
@@ -1376,6 +1610,7 @@ async fn get_app_diagnostics(state: State<'_, AppState>) -> Result<DiagnosticsSn
         .core
         .list_games(&LibraryFilter {
             include_hidden: true,
+            include_software: true,
             ..Default::default()
         })
         .await
@@ -1441,6 +1676,52 @@ pub fn run() {
                     responder.respond(empty_response(StatusCode::BAD_REQUEST));
                     return;
                 };
+
+                if game_id_str == "shelf" {
+                    let valid_key = !kind.is_empty()
+                        && kind.len() <= 96
+                        && kind
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+                    if !valid_key {
+                        responder.respond(empty_response(StatusCode::BAD_REQUEST));
+                        return;
+                    }
+                    let Some(state) = app.try_state::<AppState>() else {
+                        responder.respond(empty_response(StatusCode::SERVICE_UNAVAILABLE));
+                        return;
+                    };
+                    let dir = state.core.paths().cache_dir.join("shelves");
+                    let found = SHELF_ARTWORK_EXTS
+                        .iter()
+                        .map(|ext| dir.join(format!("{kind}.{ext}")))
+                        .find(|p| p.is_file());
+                    let Some(path) = found else {
+                        responder.respond(empty_response(StatusCode::NOT_FOUND));
+                        return;
+                    };
+                    let Some(mime) = mime_for_image_path(&path) else {
+                        responder.respond(empty_response(StatusCode::UNSUPPORTED_MEDIA_TYPE));
+                        return;
+                    };
+                    match tokio::fs::read(&path).await {
+                        Ok(bytes) => {
+                            responder.respond(
+                                Response::builder()
+                                    .status(StatusCode::OK)
+                                    .header("Content-Type", mime)
+                                    .header("Cache-Control", "public, max-age=3600")
+                                    .body(bytes)
+                                    .unwrap_or_else(|_| {
+                                        empty_response(StatusCode::INTERNAL_SERVER_ERROR)
+                                    }),
+                            );
+                        }
+                        Err(_) => responder.respond(empty_response(StatusCode::NOT_FOUND)),
+                    }
+                    return;
+                }
+
                 let Ok(game_id) = Uuid::parse_str(game_id_str) else {
                     responder.respond(empty_response(StatusCode::BAD_REQUEST));
                     return;
@@ -1451,17 +1732,49 @@ pub fn run() {
                     return;
                 };
 
-                let Ok(detail) = state.core.get_game_detail(game_id).await else {
-                    responder.respond(empty_response(StatusCode::NOT_FOUND));
-                    return;
-                };
-
                 let art_path = match ArtworkKind::from_uri_segment(kind) {
-                    Some(ArtworkKind::Cover) => detail.cover_cache_path,
-                    Some(ArtworkKind::Banner) => detail.banner_cache_path,
-                    Some(ArtworkKind::Logo) => detail.logo_cache_path,
-                    Some(ArtworkKind::Icon) => detail.icon_cache_path,
-                    None => None,
+                    Some(art_kind) => match state.core.get_game_artwork_path(game_id, art_kind).await
+                    {
+                        Ok(path) => path,
+                        Err(_) => {
+                            responder.respond(empty_response(StatusCode::NOT_FOUND));
+                            return;
+                        }
+                    },
+                    None => {
+                        if let Some(index) = kind
+                            .strip_prefix("screenshot-")
+                            .and_then(|v| v.parse::<usize>().ok())
+                            .filter(|i| *i < 6)
+                        {
+                            match nexus_core::game_media::screenshot(
+                                state.core.db(),
+                                state.core.paths(),
+                                game_id,
+                                index,
+                            )
+                            .await
+                            {
+                                Ok(bytes) => {
+                                    let mime = nexus_core::game_media::image_mime(&bytes)
+                                        .unwrap_or("application/octet-stream");
+                                    responder.respond(
+                                        Response::builder()
+                                            .status(StatusCode::OK)
+                                            .header("Content-Type", mime)
+                                            .header("Cache-Control", "public, max-age=3600")
+                                            .body(bytes)
+                                            .unwrap_or_else(|_| {
+                                                empty_response(StatusCode::INTERNAL_SERVER_ERROR)
+                                            }),
+                                    );
+                                }
+                                Err(_) => responder.respond(empty_response(StatusCode::NOT_FOUND)),
+                            }
+                            return;
+                        }
+                        None
+                    }
                 };
 
                 let Some(path_str) = art_path else {
@@ -1514,7 +1827,7 @@ pub fn run() {
                                         format!("bytes {start}-{end}/{total_len}"),
                                     )
                                     .header("Content-Length", slice.len().to_string())
-                                    .header("Cache-Control", "no-cache")
+                                    .header("Cache-Control", "public, max-age=3600")
                                     .body(slice)
                                     .unwrap_or_else(|_| {
                                         empty_response(StatusCode::INTERNAL_SERVER_ERROR)
@@ -1529,7 +1842,7 @@ pub fn run() {
                             .header("Content-Type", mime)
                             .header("Accept-Ranges", "bytes")
                             .header("Content-Length", total_len.to_string())
-                            .header("Cache-Control", "no-cache")
+                            .header("Cache-Control", "public, max-age=3600")
                             .body(bytes)
                             .unwrap_or_else(|_| empty_response(StatusCode::INTERNAL_SERVER_ERROR));
                         responder.respond(response);
@@ -1542,7 +1855,7 @@ pub fn run() {
             let paths = NexusPaths::resolve_default()
                 .map_err(|e| Box::new(e) as Box<dyn std::error::Error>)?;
             let log_guard = init_logging(&paths.logs_dir);
-            info!(root = %paths.root.display(), "Inicializando NEXUS Gaming Hub");
+            info!(root = %paths.root.display(), "Inicializando N.o.e.L — Núcleo Organizado de Entretenimento Local");
 
             let events: Arc<dyn EventSink> = Arc::new(TauriEventSink {
                 app: app.handle().clone(),
@@ -1554,6 +1867,7 @@ pub fn run() {
 
             // Trigger initial incremental discovery + automatic account sync + passive session monitor asynchronously
             let bg_core = Arc::clone(&core);
+            let media_app = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 // Start passive non-invasive session monitor immediately (recovers orphaned sessions first)
                 bg_core.start_session_monitor().await;
@@ -1564,6 +1878,15 @@ pub fn run() {
                 if let Err(err) = bg_core.run_discovery("startup", None).await {
                     error!(error = %err, "Erro durante descoberta inicial em segundo plano");
                 }
+                start_logo_lookup(Arc::clone(&bg_core),media_app.clone());
+                let media_core = Arc::clone(&bg_core);
+                tauri::async_runtime::spawn(async move {
+                    if nexus_core::game_media::refresh_library(&media_core, |id| {
+                        let _ = media_app.emit("nexus://game-media-updated", id.to_string());
+                    }).await.is_err() {
+                        error!("Não foi possível concluir a atualização automática das galerias");
+                    }
+                });
                 if let Err(err) = bg_core.sync_local_achievements().await {
                     error!(error = %err, "Erro durante importação offline inicial de conquistas");
                 }
@@ -1601,7 +1924,7 @@ pub fn run() {
                 Arc::new(AtomicBool::new(parse_bool_pref(launch_pref.as_deref())));
 
             // Configure native Windows System Tray icon and menu
-            let open_item = MenuItem::with_id(app, "open", "Abrir NEXUS", true, None::<&str>)?;
+            let open_item = MenuItem::with_id(app, "open", "Abrir N.o.e.L", true, None::<&str>)?;
             let console_item = MenuItem::with_id(
                 app,
                 "console",
@@ -1609,11 +1932,11 @@ pub fn run() {
                 true,
                 None::<&str>,
             )?;
-            let quit_item = MenuItem::with_id(app, "quit", "Sair do NEXUS", true, None::<&str>)?;
+            let quit_item = MenuItem::with_id(app, "quit", "Sair do N.o.e.L", true, None::<&str>)?;
             let tray_menu = Menu::with_items(app, &[&open_item, &console_item, &quit_item])?;
 
             let mut tray_builder = TrayIconBuilder::with_id("nexus-tray")
-                .tooltip("NEXUS Gaming Hub")
+                .tooltip("N.o.e.L — Núcleo Organizado de Entretenimento Local")
                 .menu(&tray_menu)
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id().as_ref() {
@@ -1663,6 +1986,16 @@ pub fn run() {
             get_dashboard_summary,
             list_games,
             get_game_detail,
+            fill_missing_game_description,
+            search_game_descriptions,
+            classify_steam_software,
+            get_game_media,
+            refresh_game_media,
+            get_description_provenance,
+            apply_game_description,
+            save_manual_description,
+            description_credentials_status,
+            set_description_credential,
             update_game_user_data,
             add_manual_game,
             update_manual_game,
@@ -1699,6 +2032,8 @@ pub fn run() {
             list_steamgriddb_assets,
             apply_remote_artwork,
             apply_local_artwork,
+            save_shelf_local_artwork,
+            clear_shelf_local_artwork,
             reset_artwork,
             fill_missing_artwork,
             cancel_batch_artwork,
@@ -1759,6 +2094,9 @@ pub fn run() {
             list_wishlist_items,
             create_wishlist_item,
             delete_wishlist_item,
+            sync_steam_wishlist,
+            refresh_wishlist_deals,
+            get_game_dlcs,
             list_game_play_sessions,
             pick_random_game,
             export_library_json,

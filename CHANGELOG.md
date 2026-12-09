@@ -1,8 +1,52 @@
 # CHANGELOG.md — Histórico de Alterações
 
+## Big Picture (Etapas 7 & 9), Redesign Modo PC (1–9), Wishlist Steam/ITAD, DLCs e Otimização · 09/12/2026
+
+- **Galeria Cinema 16:9 + Filmstrip + Lightbox:** implementada no Big Picture e no Modo PC, com imagem inteira (`object-contain`), miniaturas centralizadas e tela cheia (`92vw × 88vh`).
+- **Wishlist Steam & IsThereAnyDeal (Migration `0011`):** sincronização completa da Wishlist da Steam (sem limite de 60 itens), preços em R$ pela Steam Store API, melhor oferta multi-loja e menor histórico pela IsThereAnyDeal API v2, artes editáveis do SteamGridDB e cadastro/remoção manual no PC e no Big Picture.
+- **Catálogo de DLCs da Steam:** nova seção nos detalhes do jogo (PC e Big Picture) consultando DLCs oficiais da Steam Store com capas, preços em R$ e detecção local somente leitura via `appmanifest_*.acf`.
+- **Redesign do Modo PC (9/9 etapas):** AppShell, Home (estojos de sagas, capas `w-56`, fileira Minhas coleções), Página do jogo (status e plataforma/console estilizados), Biblioteca (filtros recolhíveis + capas `224px`), Conquistas (galeria 2:3 + modal ao vivo), Estatísticas & Replay (4 seções + `1920px`), Armazenamento (painel do disco em largura total), Wishlist visual, Clássicos/Recomps (faixa e destaque visual de consoles) e Configurações/Integrações.
+- **Otimização e limpeza:** code splitting com `React.lazy` por rota + `manualChunks` no Vite, `content-visibility: auto` e `decoding="async"` em listas grandes, `purge_cached_icons` removendo ícones em cache e remoção dos avisos de `clippy` em `game_media.rs`.
+
+## Big Picture · etapa 6 · 05/12/2026
+
+A aba Armazenamento do Big Picture permite alternar discos pelos gatilhos ou direcional, mostra a lista completa e guarda a seleção por unidade. [Roteiro e capturas](docs/big-picture/PALACIO_DE_MEMORIAS.md).
+
+## Big Picture · etapa 5 · 05/12/2026
+
+Resumo semanal com participação de cada jogo no tempo registrado, ranking com navegação pelas colunas visíveis e Replay em quatro capítulos navegáveis pelo controle. [Prévia e roteiro](docs/big-picture/PALACIO_DE_MEMORIAS.md).
+
+## Big Picture · etapa 4 · 05/12/2026
+
+Conquistas ganhou capas com progresso e seleção por filtro, acesso direto à primeira conquista e detalhes que acompanham o direcional. [Roteiro e capturas](docs/big-picture/PALACIO_DE_MEMORIAS.md).
+
+## Big Picture · etapa 8 · 05/12/2026
+
+Emuladores e Recomps recebeu a grade responsiva com memória por filtro, cadastro e acesso à descoberta de ROMs e de ports GameWave. Build Vite, TypeScript e 32 testes passaram. [Atalhos e capturas no palácio de memórias](docs/big-picture/PALACIO_DE_MEMORIAS.md).
+
+## Biblioteca do Big Picture · etapa 3 · 05/12/2026
+
+Grade responsiva com catálogo completo, foco por filtro e retorno ao mesmo jogo. TypeScript, build de produção e 27 testes passaram. Prévia com 157 itens em 720p e 1080p; validação nativa com controle físico pendente. [Roteiro e capturas](docs/big-picture/PALACIO_DE_MEMORIAS.md).
+
+## Big Picture · etapa 2 da página do jogo · 04/12/2026
+
+Home aprovada. Página do jogo implementada e em revisão, com ação principal junto ao logo e acesso direto à galeria pelo direcional. O roteiro por aba, o método de trabalho, as validações e os exemplos visuais estão no [Palácio de memórias do Big Picture](docs/big-picture/PALACIO_DE_MEMORIAS.md).
+
 Todas as alterações relevantes do **NEXUS Gaming Hub** serão registradas neste arquivo seguindo o padrão *Keep a Changelog*.
 
 ---
+
+## [Não lançado] — 2026-12-03
+
+### Revisão Big Picture — 2026-12-03
+- Home usa as fileiras reais completas em `ConsoleHomeRows`, com seleção e rolagem horizontal independentes por fileira; voltar de franquias preserva o ponto anterior. Transição vertical contínua por transform, sem remontar fileiras, respeitando movimento reduzido.
+- Página do jogo com banner, capa, lojas, ação explícita de jogar/instalar, favoritos, visão geral, sessões e gerenciamento de status/loja padrão. Instalação reutiliza `request_install_game` nas lojas já suportadas, sem novos comandos IPC.
+- Conquistas do Console priorizam dados Steam e mantêm uma fonte alternativa por jogo quando Steam está indisponível; detalhes usam somente a loja escolhida para conquistas (Steam prioritária), ícones, descrição/raridade e filtros Todas/Desbloqueadas/Pendentes. Banco real inspecionado por cópia temporária: Batman Arkham Knight tem 113 Steam (90 desbloqueadas) e 113 Xbox (cache Galaxy); a UI não soma mais as duas fontes.
+- Sincronização Steam solicita `l=brazilian` para estado e schema; pt-BR depende da tradução disponibilizada pelo jogo e requer nova sincronização explícita. Não foram alterados manualmente dados de conquistas nem executada sincronização remota nesta sessão.
+- Estatísticas separadas em semana, ranking, plataformas/sessões e Replay de quatro capítulos (protagonista, Top 5, sagas, retrato). Replay identifica o período como todo o histórico, sem apresentar totais vitalícios como dados anuais.
+- Disco filtrado ocupa toda a largura superior; barra mantém proporções reais. Temas aplicados por tokens a canvas, superfícies, bordas, foco, navegação e detalhes, inclusive transparências; paletas também selecionáveis diretamente.
+- Validação: TypeScript, Biome (55 arquivos), 11 testes Vitest, `cargo fmt --all -- --check`, 35 testes `cargo test -p nexus-core --lib --offline`, `cargo clippy -p nexus-core --lib --offline -- -D warnings` e Vite build aprovados. Build mantém aviso conhecido de chunk >500 kB. Conferência Playwright com fixtures exclusivas de teste em 1440×900 e 1280×720: posição horizontal preservada, transição intermediária real, movimento reduzido, contagem 90/113, instalação disponível sem execução, disco em largura total, mudança efetiva de tema e nenhum erro JS.
+- Limites: controle físico, execução real de instalação e tradução retornada ao vivo pela Steam não foram testados. Alterações pré-existentes em `Cargo.lock` e `GameGrid.tsx` foram preservadas.
 
 ## [0.10.0-phase5-steam] — 2026-12-01
 
@@ -196,3 +240,39 @@ Todas as alterações relevantes do **NEXUS Gaming Hub** serão registradas nest
 - **Ambiente verificado (somente leitura):** Windows 11 x64 Build `26320`, Git `2.51.1`, Rust/Cargo `1.100.1` (`stable-x86_64-pc-windows-gnu`), Node `v24.11.1`, npm `11.21.1`, Corepack, WebView2 `159.0.4402.13`.
 - **13 launchers reais investigados (somente leitura):** Steam, Epic Games (causa raiz do falso negativo identificada), Amazon Games, Ubisoft Connect, Battle.net (`World of Warcraft` flavor `wowf`), GOG GALAXY (`galaxy-2.0.db`), EA App, Xbox/Microsoft Store, Rockstar Games Launcher, Hydra Launcher, Hytale Launcher, GameWave, Horizon Launcher.
 - **Documentação obrigatória e ADRs criados:** `README.md`, `AGENTS.md`, `ARCHITECTURE.md`, `CAPABILITIES.md`, `INTEGRATIONS.md`, `DATA_MODEL.md`, `DESIGN_SYSTEM.md`, `SECURITY.md`, `PERFORMANCE.md`, `TESTING.md`, `ROADMAP.md`, `PROJECT_STATE.md`, `CHANGELOG.md` e `ADR-0001` a `ADR-0006`.
+
+### Ajustes após revisão dos prints — 2026-12-03
+
+- Home do Big Picture reformulada com destaque no jogo, capas sem metadados repetidos, fileiras reais e transição vertical; posições horizontais preservadas. Franquias com altura natural e mosaico maior, sem esticamento.
+- Página do jogo usa seleção explícita e navegação espacial pelo controle, independente do foco nativo da WebView; ações continuam usando os comandos existentes.
+- Conquistas priorizam Steam quando há dados; sem dados Steam, mostram uma loja disponível identificada, sem somar contagens entre lojas. Nenhuma nova integração ou alteração de banco nesta revisão.
+- Validação desta revisão: TypeScript, Biome (55 arquivos), 11 testes Vitest e build Vite; Playwright com fixtures em 1440×900/1280×720, incluindo D-pad/A/B via Gamepad API, foco nativo removido e preservação de rolagem. Controle físico não validado. Nenhum jogo ou instalação real executado. Aviso de bundle >500 kB permanece.
+
+### Big Picture — navegação e gerenciamento (2026-12-03)
+
+- Corrigidos movimentos horizontais nas conquistas e verticais no ranking.
+- Edição de artes, cadastro de Recomps e remoção confirmada disponíveis no Console, com controle.
+- Descrições ausentes preenchidas sob demanda por IDs Steam/GOG já vinculados e cacheadas localmente. Ver PROJECT_STATE.md para validação e bloqueio do check nativo.
+
+### 2026-12-03 — Descrições e personalização
+
+- Editor de descrições PC/Console com busca ScreenScraper/Wikipedia/IGDB, seleção explícita, tradução DeepL opcional, proveniência e edição manual preservada.
+- Teclado virtual por controle com acentos, símbolos, cursor, salvar/cancelar e cores do tema.
+- Cinco novas paletas, totalizando dez; cache/proveniência na migration 0008.
+- Evidências e limitações de validação em PROJECT_STATE.md; backend nativo ainda precisa ser recompilado.
+
+### 2026-12-03 — Organização e mídia
+
+- Credenciais de descrição movidas para Configurações PC/Console, preservando o cofre existente.
+- Foco do seletor de artes contido no card.
+- Softwares Steam separados da biblioteca de jogos e das estatísticas; histórico, armazenamento e backups preservados.
+- Galeria de screenshots com cache local e referência IGDB para Recomps/ISOs; Metacritic via Steam e crítica IGDB identificados separadamente.
+- Validação e pendência do shell Windows em PROJECT_STATE.md.
+
+### Galerias automáticas — 2026-12-04
+
+Galerias automáticas de jogos instalados e online, identificação de ISOs e Recomps pelo título original e RAWG opcional para imagens e notas.
+
+### Home e logos — 2026-12-04
+
+Home do Big Picture aproxima Franquias de Continuar jogando e aproveita o espaço da primeira fileira. Logos estáticos ausentes são buscados automaticamente no SteamGridDB.

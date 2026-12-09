@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 
 import { providerDisplayName } from '../lib/format';
 import { buildGameArtworkUrl, isTauriRuntime } from '../lib/ipc';
@@ -13,12 +13,15 @@ interface GameArtworkProps {
   artworkPath?: string | null;
   kind: ArtworkKind;
   className?: string;
+  fallbackTitle?: boolean;
   /** Override object-fit behavior (defaults to `contain` for logo/icon and `cover` for cover/banner). */
   fit?: 'cover' | 'contain';
   /** Optional hover state from parent card so `.webm` honors `hover` animation preference. */
   isHovered?: boolean;
   /** Always animate regardless of hover mode (e.g. hero banner on detail/home page). */
   forceAnimate?: boolean;
+  /** When used as a full-bleed backdrop, softly blurs low-res (<1000px) or portrait fallbacks while keeping HD banners razor-sharp. */
+  adaptiveBackdrop?: boolean;
 }
 
 function initialsFromTitle(title: string): string {
@@ -31,7 +34,7 @@ function initialsFromTitle(title: string): string {
   return `${words[0][0]}${words[1][0]}`.toUpperCase();
 }
 
-export function GameArtwork({
+export const GameArtwork = memo(function GameArtwork({
   gameId,
   title,
   providerId,
@@ -39,18 +42,22 @@ export function GameArtwork({
   artworkPath,
   kind,
   className = '',
+  fallbackTitle = false,
   fit,
   isHovered = false,
   forceAnimate = false,
+  adaptiveBackdrop = false,
 }: GameArtworkProps) {
   const artworkRevision = useUiStore((s) => s.artworkRevision);
   const animationMode = useUiStore((s) => s.artworkAnimationMode);
   const [failed, setFailed] = useState(false);
+  const [isLowRes, setIsLowRes] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
   useEffect(() => {
     if (gameId || hasArtwork || artworkRevision > 0) {
       setFailed(false);
+      setIsLowRes(false);
     }
   }, [gameId, hasArtwork, artworkRevision]);
 
@@ -91,6 +98,7 @@ export function GameArtwork({
           loop
           muted
           playsInline
+          preload="metadata"
           onLoadedData={(e) => {
             if (!shouldPlayVideo) {
               e.currentTarget.pause();
@@ -102,20 +110,30 @@ export function GameArtwork({
       );
     }
 
+    const ambientBlurClass =
+      adaptiveBackdrop && (isLowRes || kind === 'cover')
+        ? 'scale-110 blur-xl opacity-60 saturate-125'
+        : '';
+
     return (
       <img
         src={src}
         alt={`Arte de ${title}`}
         loading="lazy"
         decoding="async"
+        onLoad={(e) => {
+          if (!adaptiveBackdrop) return;
+          const img = e.currentTarget;
+          setIsLowRes(img.naturalWidth < 1000 || img.naturalHeight > img.naturalWidth);
+        }}
         onError={() => setFailed(true)}
-        className={`h-full w-full ${objectClass} ${className}`}
+        className={`h-full w-full ${objectClass} ${ambientBlurClass} ${className}`}
       />
     );
   }
 
   if (kind === 'logo' || kind === 'icon') {
-    return null;
+    return fallbackTitle ? <span>{title}</span> : null;
   }
 
   return (
@@ -143,4 +161,4 @@ export function GameArtwork({
       <p className="line-clamp-2 text-sm font-semibold leading-snug text-[#EEF2FA]">{title}</p>
     </div>
   );
-}
+});

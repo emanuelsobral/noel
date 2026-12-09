@@ -6,11 +6,14 @@ import { useNavigate } from 'react-router-dom';
 import { isTauriRuntime, nexusApi } from '../lib/ipc';
 import { useUiStore } from '../store/uiStore';
 import type { ArtworkKind, GameDetail, SteamGridDbAsset, SteamGridDbGame } from '../types/ipc';
+import { ConsoleModalControls } from './ConsoleModalControls';
+import { ControllerButton } from './ControllerButton';
 
 interface ArtworkPickerModalProps {
   open: boolean;
   game: GameDetail;
   onClose: () => void;
+  consoleMode?: boolean;
 }
 
 const TABS: Array<{ kind: ArtworkKind; label: string; hint: string; aspectClass: string }> = [
@@ -32,15 +35,16 @@ const TABS: Array<{ kind: ArtworkKind; label: string; hint: string; aspectClass:
     hint: 'Logotipo transparente sobreposto ao banner do jogo',
     aspectClass: 'aspect-[16/9]',
   },
-  {
-    kind: 'icon',
-    label: 'Ícone',
-    hint: 'Ícone quadrado para listas compactas e identificação rápida',
-    aspectClass: 'aspect-square',
-  },
 ];
 
-export function ArtworkPickerModal({ open, game, onClose }: ArtworkPickerModalProps) {
+const MEDIA_FILTERS = ['all', 'static', 'animated'] as const;
+
+export function ArtworkPickerModal({
+  open,
+  game,
+  onClose,
+  consoleMode = false,
+}: ArtworkPickerModalProps) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const bumpArtworkRevision = useUiStore((s) => s.bumpArtworkRevision);
@@ -113,6 +117,9 @@ export function ArtworkPickerModal({ open, game, onClose }: ArtworkPickerModalPr
     bumpArtworkRevision();
     void queryClient.invalidateQueries({ queryKey: ['game-detail', game.id] });
     void queryClient.invalidateQueries({ queryKey: ['games'] });
+    void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+    void queryClient.invalidateQueries({ queryKey: ['achievements-overview'] });
+    void queryClient.invalidateQueries({ queryKey: ['gamer-statistics'] });
   };
 
   const applyRemoteMutation = useMutation({
@@ -173,6 +180,18 @@ export function ArtworkPickerModal({ open, game, onClose }: ArtworkPickerModalPr
   const activeTab = TABS.find((t) => t.kind === activeKind) ?? TABS[0];
   const assets = assetsQuery.data ?? [];
 
+  const stepTab = (delta: number) => {
+    const idx = TABS.findIndex((t) => t.kind === activeKind);
+    const next = TABS[(idx + delta + TABS.length) % TABS.length];
+    setActiveKind(next.kind);
+    setFeedback(null);
+  };
+
+  const stepMediaFilter = (delta: number) => {
+    const idx = MEDIA_FILTERS.indexOf(mediaFilter);
+    setMediaFilter(MEDIA_FILTERS[(idx + delta + MEDIA_FILTERS.length) % MEDIA_FILTERS.length]);
+  };
+
   const handleSearch = (e: FormEvent) => {
     e.preventDefault();
     if (!searchInput.trim()) return;
@@ -188,9 +207,9 @@ export function ArtworkPickerModal({ open, game, onClose }: ArtworkPickerModalPr
           ? 'grid-cols-3 sm:grid-cols-5 md:grid-cols-6'
           : 'grid-cols-2 sm:grid-cols-4 md:grid-cols-5';
 
-  return (
+  const modalContent = (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
+      className="artwork-picker fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-labelledby="artwork-picker-title"
@@ -220,7 +239,12 @@ export function ArtworkPickerModal({ open, game, onClose }: ArtworkPickerModalPr
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#232B3D] bg-[#0D1017] px-6 py-3">
-          <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Tipo de arte">
+          <div
+            className="flex flex-wrap items-center gap-1.5"
+            role="tablist"
+            aria-label="Tipo de arte"
+          >
+            {consoleMode && <ControllerButton button="LB" />}
             {TABS.map((tab) => {
               const active = tab.kind === activeKind;
               return (
@@ -243,6 +267,7 @@ export function ArtworkPickerModal({ open, game, onClose }: ArtworkPickerModalPr
                 </button>
               );
             })}
+            {consoleMode && <ControllerButton button="RB" />}
           </div>
 
           <div className="flex items-center gap-2">
@@ -324,8 +349,13 @@ export function ArtworkPickerModal({ open, game, onClose }: ArtworkPickerModalPr
                 </div>
                 <fieldset
                   aria-label="Tipo de movimento das artes"
-                  className="inline-flex rounded-lg border border-[#232B3D] bg-[#090B10] p-0.5 text-xs"
+                  className="inline-flex items-center gap-1 rounded-lg border border-[#232B3D] bg-[#090B10] p-0.5 text-xs"
                 >
+                  {consoleMode && (
+                    <span className="pl-1">
+                      <ControllerButton button="LT" />
+                    </span>
+                  )}
                   {(
                     [
                       ['all', 'Todas'],
@@ -347,6 +377,11 @@ export function ArtworkPickerModal({ open, game, onClose }: ArtworkPickerModalPr
                       {label}
                     </button>
                   ))}
+                  {consoleMode && (
+                    <span className="pr-1">
+                      <ControllerButton button="RT" />
+                    </span>
+                  )}
                 </fieldset>
                 <button
                   type="submit"
@@ -380,7 +415,7 @@ export function ArtworkPickerModal({ open, game, onClose }: ArtworkPickerModalPr
                 </div>
               )}
 
-              <div className="mt-4 flex-1 overflow-y-auto pr-1">
+              <div className="mt-4 min-h-0 flex-1 overflow-y-auto p-3">
                 {autoResolveQuery.isLoading || searchMutation.isPending || assetsQuery.isLoading ? (
                   <div className="flex h-48 items-center justify-center gap-2 text-xs text-[#94A0B8]">
                     <Loader2 className="h-4 w-4 animate-spin text-[#4C82FF]" />
@@ -397,8 +432,8 @@ export function ArtworkPickerModal({ open, game, onClose }: ArtworkPickerModalPr
                     Nenhuma arte disponível nesta categoria para o título selecionado.
                   </div>
                 ) : (
-                  <div className={`grid gap-3.5 ${gridColsClass}`}>
-                    {assets.map((asset) => {
+                  <div data-console-grid className={`grid gap-3.5 ${gridColsClass}`}>
+                    {assets.map((asset, assetIdx) => {
                       const isApplying = applyingAssetId === asset.id;
                       const isWebm =
                         asset.mime === 'video/webm' ||
@@ -416,6 +451,7 @@ export function ArtworkPickerModal({ open, game, onClose }: ArtworkPickerModalPr
                         <button
                           key={asset.id}
                           type="button"
+                          data-console-primary={consoleMode && assetIdx === 0 ? '' : undefined}
                           disabled={applyRemoteMutation.isPending}
                           onClick={() => applyRemoteMutation.mutate(asset)}
                           className="group relative flex flex-col overflow-hidden rounded-lg border border-[#232B3D] bg-[#090B10] text-left transition-colors hover:border-[#4C82FF] disabled:opacity-60"
@@ -481,5 +517,20 @@ export function ArtworkPickerModal({ open, game, onClose }: ArtworkPickerModalPr
         </div>
       </div>
     </div>
+  );
+
+  if (!consoleMode) return modalContent;
+
+  return (
+    <ConsoleModalControls
+      revision={`${activeKind}:${mediaFilter}:${selectedSgdbGame?.id ?? ''}:${assets.length}`}
+      onClose={onClose}
+      onPrevTab={() => stepTab(-1)}
+      onNextTab={() => stepTab(1)}
+      onPrevSubTab={() => stepMediaFilter(-1)}
+      onNextSubTab={() => stepMediaFilter(1)}
+    >
+      {modalContent}
+    </ConsoleModalControls>
   );
 }

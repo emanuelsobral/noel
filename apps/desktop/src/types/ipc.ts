@@ -8,7 +8,8 @@ export type GameKind =
   | 'indie'
   | 'manual'
   | 'emulated'
-  | 'console_catalog';
+  | 'console_catalog'
+  | 'software';
 
 export type BacklogStatus =
   | 'never_played'
@@ -392,6 +393,8 @@ export interface GameDetail {
 }
 
 export interface LibraryFilter {
+  software_only?: boolean;
+  include_software?: boolean;
   search: string | null;
   provider_id: string | null;
   provider_ids?: string[];
@@ -417,6 +420,7 @@ export interface UpdateGameUserData {
   personal_notes?: string;
   personal_rating?: number | null;
   release_date?: string | null;
+  system_name?: string | null;
 }
 
 export interface ManualGameInput {
@@ -940,8 +944,47 @@ export interface WishlistItemView {
   target_price: string | null;
   priority: number;
   notes: string | null;
+  source: 'manual' | 'steam' | string;
+  steam_appid: number | null;
+  current_price_cents: number | null;
+  original_price_cents: number | null;
+  discount_percent: number | null;
+  currency: string | null;
+  best_deal_store: string | null;
+  best_deal_price_cents: number | null;
+  best_deal_discount_percent: number | null;
+  best_deal_url: string | null;
+  historical_low_cents: number | null;
+  deals_updated_at: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface WishlistSyncSummary {
+  steam_synced: number;
+  deals_updated: number;
+  itad_configured: boolean;
+  notices: string[];
+}
+
+export interface GameDlcItem {
+  appid: number;
+  name: string;
+  installed: boolean;
+  price_cents: number | null;
+  discount_percent: number | null;
+  currency: string | null;
+  store_url: string;
+  header_url: string;
+}
+
+export interface GameDlcsView {
+  supported: boolean;
+  provider_id: string | null;
+  installed_count: number;
+  total_count: number;
+  items: GameDlcItem[];
+  notice: string | null;
 }
 
 export interface CreateWishlistItemInput {
@@ -982,4 +1025,44 @@ export interface ExportBackupResult {
   tags_count: number;
   wishlist_count: number;
   created_at: string;
+}
+
+export interface DescriptionCandidate {
+  media?: unknown;
+  id: string;
+  source: string;
+  title: string;
+  text: string;
+  language: string;
+  source_url: string;
+  attribution: string;
+}
+export interface DescriptionSearch {
+  candidates: DescriptionCandidate[];
+  notices: string[];
+}
+export interface DescriptionProvenance {
+  source: string;
+  source_title: string;
+  source_url: string;
+  language: string;
+  attribution: string;
+  translated: boolean;
+  manual: boolean;
+}
+
+export interface GameMedia {
+  reference: {
+    title: string;
+    source: string;
+    source_url: string;
+    critic_score: number | null;
+    critic_count: number | null;
+  };
+  images: string[];
+  metacritic_source?: string;
+  metacritic_score: number | null;
+  metacritic_url: string | null;
+  fetched_at: string;
+  notices: string[];
 }

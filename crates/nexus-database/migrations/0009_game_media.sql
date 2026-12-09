@@ -1,0 +1,5 @@
+CREATE TABLE IF NOT EXISTS game_media (
+ game_id TEXT PRIMARY KEY REFERENCES games(id) ON DELETE CASCADE,
+ payload_json TEXT NOT NULL,
+ updated_at TEXT NOT NULL
+);

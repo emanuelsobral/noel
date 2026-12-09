@@ -1,0 +1,1 @@
+CREATE TABLE IF NOT EXISTS logo_lookup_attempts (game_id TEXT PRIMARY KEY REFERENCES games(id) ON DELETE CASCADE, attempted_at TEXT NOT NULL);

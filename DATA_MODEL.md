@@ -267,3 +267,29 @@ CREATE VIRTUAL TABLE games_fts USING fts5(
 
 - **Backup consistente SQLite:** utiliza `VACUUM INTO` (ou SQLite Online Backup API) gravando em `%LOCALAPPDATA%\NEXUS\backups\nexus-YYYYMMDD-HHMMSS.db` antes de migrations destrutivas ou sob demanda do usuário.
 - **Exportação JSON versionada (`schema_version = 1`):** exporta biblioteca canônica, coleções, tags, notas, status de backlog, avaliações, sessões e metadados personalizados. **Jamais** inclui tokens, credenciais ou chaves de API.
+
+### Migration 0008 — Proveniência de descrições (2026-12-03)
+
+- `game_description_sources`: uma linha por jogo (FK com cascade), fonte, título de referência, URL, idioma, créditos, texto original, indicadores de tradução/edição manual e data. Descrição exibida continua em `games.description`. Atualização do texto e proveniência é transacional.
+- `description_candidates`: UUID opaco por candidato, FK do jogo, JSON do conteúdo e data. Aplicação valida jogo e validade de 24 horas; nova busca limpa candidatos anteriores do jogo e expirados.
+- Migration aditiva validada em SQLite temporário; biblioteca real não migrada nesta sessão. `build.rs` monitora a pasta migrations para recompilar o migrator SQLx quando novos arquivos forem criados.
+- Chaves e tokens nunca entram nessas tabelas; credenciais ficam no Windows Credential Manager.
+
+### Galeria e softwares — 2026-12-03
+
+- Migration `0009_game_media.sql`: uma referência/cache por `game_id`, FK cascade; payload JSON com ID IGDB/AppID Steam, fontes, notas opcionais, caminhos registrados de screenshots e data. Imagens em `cache/screenshots/<UUID>`; atualização grava novo cache antes de descartar os antigos arquivos registrados desse jogo.
+- `games.game_kind` aceita `software`. Classificação Steam usa AppIDs oficiais em `user_preferences.steam_software_appids`; reaplicada na descoberta. Sem remoção de jogos ou sessões. `LibraryFilter.software_only` seleciona softwares; `include_software` permite exportações/diagnósticos completos.
+- Softwares excluídos das consultas de estatísticas/achievements/dashboard; armazenamento e histórico individual preservados. Migration 0009 validada somente em banco temporário nesta rodada.
+
+### Galerias automáticas — 2026-12-04
+
+O payload de game_media aceita o ID RAWG, a origem da nota e URLs remotas ou caminhos de screenshots registrados no cache do jogo. Payloads anteriores continuam legíveis. A limpeza converte galerias desinstaladas em referências online.
+
+### Home e logos — 2026-12-04
+
+Migration 0010: logo_lookup_attempts registra somente UUID do jogo e instante da tentativa. O worker espera pelo menos 24 horas para repetir a busca e grava logo_cache_path condicionalmente se continuar vazio e desbloqueado.
+
+### Wishlist Steam & Ofertas Multi-Loja — 2026-12-09
+
+- Migration `0011_wishlist_sync_and_deals.sql`: estende `wishlist_items` com `source` (`'manual'` | `'steam'`), `steam_appid` (índice único parcial `idx_wishlist_steam_appid`), preço/desconto atual da Steam Store (`current_price_cents`, `original_price_cents`, `discount_percent`, `currency`), melhor oferta multi-loja e menor preço histórico do IsThereAnyDeal (`best_deal_store`, `best_deal_price_cents`, `best_deal_discount_percent`, `best_deal_url`, `historical_low_cents`) e `deals_updated_at`.
+- Nenhuma credencial é salva no SQLite: a chave `itad_key` do IsThereAnyDeal reside exclusivamente no Windows Credential Manager (`com.nexus.gaminghub.descriptions`).

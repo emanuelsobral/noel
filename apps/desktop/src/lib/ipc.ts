@@ -1,7 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { open } from '@tauri-apps/plugin-dialog';
-
 import type {
   AccountView,
   AchievementSyncProgressEvent,
@@ -22,6 +21,8 @@ import type {
   CreateTagInput,
   CreateWishlistItemInput,
   DashboardSummary,
+  DescriptionProvenance,
+  DescriptionSearch,
   DiagnosticsSnapshot,
   DiscoveryProgressEvent,
   DiscoverySummary,
@@ -30,6 +31,8 @@ import type {
   GameAchievementSummary,
   GameCardSummary,
   GameDetail,
+  GameDlcsView,
+  GameMedia,
   GamerStatisticsOverview,
   GameWaveCatalogView,
   ImportConflictView,
@@ -64,6 +67,7 @@ import type {
   UpdateGameUserData,
   UpdateLocalLaunchInput,
   WishlistItemView,
+  WishlistSyncSummary,
 } from '../types/ipc';
 
 export function isTauriRuntime(): boolean {
@@ -79,12 +83,38 @@ export function buildGameArtworkUrl(gameId: string, kind: ArtworkKind, revision?
   return revision ? `${base}?v=${revision}` : base;
 }
 
+export function buildShelfArtworkUrl(shelfKey: string, revision?: number): string {
+  const base = `http://nexusart.localhost/shelf/${encodeURIComponent(shelfKey)}`;
+  return revision ? `${base}?v=${revision}` : base;
+}
+
 export const nexusApi = {
   getDashboardSummary: (): Promise<DashboardSummary> =>
     invoke<DashboardSummary>('get_dashboard_summary'),
 
   listGames: (filter: LibraryFilter): Promise<GameCardSummary[]> =>
     invoke<GameCardSummary[]>('list_games', { filter }),
+
+  getGameMedia: (gameId: string) => invoke<GameMedia | null>('get_game_media', { gameId }),
+  refreshGameMedia: (gameId: string, candidateId: string | null = null) =>
+    invoke<GameMedia>('refresh_game_media', { gameId, candidateId }),
+  classifySteamSoftware: () => invoke<number>('classify_steam_software'),
+  searchGameDescriptions: (gameId: string, query: string): Promise<DescriptionSearch> =>
+    invoke('search_game_descriptions', { gameId, query }),
+  getDescriptionProvenance: (gameId: string): Promise<DescriptionProvenance | null> =>
+    invoke('get_description_provenance', { gameId }),
+  applyGameDescription: (
+    gameId: string,
+    candidateId: string,
+    translate: boolean,
+  ): Promise<GameDetail> => invoke('apply_game_description', { gameId, candidateId, translate }),
+  saveManualDescription: (gameId: string, text: string): Promise<GameDetail> =>
+    invoke('save_manual_description', { gameId, text }),
+  descriptionCredentialsStatus: (): Promise<string[]> => invoke('description_credentials_status'),
+  setDescriptionCredential: (name: string, value: string): Promise<void> =>
+    invoke('set_description_credential', { name, value }),
+  fillMissingGameDescription: (gameId: string): Promise<GameDetail> =>
+    invoke<GameDetail>('fill_missing_game_description', { gameId }),
 
   getGameDetail: (gameId: string): Promise<GameDetail> =>
     invoke<GameDetail>('get_game_detail', { gameId }),
@@ -222,6 +252,12 @@ export const nexusApi = {
 
   applyLocalArtwork: (gameId: string, kind: ArtworkKind, localPath: string): Promise<GameDetail> =>
     invoke<GameDetail>('apply_local_artwork', { gameId, kind, localPath }),
+
+  saveShelfLocalArtwork: (shelfId: string, localPath: string): Promise<string> =>
+    invoke<string>('save_shelf_local_artwork', { shelfId, localPath }),
+
+  clearShelfLocalArtwork: (shelfId: string): Promise<void> =>
+    invoke<void>('clear_shelf_local_artwork', { shelfId }),
 
   resetArtwork: (gameId: string, kind: ArtworkKind): Promise<GameDetail> =>
     invoke<GameDetail>('reset_artwork', { gameId, kind }),
@@ -434,6 +470,15 @@ export const nexusApi = {
   deleteWishlistItem: (itemId: string): Promise<void> =>
     invoke<void>('delete_wishlist_item', { itemId }),
 
+  syncSteamWishlist: (): Promise<WishlistSyncSummary> =>
+    invoke<WishlistSyncSummary>('sync_steam_wishlist'),
+
+  refreshWishlistDeals: (): Promise<WishlistSyncSummary> =>
+    invoke<WishlistSyncSummary>('refresh_wishlist_deals'),
+
+  getGameDlcs: (gameId: string): Promise<GameDlcsView> =>
+    invoke<GameDlcsView>('get_game_dlcs', { gameId }),
+
   listGamePlaySessions: (gameId: string, limit = 15): Promise<PlaySessionView[]> =>
     invoke<PlaySessionView[]>('list_game_play_sessions', { gameId, limit }),
 
@@ -520,6 +565,12 @@ export const nexusApi = {
     cb: (event: AchievementSyncProgressEvent) => void,
   ): Promise<UnlistenFn> =>
     listen<AchievementSyncProgressEvent>('nexus://achievement-sync-progress', (e) => cb(e.payload)),
+
+  onLogoUpdated: (cb: (gameId: string) => void): Promise<UnlistenFn> =>
+    listen<string>('nexus://logo-updated', (event) => cb(event.payload)),
+
+  onGameMediaUpdated: (cb: (gameId: string) => void): Promise<UnlistenFn> =>
+    listen<string>('nexus://game-media-updated', (event) => cb(event.payload)),
 
   onOpenConsoleMode: (cb: () => void): Promise<UnlistenFn> =>
     listen('nexus://open-console-mode', () => cb()),

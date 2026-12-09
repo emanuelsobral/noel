@@ -39,9 +39,9 @@ interface GameGridProps {
 }
 
 const CARD_WIDTH_BY_SIZE: Record<CardSize, number> = {
-  sm: 136,
-  md: 176,
-  lg: 224,
+  sm: 172,
+  md: 224,
+  lg: 276,
 };
 const CARD_GAP = 18;
 const CARD_TEXT_HEIGHT = 56;
@@ -144,7 +144,7 @@ export function GameGrid({
                   height: `${LIST_ROW_HEIGHT - 6}px`,
                   transform: `translateY(${virtualRow.start}px)`,
                 }}
-                className="flex items-center justify-between gap-4 rounded-lg border border-[#232B3D]/70 bg-[#11151E] px-4 transition-colors hover:border-[#344260] hover:bg-[#161C28]"
+                className="flex items-center justify-between gap-4 rounded-xl border border-subtle-border/70 bg-surface px-4 transition-colors hover:border-accent/60 hover:bg-elevated"
               >
                 <button
                   type="button"
@@ -152,11 +152,12 @@ export function GameGrid({
                   className="flex min-w-0 flex-1 items-center gap-3 text-left"
                 >
                   <span
-                    className={`h-2 w-2 shrink-0 rounded-full ${game.is_installed ? 'bg-[#2FD187]' : 'bg-[#4E5A73]'
-                      }`}
+                    className={`h-2 w-2 shrink-0 rounded-full ${
+                      game.is_installed ? 'bg-[#2FD187]' : 'bg-[#4E5A73]'
+                    }`}
                     title={game.is_installed ? 'Instalado' : 'Não instalado'}
                   />
-                  <span className="truncate text-sm font-medium text-[#EEF2FA]">
+                  <span className="truncate text-sm font-medium text-ink-primary">
                     {game.canonical_title}
                   </span>
                   {game.is_former_subscription && (
@@ -166,7 +167,7 @@ export function GameGrid({
                   )}
                 </button>
 
-                <div className="flex shrink-0 items-center gap-5 text-xs text-[#94A0B8]">
+                <div className="flex shrink-0 items-center gap-5 text-xs text-ink-secondary">
                   <span className="w-40 truncate">
                     {game.provider_ids.length > 1
                       ? `${providerDisplayName(game.primary_provider_id)} +${game.provider_ids.length - 1}`
@@ -179,7 +180,7 @@ export function GameGrid({
                   <span className="hidden w-28 truncate md:inline">
                     {BACKLOG_LABELS[game.backlog_status]}
                   </span>
-                  <span className="tabular-nums w-20 text-right font-medium text-[#EEF2FA]">
+                  <span className="tabular-nums w-20 text-right font-medium text-ink-primary">
                     {formatBytes(game.size_bytes)}
                   </span>
                   <span className="inline-flex w-14 items-center justify-end gap-1 text-right font-semibold text-[#2FD187]">
@@ -194,18 +195,19 @@ export function GameGrid({
                         : `Favoritar ${game.canonical_title}`
                     }
                     onClick={() => onToggleFavorite(game)}
-                    className="rounded p-1.5 text-[#94A0B8] hover:bg-[#1E2638] hover:text-[#EEF2FA]"
+                    className="rounded-lg p-1.5 text-ink-secondary hover:bg-elevated hover:text-ink-primary"
                   >
                     <Star
-                      className={`h-4 w-4 ${game.is_favorite ? 'fill-[#F5B749] text-[#F5B749]' : ''
-                        }`}
+                      className={`h-4 w-4 ${
+                        game.is_favorite ? 'fill-[#F5B749] text-[#F5B749]' : ''
+                      }`}
                     />
                   </button>
                   {game.is_installed && (
                     <button
                       type="button"
                       onClick={() => onQuickLaunch(game)}
-                      className="inline-flex items-center gap-1.5 rounded-md bg-[#4C82FF] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#3B71EE]"
+                      className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-white hover:bg-[#3B71EE]"
                     >
                       <Play className="h-3.5 w-3.5 fill-current" />
                       Jogar
@@ -237,18 +239,25 @@ export function GameGrid({
                 const menuOpen = openMenuGameId === game.id;
                 const hasMenuActions = Boolean(
                   onOpenArtwork ||
-                  onOpenFolder ||
-                  onToggleHidden ||
-                  onRelocateFolder ||
-                  onLocateExecutable ||
-                  onVerifyInstallation ||
-                  onRemoveFromLauncher,
+                    onOpenFolder ||
+                    onToggleHidden ||
+                    onRelocateFolder ||
+                    onLocateExecutable ||
+                    onVerifyInstallation ||
+                    onRemoveFromLauncher,
+                );
+                const isAnimatedCover = Boolean(
+                  game.cover_cache_path?.toLowerCase().endsWith('.webm'),
                 );
                 return (
                   <article
                     key={game.id}
-                    onMouseEnter={() => setHoveredGameId(game.id)}
-                    onMouseLeave={() => setHoveredGameId((cur) => (cur === game.id ? null : cur))}
+                    onMouseEnter={isAnimatedCover ? () => setHoveredGameId(game.id) : undefined}
+                    onMouseLeave={
+                      isAnimatedCover
+                        ? () => setHoveredGameId((cur) => (cur === game.id ? null : cur))
+                        : undefined
+                    }
                     onContextMenu={(e) => {
                       if (!hasMenuActions) return;
                       e.preventDefault();
@@ -258,7 +267,7 @@ export function GameGrid({
                     className="group relative flex flex-col"
                     data-testid="game-card"
                   >
-                    <div className="relative aspect-[2/3] w-full overflow-hidden rounded-lg border border-[#232B3D] bg-[#141925] transition-colors group-hover:border-[#4C82FF]/80">
+                    <div className="relative aspect-[2/3] w-full overflow-hidden rounded-2xl border border-subtle-border bg-surface shadow-md transition-all duration-200 group-hover:-translate-y-1.5 group-hover:scale-[1.02] group-hover:border-accent group-hover:ring-2 group-hover:ring-accent/45 group-hover:shadow-2xl">
                       <button
                         type="button"
                         onClick={() => navigate(`/game/${game.id}`)}
@@ -277,14 +286,14 @@ export function GameGrid({
                         />
                       </button>
 
-                      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-[#090B10]/90 via-[#090B10]/40 to-transparent opacity-0 transition-opacity group-hover:opacity-100" />
+                      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-canvas/90 via-canvas/40 to-transparent opacity-0 transition-opacity group-hover:opacity-100" />
 
                       {(game.disc_count ?? 0) >= 2 && (
                         <span
                           title={`${game.disc_count} discos agrupados`}
-                          className="pointer-events-none absolute right-2 bottom-2.5 z-10 inline-flex items-center gap-1 rounded-md border border-[#4C82FF]/45 bg-[#090B10]/85 px-1.5 py-0.5 text-[10px] font-semibold text-[#CFE0FF] backdrop-blur-sm transition-opacity group-hover:opacity-0"
+                          className="pointer-events-none absolute right-2 bottom-2.5 z-10 inline-flex items-center gap-1 rounded-md border border-accent/45 bg-canvas/90 px-1.5 py-0.5 text-[10px] font-semibold text-ink-primary transition-opacity group-hover:opacity-0"
                         >
-                          <Disc3 className="h-2.5 w-2.5 text-[#4C82FF]" />
+                          <Disc3 className="h-2.5 w-2.5 text-accent" />
                           {game.disc_count} discos
                         </span>
                       )}
@@ -293,7 +302,7 @@ export function GameGrid({
                         game.achievement_unlocked === game.achievement_total && (
                           <span
                             title="100% das conquistas desbloqueadas"
-                            className="pointer-events-none absolute left-2 top-2 z-10 inline-flex items-center gap-1 rounded-md border border-[#F5B749]/60 bg-[#090B10]/85 px-1.5 py-0.5 text-[10px] font-bold text-[#F5B749] backdrop-blur-sm transition-opacity group-hover:opacity-0"
+                            className="pointer-events-none absolute left-2 top-2 z-10 inline-flex items-center gap-1 rounded-md border border-[#F5B749]/60 bg-canvas/90 px-1.5 py-0.5 text-[10px] font-bold text-[#F5B749] transition-opacity group-hover:opacity-0"
                           >
                             <Trophy className="h-2.5 w-2.5" />
                             100%
@@ -309,10 +318,11 @@ export function GameGrid({
                               e.stopPropagation();
                               setOpenMenuGameId(menuOpen ? null : game.id);
                             }}
-                            className={`rounded-md bg-[#090B10]/75 p-1.5 text-[#EEF2FA] backdrop-blur-sm transition-opacity ${menuOpen
-                              ? 'opacity-100'
-                              : 'opacity-0 group-hover:opacity-100 focus:opacity-100'
-                              }`}
+                            className={`rounded-md bg-canvas/85 p-1.5 text-ink-primary transition-opacity ${
+                              menuOpen
+                                ? 'opacity-100'
+                                : 'opacity-0 group-hover:opacity-100 focus:opacity-100'
+                            }`}
                           >
                             <MoreHorizontal className="h-3.5 w-3.5" />
                           </button>
@@ -325,7 +335,7 @@ export function GameGrid({
                               onKeyDown={(e) => {
                                 if (e.key === 'Escape') setOpenMenuGameId(null);
                               }}
-                              className="mt-1 w-44 rounded-lg border border-[#232B3D] bg-[#11151E] p-1 shadow-xl"
+                              className="mt-1 w-44 rounded-lg border border-subtle-border bg-surface p-1 shadow-xl"
                             >
                               {onOpenArtwork && (
                                 <button
@@ -334,9 +344,9 @@ export function GameGrid({
                                     setOpenMenuGameId(null);
                                     onOpenArtwork(game);
                                   }}
-                                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-[#EEF2FA] hover:bg-[#181E2B]"
+                                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-ink-primary hover:bg-elevated"
                                 >
-                                  <ImageIcon className="h-3.5 w-3.5 text-[#4C82FF]" />
+                                  <ImageIcon className="h-3.5 w-3.5 text-accent" />
                                   Personalizar artes
                                 </button>
                               )}
@@ -347,9 +357,9 @@ export function GameGrid({
                                     setOpenMenuGameId(null);
                                     onOpenFolder(game);
                                   }}
-                                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-[#EEF2FA] hover:bg-[#181E2B]"
+                                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-ink-primary hover:bg-elevated"
                                 >
-                                  <FolderOpen className="h-3.5 w-3.5 text-[#94A0B8]" />
+                                  <FolderOpen className="h-3.5 w-3.5 text-ink-secondary" />
                                   Abrir pasta
                                 </button>
                               )}
@@ -360,9 +370,9 @@ export function GameGrid({
                                     setOpenMenuGameId(null);
                                     onRelocateFolder(game);
                                   }}
-                                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-[#EEF2FA] hover:bg-[#181E2B]"
+                                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-ink-primary hover:bg-elevated"
                                 >
-                                  <FolderSync className="h-3.5 w-3.5 text-[#4C82FF]" />
+                                  <FolderSync className="h-3.5 w-3.5 text-accent" />
                                   Alterar pasta de instalação
                                 </button>
                               )}
@@ -373,9 +383,9 @@ export function GameGrid({
                                     setOpenMenuGameId(null);
                                     onLocateExecutable(game);
                                   }}
-                                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-[#EEF2FA] hover:bg-[#181E2B]"
+                                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-ink-primary hover:bg-elevated"
                                 >
-                                  <Settings2 className="h-3.5 w-3.5 text-[#94A0B8]" />
+                                  <Settings2 className="h-3.5 w-3.5 text-ink-secondary" />
                                   Localizar executável
                                 </button>
                               )}
@@ -386,7 +396,7 @@ export function GameGrid({
                                     setOpenMenuGameId(null);
                                     onVerifyInstallation(game);
                                   }}
-                                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-[#EEF2FA] hover:bg-[#181E2B]"
+                                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-ink-primary hover:bg-elevated"
                                 >
                                   <RefreshCw className="h-3.5 w-3.5 text-[#2FD187]" />
                                   Verificar instalação
@@ -399,12 +409,12 @@ export function GameGrid({
                                     setOpenMenuGameId(null);
                                     onToggleHidden(game);
                                   }}
-                                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-[#EEF2FA] hover:bg-[#181E2B]"
+                                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-ink-primary hover:bg-elevated"
                                 >
                                   {game.is_hidden ? (
-                                    <Eye className="h-3.5 w-3.5 text-[#94A0B8]" />
+                                    <Eye className="h-3.5 w-3.5 text-ink-secondary" />
                                   ) : (
-                                    <EyeOff className="h-3.5 w-3.5 text-[#94A0B8]" />
+                                    <EyeOff className="h-3.5 w-3.5 text-ink-secondary" />
                                   )}
                                   {game.is_hidden ? 'Exibir na biblioteca' : 'Ocultar jogo'}
                                 </button>
@@ -416,7 +426,7 @@ export function GameGrid({
                                     setOpenMenuGameId(null);
                                     onRemoveFromLauncher(game);
                                   }}
-                                  className="mt-1 flex w-full items-center gap-2 border-t border-[#232B3D] px-2.5 pb-1 pt-2 text-left text-xs text-[#F7A3AC] hover:bg-[#261217]"
+                                  className="mt-1 flex w-full items-center gap-2 border-t border-subtle-border px-2.5 pb-1 pt-2 text-left text-xs text-[#F7A3AC] hover:bg-[#261217]"
                                 >
                                   <Trash2 className="h-3.5 w-3.5 text-[#F05D6C]" />
                                   Remover do launcher
@@ -438,10 +448,11 @@ export function GameGrid({
                           e.stopPropagation();
                           onToggleFavorite(game);
                         }}
-                        className={`absolute right-2 top-2 rounded-md bg-[#090B10]/75 p-1.5 backdrop-blur-sm transition-opacity ${game.is_favorite
-                          ? 'opacity-100 text-[#F5B749]'
-                          : 'opacity-0 text-[#EEF2FA] group-hover:opacity-100'
-                          }`}
+                        className={`absolute right-2 top-2 rounded-md bg-canvas/85 p-1.5 transition-opacity ${
+                          game.is_favorite
+                            ? 'opacity-100 text-[#F5B749]'
+                            : 'opacity-0 text-ink-primary group-hover:opacity-100'
+                        }`}
                       >
                         <Star className={`h-3.5 w-3.5 ${game.is_favorite ? 'fill-current' : ''}`} />
                       </button>
@@ -449,7 +460,7 @@ export function GameGrid({
                       {game.is_installed && game.volume_root && (
                         <span
                           title={`Instalado na unidade ${game.volume_root.replace(/\\+$/, '')}`}
-                          className="pointer-events-none absolute bottom-2.5 left-2.5 inline-flex items-center gap-1 rounded-md border border-[#2FD187]/40 bg-[#090B10]/85 px-1.5 py-0.5 text-[10px] font-semibold text-[#2FD187] backdrop-blur-sm"
+                          className="pointer-events-none absolute bottom-2.5 left-2.5 inline-flex items-center gap-1 rounded-md border border-[#2FD187]/40 bg-canvas/90 px-1.5 py-0.5 text-[10px] font-semibold text-[#2FD187]"
                         >
                           <HardDrive className="h-2.5 w-2.5" />
                           {game.volume_root.replace(/\\+$/, '')}
@@ -459,7 +470,7 @@ export function GameGrid({
                       {!game.is_installed && game.is_former_subscription && (
                         <span
                           title="Jogado anteriormente no Xbox Game Pass (não adquirido)"
-                          className="pointer-events-none absolute bottom-2.5 left-2.5 inline-flex items-center rounded-md border border-[#F5B749]/45 bg-[#090B10]/85 px-1.5 py-0.5 text-[10px] font-semibold text-[#F5B749] backdrop-blur-sm"
+                          className="pointer-events-none absolute bottom-2.5 left-2.5 inline-flex items-center rounded-md border border-[#F5B749]/45 bg-canvas/90 px-1.5 py-0.5 text-[10px] font-semibold text-[#F5B749]"
                         >
                           Ex-Game Pass
                         </span>
@@ -472,7 +483,7 @@ export function GameGrid({
                             e.stopPropagation();
                             onQuickLaunch(game);
                           }}
-                          className="absolute bottom-2.5 right-2.5 inline-flex items-center gap-1 rounded-md bg-[#4C82FF] px-2.5 py-1.5 text-xs font-semibold text-white opacity-0 shadow-sm transition-opacity hover:bg-[#3B71EE] group-hover:opacity-100 focus:opacity-100"
+                          className="absolute bottom-2.5 right-2.5 inline-flex items-center gap-1 rounded-md bg-accent px-2.5 py-1.5 text-xs font-semibold text-white opacity-0 shadow-sm transition-opacity hover:bg-[#3B71EE] group-hover:opacity-100 focus:opacity-100"
                         >
                           <Play className="h-3 w-3 fill-current" />
                           Jogar
@@ -485,11 +496,11 @@ export function GameGrid({
                         <button
                           type="button"
                           onClick={() => navigate(`/game/${game.id}`)}
-                          className="block w-full truncate text-left text-sm font-medium text-[#EEF2FA] hover:text-[#4C82FF]"
+                          className="block w-full truncate text-left text-sm font-medium text-ink-primary hover:text-accent"
                         >
                           {game.canonical_title}
                         </button>
-                        <div className="mt-0.5 flex items-center gap-2 text-xs text-[#94A0B8]">
+                        <div className="mt-0.5 flex items-center gap-2 text-xs text-ink-secondary">
                           <span className="truncate">
                             {game.provider_ids.length > 1
                               ? `${providerDisplayName(game.primary_provider_id)} +${game.provider_ids.length - 1}`
@@ -500,15 +511,16 @@ export function GameGrid({
                                 : providerDisplayName(game.primary_provider_id)}
                           </span>
                           {game.size_bytes != null && game.size_bytes > 0 && (
-                            <span className="tabular-nums text-[#6E7C99]">
+                            <span className="tabular-nums text-ink-secondary">
                               {formatBytes(game.size_bytes)}
                             </span>
                           )}
                         </div>
                       </div>
                       <span
-                        className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${game.is_installed ? 'bg-[#2FD187]' : 'bg-[#4E5A73]'
-                          }`}
+                        className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${
+                          game.is_installed ? 'bg-[#2FD187]' : 'bg-[#4E5A73]'
+                        }`}
                         title={game.is_installed ? 'Instalado' : 'Não instalado'}
                       />
                     </div>

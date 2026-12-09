@@ -2,7 +2,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
   ArrowLeft,
+  Bookmark,
   Check,
+  CheckCircle2,
+  CircleDashed,
   Clock,
   Disc3,
   Download,
@@ -18,10 +21,12 @@ import {
   ListMusic,
   Maximize2,
   Package,
+  Pause,
   Pencil,
   Play,
   Plus,
   RefreshCw,
+  RotateCw,
   Save,
   Search,
   Settings,
@@ -33,9 +38,15 @@ import {
   Trophy,
   Unlink,
   X,
+  XCircle,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import {
+  CONSOLE_SYSTEM_FAMILIES,
+  CONSOLE_SYSTEM_OPTIONS,
+  retroSystemKey,
+} from '../lib/consoleRetro';
 import {
   BACKLOG_LABELS,
   formatBytes,
@@ -48,9 +59,24 @@ import { nexusApi } from '../lib/ipc';
 import { useUiStore } from '../store/uiStore';
 import type { BacklogStatus } from '../types/ipc';
 import { ArtworkPickerModal } from './ArtworkPickerModal';
+import { DescriptionEditor, DescriptionSourceLabel } from './DescriptionEditor';
 import { GameAchievementsCard } from './GameAchievementsCard';
 import { GameArtwork } from './GameArtwork';
+import { GameDlcSection } from './GameDlcSection';
+import { GameMediaGallery } from './GameMediaGallery';
 import { RemoveRecompModal } from './RemoveRecompModal';
+import { RetroSystemArt } from './RetroSystemShelf';
+
+const STATUS_STYLE: Record<BacklogStatus, { icon: typeof Play; color: string }> = {
+  never_played: { icon: CircleDashed, color: 'text-ink-secondary' },
+  plan_to_play: { icon: Bookmark, color: 'text-violet-400' },
+  playing: { icon: Play, color: 'text-accent' },
+  paused: { icon: Pause, color: 'text-amber-400' },
+  completed: { icon: CheckCircle2, color: 'text-sky-400' },
+  completed_100: { icon: Trophy, color: 'text-emerald-400' },
+  replaying: { icon: RotateCw, color: 'text-indigo-400' },
+  dropped: { icon: XCircle, color: 'text-rose-400' },
+};
 
 interface BattleNetFlavorItem {
   code: string;
@@ -74,50 +100,54 @@ function BattleNetDetailsCard({ meta }: { meta: BattleNetMetadata }) {
   if (flavors.length === 0) return null;
 
   return (
-    <div className="rounded-xl border border-[#232B3D] bg-[#11151E] p-5">
+    <div className="rounded-xl border border-subtle-border bg-surface p-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <h2 className="text-sm font-semibold text-[#EEF2FA]">
+          <h2 className="text-sm font-semibold text-ink-primary">
             Edições e Flavors Battle.net ({flavors.length})
           </h2>
           {meta.launch_code && (
-            <span className="rounded border border-[#4C82FF]/40 bg-[#4C82FF]/10 px-2 py-0.5 text-[10px] font-medium text-[#CFE0FF]">
+            <span className="rounded border border-accent/40 bg-accent/10 px-2 py-0.5 text-[10px] font-medium text-ink-primary">
               battlenet://{meta.launch_code}
             </span>
           )}
         </div>
-        <span className="text-[11px] text-[#6E7C99]">product.db · .build.info · .flavor.info</span>
+        <span className="text-[11px] text-ink-secondary">
+          product.db · .build.info · .flavor.info
+        </span>
       </div>
 
       <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
         {flavors.map((fl) => (
           <div
             key={fl.code}
-            className="rounded-lg border border-[#232B3D] bg-[#0D1017] p-3.5 text-xs"
+            className="rounded-lg border border-subtle-border bg-canvas p-3.5 text-xs"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="font-semibold text-[#EEF2FA]">{fl.edition_name}</span>
-              <span className="rounded border border-[#4C82FF]/35 bg-[#4C82FF]/10 px-1.5 py-0.5 font-mono text-[10px] text-[#CFE0FF]">
+              <span className="font-semibold text-ink-primary">{fl.edition_name}</span>
+              <span className="rounded border border-accent/35 bg-accent/10 px-1.5 py-0.5 font-mono text-[10px] text-ink-primary">
                 {fl.code}
               </span>
             </div>
-            <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-[#94A0B8]">
+            <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-ink-secondary">
               {fl.version && (
                 <span className="tabular-nums">
-                  Versão: <strong className="text-[#CBD5E8]">{fl.version}</strong>
+                  Versão: <strong className="text-ink-primary/85">{fl.version}</strong>
                 </span>
               )}
               {fl.branch && (
                 <span>
-                  Branch: <strong className="text-[#CBD5E8]">{fl.branch.toUpperCase()}</strong>
+                  Branch: <strong className="text-ink-primary/85">{fl.branch.toUpperCase()}</strong>
                 </span>
               )}
               {fl.language && (
                 <span>
-                  Idioma: <strong className="text-[#CBD5E8]">{fl.language}</strong>
+                  Idioma: <strong className="text-ink-primary/85">{fl.language}</strong>
                 </span>
               )}
-              {fl.executable && <span className="font-mono text-[#6E7C99]">{fl.executable}</span>}
+              {fl.executable && (
+                <span className="font-mono text-ink-secondary">{fl.executable}</span>
+              )}
             </div>
           </div>
         ))}
@@ -155,35 +185,35 @@ function HytaleDetailsCard({ meta }: { meta: HytaleMetadata }) {
   const visibleMods = showAllMods || modSearch.trim() ? filteredMods : filteredMods.slice(0, 12);
 
   return (
-    <div className="rounded-xl border border-[#232B3D] bg-[#11151E] p-5">
+    <div className="rounded-xl border border-subtle-border bg-surface p-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <h2 className="text-sm font-semibold text-[#EEF2FA]">Mundos salvos e Mods do Hytale</h2>
+          <h2 className="text-sm font-semibold text-ink-primary">Mundos salvos e Mods do Hytale</h2>
           {meta.patchline && (
-            <span className="rounded border border-[#4C82FF]/40 bg-[#4C82FF]/10 px-2 py-0.5 text-[10px] font-medium text-[#CFE0FF]">
+            <span className="rounded border border-accent/40 bg-accent/10 px-2 py-0.5 text-[10px] font-medium text-ink-primary">
               Canal {meta.patchline}
             </span>
           )}
         </div>
-        <span className="text-[11px] text-[#6E7C99]">Leitura somente leitura</span>
+        <span className="text-[11px] text-ink-secondary">Leitura somente leitura</span>
       </div>
 
       <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
-        <div className="rounded-lg border border-[#232B3D] bg-[#0D1017] p-3.5">
+        <div className="rounded-lg border border-subtle-border bg-canvas p-3.5">
           <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#EEF2FA]">
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink-primary">
               <Globe className="h-3.5 w-3.5 text-[#2FD187]" />
               Mundos salvos ({savesCount})
             </span>
             {typeof meta.saves_size_bytes === 'number' && meta.saves_size_bytes > 0 && (
-              <span className="tabular-nums text-[11px] text-[#94A0B8]">
+              <span className="tabular-nums text-[11px] text-ink-secondary">
                 {formatBytes(meta.saves_size_bytes)}
               </span>
             )}
           </div>
 
           {saves.length === 0 ? (
-            <p className="mt-2 text-xs text-[#6E7C99]">
+            <p className="mt-2 text-xs text-ink-secondary">
               Nenhum mundo detectado em UserData\\Saves.
             </p>
           ) : (
@@ -200,14 +230,14 @@ function HytaleDetailsCard({ meta }: { meta: HytaleMetadata }) {
           )}
         </div>
 
-        <div className="rounded-lg border border-[#232B3D] bg-[#0D1017] p-3.5">
+        <div className="rounded-lg border border-subtle-border bg-canvas p-3.5">
           <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#EEF2FA]">
-              <Package className="h-3.5 w-3.5 text-[#4C82FF]" />
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink-primary">
+              <Package className="h-3.5 w-3.5 text-accent" />
               Mods instalados ({modsCount})
             </span>
             {typeof meta.mods_size_bytes === 'number' && meta.mods_size_bytes > 0 && (
-              <span className="tabular-nums text-[11px] text-[#94A0B8]">
+              <span className="tabular-nums text-[11px] text-ink-secondary">
                 {formatBytes(meta.mods_size_bytes)}
               </span>
             )}
@@ -215,28 +245,30 @@ function HytaleDetailsCard({ meta }: { meta: HytaleMetadata }) {
 
           {mods.length > 8 && (
             <div className="relative mt-2.5">
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3 w-3 -translate-y-1/2 text-[#6E7C99]" />
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3 w-3 -translate-y-1/2 text-ink-secondary" />
               <input
                 type="search"
                 value={modSearch}
                 onChange={(e) => setModSearch(e.target.value)}
                 placeholder="Filtrar mods..."
                 aria-label="Filtrar mods do Hytale"
-                className="w-full rounded-md border border-[#232B3D] bg-[#11151E] py-1 pl-7 pr-2.5 text-xs text-[#EEF2FA] placeholder:text-[#5B6780] focus:border-[#4C82FF] focus:outline-none"
+                className="w-full rounded-md border border-subtle-border bg-surface py-1 pl-7 pr-2.5 text-xs text-ink-primary placeholder:text-[#5B6780] focus:border-accent focus:outline-none"
               />
             </div>
           )}
 
           {mods.length === 0 ? (
-            <p className="mt-2 text-xs text-[#6E7C99]">Nenhum mod detectado em UserData\\Mods.</p>
+            <p className="mt-2 text-xs text-ink-secondary">
+              Nenhum mod detectado em UserData\\Mods.
+            </p>
           ) : (
             <>
-              <ul className="mt-2.5 max-h-56 space-y-1 overflow-y-auto pr-1 text-xs text-[#CBD5E8]">
+              <ul className="mt-2.5 max-h-56 space-y-1 overflow-y-auto pr-1 text-xs text-ink-primary/85">
                 {visibleMods.map((modName) => (
                   <li
                     key={modName}
                     title={modName}
-                    className="truncate rounded border border-[#232B3D]/60 bg-[#11151E] px-2.5 py-1 text-[11px]"
+                    className="truncate rounded border border-subtle-border/60 bg-surface px-2.5 py-1 text-[11px]"
                   >
                     {modName}
                   </li>
@@ -257,8 +289,8 @@ function HytaleDetailsCard({ meta }: { meta: HytaleMetadata }) {
       </div>
 
       {meta.user_data_dir && (
-        <p className="mt-3 truncate text-[11px] text-[#6E7C99]">
-          Pasta UserData: <span className="font-mono text-[#94A0B8]">{meta.user_data_dir}</span>
+        <p className="mt-3 truncate text-[11px] text-ink-secondary">
+          Pasta UserData: <span className="font-mono text-ink-secondary">{meta.user_data_dir}</span>
         </p>
       )}
     </div>
@@ -303,41 +335,41 @@ function HorizonDetailsCard({ meta }: { meta: HorizonMetadata }) {
     showAllPacks || packSearch.trim() ? filteredPacks : filteredPacks.slice(0, 10);
 
   return (
-    <div className="rounded-xl border border-[#232B3D] bg-[#11151E] p-5">
+    <div className="rounded-xl border border-subtle-border bg-surface p-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <h2 className="text-sm font-semibold text-[#EEF2FA]">
+          <h2 className="text-sm font-semibold text-ink-primary">
             Mundos, Mods e Pacotes do Horizon (Minecraft)
           </h2>
           {meta.channel && (
-            <span className="rounded border border-[#4C82FF]/40 bg-[#4C82FF]/10 px-2 py-0.5 text-[10px] font-medium text-[#CFE0FF]">
+            <span className="rounded border border-accent/40 bg-accent/10 px-2 py-0.5 text-[10px] font-medium text-ink-primary">
               Canal {meta.channel}
             </span>
           )}
           {meta.version && (
-            <span className="rounded border border-[#232B3D] bg-[#0D1017] px-2 py-0.5 font-mono text-[10px] text-[#94A0B8]">
+            <span className="rounded border border-subtle-border bg-canvas px-2 py-0.5 font-mono text-[10px] text-ink-secondary">
               {meta.version}
             </span>
           )}
         </div>
-        <span className="text-[11px] text-[#6E7C99]">Leitura somente leitura</span>
+        <span className="text-[11px] text-ink-secondary">Leitura somente leitura</span>
       </div>
 
       <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
-        <div className="rounded-lg border border-[#232B3D] bg-[#0D1017] p-3.5">
+        <div className="rounded-lg border border-subtle-border bg-canvas p-3.5">
           <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#EEF2FA]">
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink-primary">
               <Globe className="h-3.5 w-3.5 text-[#2FD187]" />
               Mundos salvos ({meta.saves_count ?? saves.length})
             </span>
             {typeof meta.saves_size_bytes === 'number' && meta.saves_size_bytes > 0 && (
-              <span className="tabular-nums text-[11px] text-[#94A0B8]">
+              <span className="tabular-nums text-[11px] text-ink-secondary">
                 {formatBytes(meta.saves_size_bytes)}
               </span>
             )}
           </div>
           {saves.length === 0 ? (
-            <p className="mt-2 text-xs text-[#6E7C99]">Nenhum mundo encontrado em saves.</p>
+            <p className="mt-2 text-xs text-ink-secondary">Nenhum mundo encontrado em saves.</p>
           ) : (
             <div className="mt-2.5 flex flex-wrap gap-1.5">
               {saves.map((w) => (
@@ -351,27 +383,27 @@ function HorizonDetailsCard({ meta }: { meta: HorizonMetadata }) {
             </div>
           )}
 
-          <div className="mt-4 border-t border-[#232B3D]/60 pt-3">
+          <div className="mt-4 border-t border-subtle-border/60 pt-3">
             <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#EEF2FA]">
-                <Package className="h-3.5 w-3.5 text-[#4C82FF]" />
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink-primary">
+                <Package className="h-3.5 w-3.5 text-accent" />
                 Mods ({meta.mods_count ?? mods.length})
               </span>
               {typeof meta.mods_size_bytes === 'number' && meta.mods_size_bytes > 0 && (
-                <span className="tabular-nums text-[11px] text-[#94A0B8]">
+                <span className="tabular-nums text-[11px] text-ink-secondary">
                   {formatBytes(meta.mods_size_bytes)}
                 </span>
               )}
             </div>
             {mods.length === 0 ? (
-              <p className="mt-1.5 text-xs text-[#6E7C99]">Nenhum mod instalado.</p>
+              <p className="mt-1.5 text-xs text-ink-secondary">Nenhum mod instalado.</p>
             ) : (
-              <ul className="mt-2 space-y-1 text-[11px] text-[#CBD5E8]">
+              <ul className="mt-2 space-y-1 text-[11px] text-ink-primary/85">
                 {mods.map((m) => (
                   <li
                     key={m}
                     title={m}
-                    className="truncate rounded border border-[#232B3D]/60 bg-[#11151E] px-2.5 py-1"
+                    className="truncate rounded border border-subtle-border/60 bg-surface px-2.5 py-1"
                   >
                     {m}
                   </li>
@@ -380,27 +412,27 @@ function HorizonDetailsCard({ meta }: { meta: HorizonMetadata }) {
             )}
           </div>
 
-          <div className="mt-4 border-t border-[#232B3D]/60 pt-3">
+          <div className="mt-4 border-t border-subtle-border/60 pt-3">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-[#EEF2FA]">
+              <span className="text-xs font-semibold text-ink-primary">
                 Shaders ({meta.shaderpacks_count ?? shaderpacks.length})
               </span>
               {typeof meta.shaderpacks_size_bytes === 'number' &&
                 meta.shaderpacks_size_bytes > 0 && (
-                  <span className="tabular-nums text-[11px] text-[#94A0B8]">
+                  <span className="tabular-nums text-[11px] text-ink-secondary">
                     {formatBytes(meta.shaderpacks_size_bytes)}
                   </span>
                 )}
             </div>
             {shaderpacks.length === 0 ? (
-              <p className="mt-1.5 text-xs text-[#6E7C99]">Nenhum shader pack detectado.</p>
+              <p className="mt-1.5 text-xs text-ink-secondary">Nenhum shader pack detectado.</p>
             ) : (
-              <ul className="mt-2 space-y-1 text-[11px] text-[#CBD5E8]">
+              <ul className="mt-2 space-y-1 text-[11px] text-ink-primary/85">
                 {shaderpacks.map((s) => (
                   <li
                     key={s}
                     title={s}
-                    className="truncate rounded border border-[#232B3D]/60 bg-[#11151E] px-2.5 py-1"
+                    className="truncate rounded border border-subtle-border/60 bg-surface px-2.5 py-1"
                   >
                     {s}
                   </li>
@@ -410,14 +442,14 @@ function HorizonDetailsCard({ meta }: { meta: HorizonMetadata }) {
           </div>
         </div>
 
-        <div className="rounded-lg border border-[#232B3D] bg-[#0D1017] p-3.5">
+        <div className="rounded-lg border border-subtle-border bg-canvas p-3.5">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-[#EEF2FA]">
+            <span className="text-xs font-semibold text-ink-primary">
               Resource Packs ({meta.resourcepacks_count ?? resourcepacks.length})
             </span>
             {typeof meta.resourcepacks_size_bytes === 'number' &&
               meta.resourcepacks_size_bytes > 0 && (
-                <span className="tabular-nums text-[11px] text-[#94A0B8]">
+                <span className="tabular-nums text-[11px] text-ink-secondary">
                   {formatBytes(meta.resourcepacks_size_bytes)}
                 </span>
               )}
@@ -425,28 +457,28 @@ function HorizonDetailsCard({ meta }: { meta: HorizonMetadata }) {
 
           {resourcepacks.length > 6 && (
             <div className="relative mt-2.5">
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3 w-3 -translate-y-1/2 text-[#6E7C99]" />
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3 w-3 -translate-y-1/2 text-ink-secondary" />
               <input
                 type="search"
                 value={packSearch}
                 onChange={(e) => setPackSearch(e.target.value)}
                 placeholder="Filtrar resource packs..."
                 aria-label="Filtrar resource packs do Horizon"
-                className="w-full rounded-md border border-[#232B3D] bg-[#11151E] py-1 pl-7 pr-2.5 text-xs text-[#EEF2FA] placeholder:text-[#5B6780] focus:border-[#4C82FF] focus:outline-none"
+                className="w-full rounded-md border border-subtle-border bg-surface py-1 pl-7 pr-2.5 text-xs text-ink-primary placeholder:text-[#5B6780] focus:border-accent focus:outline-none"
               />
             </div>
           )}
 
           {resourcepacks.length === 0 ? (
-            <p className="mt-2 text-xs text-[#6E7C99]">Nenhum resource pack detectado.</p>
+            <p className="mt-2 text-xs text-ink-secondary">Nenhum resource pack detectado.</p>
           ) : (
             <>
-              <ul className="mt-2.5 max-h-64 space-y-1 overflow-y-auto pr-1 text-[11px] text-[#CBD5E8]">
+              <ul className="mt-2.5 max-h-64 space-y-1 overflow-y-auto pr-1 text-[11px] text-ink-primary/85">
                 {visiblePacks.map((rp) => (
                   <li
                     key={rp}
                     title={rp}
-                    className="truncate rounded border border-[#232B3D]/60 bg-[#11151E] px-2.5 py-1"
+                    className="truncate rounded border border-subtle-border/60 bg-surface px-2.5 py-1"
                   >
                     {rp}
                   </li>
@@ -469,8 +501,9 @@ function HorizonDetailsCard({ meta }: { meta: HorizonMetadata }) {
       </div>
 
       {meta.minecraft_dir && (
-        <p className="mt-3 truncate text-[11px] text-[#6E7C99]">
-          Pasta Minecraft: <span className="font-mono text-[#94A0B8]">{meta.minecraft_dir}</span>
+        <p className="mt-3 truncate text-[11px] text-ink-secondary">
+          Pasta Minecraft:{' '}
+          <span className="font-mono text-ink-secondary">{meta.minecraft_dir}</span>
         </p>
       )}
     </div>
@@ -532,6 +565,7 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
 
   const [notesDraft, setNotesDraft] = useState('');
   const [notesSaved, setNotesSaved] = useState(false);
+  const [descriptionOpen, setDescriptionOpen] = useState(false);
   const [artworkModalOpen, setArtworkModalOpen] = useState(false);
   const [confirmDeleteManual, setConfirmDeleteManual] = useState(false);
   const [confirmRemoveRecomp, setConfirmRemoveRecomp] = useState(false);
@@ -809,8 +843,8 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
   if (detailQuery.isLoading) {
     return (
       <div className="min-h-0 flex-1 overflow-y-auto p-6">
-        <div className="h-60 w-full animate-pulse rounded-xl bg-[#141925]" />
-        <div className="mt-4 h-16 w-full animate-pulse rounded-xl bg-[#11151E]" />
+        <div className="h-60 w-full animate-pulse rounded-xl bg-elevated" />
+        <div className="mt-4 h-16 w-full animate-pulse rounded-xl bg-surface" />
       </div>
     );
   }
@@ -822,7 +856,7 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
           <button
             type="button"
             onClick={() => navigate('/library')}
-            className="inline-flex items-center gap-1.5 text-xs text-[#94A0B8] hover:text-[#EEF2FA]"
+            className="inline-flex items-center gap-1.5 text-xs text-ink-secondary hover:text-ink-primary"
           >
             <ArrowLeft className="h-4 w-4" />
             Voltar à biblioteca
@@ -957,11 +991,11 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
   const hasBannerOrCover = Boolean(game.banner_cache_path || game.cover_cache_path);
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden bg-[#090B10]">
-      {/* Steam-style Full-Bleed Hero Banner with Ambient Glow */}
+    <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden bg-canvas text-ink-primary">
+      {/* Big Picture-aligned Full-Bleed Hero Banner with Ambient Glow */}
       <div
-        className={`relative w-full overflow-hidden border-b border-[#232B3D]/70 bg-[#11151E] ${
-          embedded ? 'h-56' : 'h-72'
+        className={`relative w-full overflow-hidden border-b border-subtle-border bg-surface ${
+          embedded ? 'h-60' : 'h-80 md:h-[360px]'
         }`}
       >
         {hasBannerOrCover && (
@@ -984,23 +1018,23 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
           artworkPath={game.banner_cache_path}
           kind="banner"
           forceAnimate
-          className="opacity-70"
+          className="opacity-80"
         />
-        <div className="absolute inset-0 bg-gradient-to-t from-[#0D111A] via-[#090B10]/55 to-[#090B10]/20" />
-        <div className="absolute inset-0 bg-gradient-to-r from-[#090B10]/85 via-transparent to-transparent" />
+        <div className="absolute inset-0 bg-gradient-to-t from-canvas via-canvas/55 to-canvas/20" />
+        <div className="absolute inset-0 bg-gradient-to-r from-canvas/90 via-canvas/30 to-transparent" />
 
         <div className="absolute left-6 right-6 top-4 flex items-center justify-between gap-2">
           {!embedded ? (
             <button
               type="button"
               onClick={() => navigate(-1)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#232B3D]/90 bg-[#090B10]/75 px-3 py-1.5 text-xs font-medium text-[#EEF2FA] backdrop-blur-md hover:border-[#4C82FF]"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-subtle-border bg-canvas/80 px-3.5 py-1.5 text-xs font-semibold text-ink-primary backdrop-blur-md transition-colors hover:border-accent"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
               Voltar
             </button>
           ) : (
-            <span className="rounded-md border border-[#232B3D]/80 bg-[#090B10]/70 px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-[#94A0B8] backdrop-blur-md">
+            <span className="rounded-lg border border-subtle-border bg-canvas/75 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-ink-secondary backdrop-blur-md">
               Painel Steam
             </span>
           )}
@@ -1010,7 +1044,7 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
               type="button"
               onClick={() => navigate(`/game/${game.id}`)}
               title="Abrir página dedicada do jogo"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#232B3D]/90 bg-[#090B10]/75 px-2.5 py-1.5 text-[11px] font-medium text-[#CBD5E8] backdrop-blur-md hover:border-[#4C82FF] hover:text-white"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-subtle-border bg-canvas/80 px-3 py-1.5 text-[11px] font-semibold text-ink-primary backdrop-blur-md transition-colors hover:border-accent"
             >
               <Maximize2 className="h-3.5 w-3.5" />
               Tela cheia
@@ -1018,10 +1052,10 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
           )}
         </div>
 
-        <div className="absolute bottom-5 left-6 right-6 flex items-end gap-5">
+        <div className="absolute bottom-6 left-6 right-6 flex items-end gap-5">
           <div
-            className={`hidden shrink-0 overflow-hidden rounded-lg border border-[#2D3850] bg-[#141925] shadow-2xl sm:block ${
-              embedded ? 'h-28 w-20' : 'h-36 w-24'
+            className={`hidden shrink-0 overflow-hidden rounded-xl border border-subtle-border bg-elevated shadow-2xl sm:block ${
+              embedded ? 'h-32 w-22' : 'h-40 w-28'
             }`}
           >
             <GameArtwork
@@ -1036,34 +1070,24 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
           </div>
 
           <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#94A0B8]">
-              {game.icon_cache_path && (
-                <div className="h-5 w-5 overflow-hidden rounded border border-[#232B3D] bg-[#0D1017] p-0.5">
-                  <GameArtwork
-                    gameId={game.id}
-                    title={game.canonical_title}
-                    providerId={game.preferred_provider_id}
-                    hasArtwork={Boolean(game.icon_cache_path)}
-                    artworkPath={game.icon_cache_path}
-                    kind="icon"
-                  />
-                </div>
-              )}
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-ink-secondary">
               {game.provider_games.map((pg) => (
                 <span
                   key={pg.id}
-                  className={`rounded border px-2 py-0.5 font-medium backdrop-blur-sm ${
+                  className={`rounded-lg border px-2.5 py-0.5 font-semibold backdrop-blur-md ${
                     pg.provider_id === game.preferred_provider_id
-                      ? 'border-[#4C82FF]/60 bg-[#4C82FF]/20 text-[#EEF2FA]'
-                      : 'border-[#232B3D] bg-[#11151E]/85 text-[#94A0B8]'
+                      ? 'border-accent/60 bg-accent/20 text-ink-primary'
+                      : 'border-subtle-border bg-surface/85 text-ink-secondary'
                   }`}
                 >
                   {providerDisplayName(pg.provider_id)}
                 </span>
               ))}
               <span
-                className={`rounded px-2 py-0.5 font-medium ${
-                  canLaunch ? 'bg-[#2FD187]/20 text-[#2FD187]' : 'bg-[#F5B749]/20 text-[#F5B749]'
+                className={`rounded-lg px-2.5 py-0.5 font-semibold ${
+                  canLaunch
+                    ? 'bg-emerald-500/20 text-emerald-300'
+                    : 'bg-amber-500/20 text-amber-300'
                 }`}
               >
                 {primaryInstall
@@ -1071,14 +1095,14 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                   : 'Não instalado'}
               </span>
               {hasFormerGamePass && (
-                <span className="rounded border border-[#F5B749]/40 bg-[#F5B749]/15 px-2 py-0.5 text-[11px] font-medium text-[#F5B749]">
+                <span className="rounded-lg border border-amber-400/40 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-medium text-amber-300">
                   Jogado no Game Pass (não adquirido)
                 </span>
               )}
               {game.editions?.map((ed) => (
                 <span
                   key={ed.id}
-                  className="rounded border border-[#4C82FF]/40 bg-[#4C82FF]/15 px-2 py-0.5 text-[11px] font-medium text-[#CFE0FF]"
+                  className="rounded-lg border border-accent/40 bg-accent/15 px-2.5 py-0.5 text-[11px] font-medium text-ink-primary"
                 >
                   {ed.edition_name}
                 </span>
@@ -1087,10 +1111,10 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                 <span
                   key={dep.required_provider_id}
                   title={dep.notes ?? undefined}
-                  className={`rounded border px-2 py-0.5 text-[11px] font-medium ${
+                  className={`rounded-lg border px-2.5 py-0.5 text-[11px] font-medium ${
                     dep.client_detected
-                      ? 'border-[#4C82FF]/40 bg-[#4C82FF]/15 text-[#CFE0FF]'
-                      : 'border-[#F5B749]/40 bg-[#F5B749]/15 text-[#F5B749]'
+                      ? 'border-accent/40 bg-accent/15 text-ink-primary'
+                      : 'border-amber-400/40 bg-amber-500/15 text-amber-300'
                   }`}
                 >
                   Requer {dep.required_provider_name}
@@ -1100,7 +1124,7 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
             </div>
 
             {game.logo_cache_path ? (
-              <div className={`mt-2 max-w-md ${embedded ? 'h-12' : 'h-16'}`}>
+              <div className={`mt-2.5 max-w-lg ${embedded ? 'h-16' : 'h-24'}`}>
                 <GameArtwork
                   gameId={game.id}
                   title={game.canonical_title}
@@ -1114,8 +1138,8 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
               </div>
             ) : (
               <h1
-                className={`mt-2 truncate font-bold tracking-tight text-[#EEF2FA] drop-shadow ${
-                  embedded ? 'text-2xl' : 'text-3xl'
+                className={`mt-2.5 truncate font-extrabold tracking-tight text-ink-primary drop-shadow ${
+                  embedded ? 'text-2xl' : 'text-4xl'
                 }`}
                 style={{ fontFamily: 'var(--font-display)' }}
               >
@@ -1126,8 +1150,8 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
         </div>
       </div>
 
-      {/* Steam-style Attached Action Bar */}
-      <div className="sticky top-0 z-20 border-b border-[#232B3D] bg-[#0D111A]/95 px-6 py-3.5 backdrop-blur-md">
+      {/* Attached Action Bar */}
+      <div className="sticky top-0 z-20 border-b border-subtle-border bg-surface/90 px-6 py-3.5 backdrop-blur-xl">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex flex-wrap items-center gap-5">
             {canLaunch ? (
@@ -1135,7 +1159,7 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                 type="button"
                 disabled={launchMutation.isPending}
                 onClick={() => launchMutation.mutate(primaryInstall?.id)}
-                className="inline-flex items-center gap-2 rounded-lg bg-gradient-to-r from-[#2FD187] to-[#20B471] px-6 py-2.5 text-sm font-bold tracking-wide text-[#07130D] shadow-lg shadow-[#2FD187]/20 transition hover:brightness-110 disabled:opacity-45"
+                className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-[#2FD187] to-[#20B471] px-6 py-2.5 text-sm font-extrabold tracking-wide text-[#07130D] shadow-lg shadow-[#2FD187]/20 transition hover:brightness-110 disabled:opacity-45"
               >
                 <Play className="h-4 w-4 fill-current" />
                 JOGAR
@@ -1145,7 +1169,7 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                 type="button"
                 disabled={installMutation.isPending}
                 onClick={() => installMutation.mutate(primaryUninstalledProvider.provider_id)}
-                className="inline-flex items-center gap-2 rounded-lg bg-[#4C82FF] px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-[#4C82FF]/20 hover:bg-[#3B71EE] disabled:opacity-45"
+                className="inline-flex items-center gap-2 rounded-xl bg-accent px-5 py-2.5 text-sm font-bold text-canvas shadow-lg transition-opacity hover:opacity-90 disabled:opacity-45"
               >
                 <Download className="h-4 w-4" />
                 {primaryUninstalledProvider.provider_id === 'steam'
@@ -1159,29 +1183,29 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
             {/* Steam Telemetry Columns */}
             <div className="flex flex-wrap items-center gap-5 text-xs">
               <div>
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-[#6E7C99]">
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-secondary">
                   Tempo de jogo
                 </p>
-                <p className="mt-0.5 font-semibold tabular-nums text-[#EEF2FA]">
+                <p className="mt-0.5 font-semibold tabular-nums text-ink-primary">
                   {formatPlaytime(game.total_playtime_seconds)}
                 </p>
               </div>
 
               <div>
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-[#6E7C99]">
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-secondary">
                   Última sessão
                 </p>
-                <p className="mt-0.5 font-medium text-[#CBD5E8]">
+                <p className="mt-0.5 font-medium text-ink-primary/85">
                   {formatDateTimePtBr(game.last_played_at)}
                 </p>
               </div>
 
               {(driveLetter || primaryInstall?.size_bytes != null) && (
                 <div>
-                  <p className="text-[10px] font-semibold uppercase tracking-wider text-[#6E7C99]">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-secondary">
                     Armazenamento
                   </p>
-                  <p className="mt-0.5 inline-flex items-center gap-1.5 font-medium tabular-nums text-[#CBD5E8]">
+                  <p className="mt-0.5 inline-flex items-center gap-1.5 font-medium tabular-nums text-ink-primary/85">
                     {driveLetter && (
                       <span className="inline-flex items-center gap-1 rounded bg-[#2FD187]/15 px-1.5 py-0.2 text-[11px] font-semibold text-[#2FD187]">
                         <HardDrive className="h-3 w-3" />
@@ -1203,14 +1227,14 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                   }
                   className="text-left transition hover:opacity-85"
                 >
-                  <p className="text-[10px] font-semibold uppercase tracking-wider text-[#6E7C99]">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-secondary">
                     Conquistas
                   </p>
                   <div className="mt-0.5 flex items-center gap-2">
                     <span className="font-semibold tabular-nums text-[#F5B749]">
                       {achievementSummary.unlocked_count}/{achievementSummary.total_count}
                     </span>
-                    <div className="h-1.5 w-16 overflow-hidden rounded-full bg-[#1C2436]">
+                    <div className="h-1.5 w-16 overflow-hidden rounded-full bg-elevated">
                       <div
                         className="h-full rounded-full bg-gradient-to-r from-[#4C82FF] to-[#2FD187]"
                         style={{
@@ -1241,7 +1265,7 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
               className={`rounded-lg border p-2 transition ${
                 game.is_favorite
                   ? 'border-[#F5B749]/60 bg-[#F5B749]/15 text-[#F5B749]'
-                  : 'border-[#232B3D] bg-[#181E2B] text-[#94A0B8] hover:text-[#EEF2FA]'
+                  : 'border-subtle-border bg-elevated text-ink-secondary hover:text-ink-primary'
               }`}
             >
               <Star className={`h-4 w-4 ${game.is_favorite ? 'fill-current' : ''}`} />
@@ -1254,24 +1278,24 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                   setCollectionsMenuOpen((v) => !v);
                   setManageMenuOpen(false);
                 }}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#232B3D] bg-[#181E2B] px-3 py-2 text-xs font-medium text-[#EEF2FA] hover:border-[#4C82FF]"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-subtle-border bg-elevated px-3 py-2 text-xs font-medium text-ink-primary hover:border-accent"
               >
-                <FolderHeart className="h-3.5 w-3.5 text-[#4C82FF]" />
+                <FolderHeart className="h-3.5 w-3.5 text-accent" />
                 Coleções
                 {gameCollectionIds.size > 0 && (
-                  <span className="rounded bg-[#4C82FF]/20 px-1.5 text-[10px] font-semibold text-[#CFE0FF]">
+                  <span className="rounded bg-accent/20 px-1.5 text-[10px] font-semibold text-ink-primary">
                     {gameCollectionIds.size}
                   </span>
                 )}
               </button>
 
               {collectionsMenuOpen && (
-                <div className="absolute right-0 top-full z-30 mt-1.5 w-60 rounded-xl border border-[#2B354C] bg-[#11151E] p-2 shadow-2xl">
-                  <p className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#6E7C99]">
+                <div className="absolute right-0 top-full z-30 mt-1.5 w-60 rounded-xl border border-subtle-border bg-surface p-2 shadow-2xl">
+                  <p className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-ink-secondary">
                     Coleções manuais
                   </p>
                   {manualCollections.length === 0 ? (
-                    <p className="px-2 py-2 text-xs text-[#94A0B8]">
+                    <p className="px-2 py-2 text-xs text-ink-secondary">
                       Nenhuma coleção manual criada ainda. Crie uma na aba Biblioteca.
                     </p>
                   ) : (
@@ -1289,7 +1313,7 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                                 member: isMember,
                               })
                             }
-                            className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-[#EEF2FA] hover:bg-[#1B2233]"
+                            className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-ink-primary hover:bg-[#1B2233]"
                           >
                             <span className="flex min-w-0 items-center gap-2">
                               <span
@@ -1316,23 +1340,23 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                   setCollectionsMenuOpen(false);
                 }}
                 aria-label="Gerenciar jogo"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#232B3D] bg-[#181E2B] px-3 py-2 text-xs font-medium text-[#EEF2FA] hover:border-[#4C82FF]"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-subtle-border bg-elevated px-3 py-2 text-xs font-medium text-ink-primary hover:border-accent"
               >
-                <Settings className="h-3.5 w-3.5 text-[#94A0B8]" />
+                <Settings className="h-3.5 w-3.5 text-ink-secondary" />
                 Gerenciar
               </button>
 
               {manageMenuOpen && (
-                <div className="absolute right-0 top-full z-30 mt-1.5 w-60 rounded-xl border border-[#2B354C] bg-[#11151E] p-1.5 shadow-2xl">
+                <div className="absolute right-0 top-full z-30 mt-1.5 w-60 rounded-xl border border-subtle-border bg-surface p-1.5 shadow-2xl">
                   <button
                     type="button"
                     onClick={() => {
                       setManageMenuOpen(false);
                       setArtworkModalOpen(true);
                     }}
-                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-[#EEF2FA] hover:bg-[#1B2233]"
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-ink-primary hover:bg-[#1B2233]"
                   >
-                    <ImageIcon className="h-3.5 w-3.5 text-[#4C82FF]" />
+                    <ImageIcon className="h-3.5 w-3.5 text-accent" />
                     Personalizar artes
                   </button>
 
@@ -1343,9 +1367,9 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                         setManageMenuOpen(false);
                         openFolderMutation.mutate(primaryInstall.id);
                       }}
-                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-[#EEF2FA] hover:bg-[#1B2233]"
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-ink-primary hover:bg-[#1B2233]"
                     >
-                      <FolderOpen className="h-3.5 w-3.5 text-[#94A0B8]" />
+                      <FolderOpen className="h-3.5 w-3.5 text-ink-secondary" />
                       Explorar arquivos locais
                     </button>
                   )}
@@ -1356,7 +1380,7 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                       setManageMenuOpen(false);
                       updateMutation.mutate({ is_hidden: !game.is_hidden });
                     }}
-                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-[#EEF2FA] hover:bg-[#1B2233]"
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-ink-primary hover:bg-[#1B2233]"
                   >
                     {game.is_hidden ? (
                       <>
@@ -1365,7 +1389,7 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                       </>
                     ) : (
                       <>
-                        <EyeOff className="h-3.5 w-3.5 text-[#94A0B8]" />
+                        <EyeOff className="h-3.5 w-3.5 text-ink-secondary" />
                         Ocultar da biblioteca
                       </>
                     )}
@@ -1373,27 +1397,27 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
 
                   {isRecompGame && (
                     <>
-                      <div className="my-1 border-t border-[#232B3D]" />
+                      <div className="my-1 border-t border-subtle-border" />
                       <button
                         type="button"
                         onClick={() => void handleRelocateRecompFolder()}
-                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-[#EEF2FA] hover:bg-[#1B2233]"
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-ink-primary hover:bg-[#1B2233]"
                       >
-                        <FolderSync className="h-3.5 w-3.5 text-[#4C82FF]" />
+                        <FolderSync className="h-3.5 w-3.5 text-accent" />
                         Alterar pasta de instalação
                       </button>
                       <button
                         type="button"
                         onClick={() => void handleLocateRecompExe()}
-                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-[#EEF2FA] hover:bg-[#1B2233]"
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-ink-primary hover:bg-[#1B2233]"
                       >
-                        <Settings2 className="h-3.5 w-3.5 text-[#94A0B8]" />
+                        <Settings2 className="h-3.5 w-3.5 text-ink-secondary" />
                         Localizar executável
                       </button>
                       <button
                         type="button"
                         onClick={() => void handleVerifyRecomp()}
-                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-[#EEF2FA] hover:bg-[#1B2233]"
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-ink-primary hover:bg-[#1B2233]"
                       >
                         <RefreshCw className="h-3.5 w-3.5 text-[#2FD187]" />
                         Verificar instalação
@@ -1414,16 +1438,16 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
 
                   {game.is_manual_only && (
                     <>
-                      <div className="my-1 border-t border-[#232B3D]" />
+                      <div className="my-1 border-t border-subtle-border" />
                       <button
                         type="button"
                         onClick={() => {
                           setManageMenuOpen(false);
                           openEditManualGame(game);
                         }}
-                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-[#EEF2FA] hover:bg-[#1B2233]"
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-ink-primary hover:bg-[#1B2233]"
                       >
-                        <Pencil className="h-3.5 w-3.5 text-[#4C82FF]" />
+                        <Pencil className="h-3.5 w-3.5 text-accent" />
                         Editar jogo manual
                       </button>
                       <button
@@ -1452,7 +1476,7 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
           {recompFeedback && (
             <div
               role="status"
-              className="rounded-xl border border-[#4C82FF]/35 bg-[#131C30] px-4 py-3 text-xs text-[#CFE0FF]"
+              className="rounded-xl border border-accent/35 bg-elevated px-4 py-3 text-xs text-ink-primary"
             >
               {recompFeedback}
             </div>
@@ -1460,11 +1484,11 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
 
           {/* Steam Achievement Showcase Strip */}
           {achievementSummary && achievementSummary.total_count > 0 && (
-            <div className="rounded-xl border border-[#232B3D] bg-gradient-to-br from-[#131926] to-[#0F131D] p-5">
+            <div className="rounded-xl border border-subtle-border bg-gradient-to-br from-[#131926] to-[#0F131D] p-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Trophy className="h-4 w-4 text-[#F5B749]" />
-                  <h2 className="text-sm font-semibold text-[#EEF2FA]">Vitrine de Conquistas</h2>
+                  <h2 className="text-sm font-semibold text-ink-primary">Vitrine de Conquistas</h2>
                   <span className="rounded-full bg-[#F5B749]/15 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[#F5B749]">
                     {achievementSummary.unlocked_count} de {achievementSummary.total_count} (
                     {Math.round(
@@ -1486,7 +1510,7 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                 </button>
               </div>
 
-              <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-[#1C2436]">
+              <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-elevated">
                 <div
                   className={`h-full rounded-full transition-all ${
                     achievementSummary.unlocked_count === achievementSummary.total_count
@@ -1508,11 +1532,11 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
 
               <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
                 <div>
-                  <p className="text-[11px] font-medium uppercase tracking-wider text-[#6E7C99]">
+                  <p className="text-[11px] font-medium uppercase tracking-wider text-ink-secondary">
                     Últimas desbloqueadas
                   </p>
                   {recentUnlockedAchievements.length === 0 ? (
-                    <p className="mt-2 text-xs text-[#6E7C99]">
+                    <p className="mt-2 text-xs text-ink-secondary">
                       Nenhuma conquista desbloqueada ainda neste título.
                     </p>
                   ) : (
@@ -1521,7 +1545,7 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                         <div
                           key={ach.id}
                           title={`${ach.name}${ach.description ? ` — ${ach.description}` : ''}`}
-                          className="group relative h-11 w-11 overflow-hidden rounded-lg border border-[#F5B749]/40 bg-[#0D1017] p-0.5"
+                          className="group relative h-11 w-11 overflow-hidden rounded-lg border border-[#F5B749]/40 bg-canvas p-0.5"
                         >
                           {ach.icon_unlocked_url ? (
                             <img
@@ -1542,13 +1566,13 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                 </div>
 
                 {nextRecommendedAchievement && (
-                  <div className="rounded-lg border border-[#232B3D] bg-[#0D1017]/90 p-3">
+                  <div className="rounded-lg border border-subtle-border bg-canvas/90 p-3">
                     <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-[#7AA2FF]">
                       <Sparkles className="h-3 w-3" />
                       Próxima conquista recomendada
                     </p>
                     <div className="mt-2 flex items-center gap-3">
-                      <div className="h-10 w-10 shrink-0 overflow-hidden rounded-md border border-[#232B3D] bg-[#141925]">
+                      <div className="h-10 w-10 shrink-0 overflow-hidden rounded-md border border-subtle-border bg-elevated">
                         {nextRecommendedAchievement.icon_locked_url ||
                         nextRecommendedAchievement.icon_unlocked_url ? (
                           <img
@@ -1561,22 +1585,22 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                             className="h-full w-full object-cover opacity-75 grayscale"
                           />
                         ) : (
-                          <div className="flex h-full w-full items-center justify-center text-[#6E7C99]">
+                          <div className="flex h-full w-full items-center justify-center text-ink-secondary">
                             <Trophy className="h-4 w-4" />
                           </div>
                         )}
                       </div>
                       <div className="min-w-0 flex-1">
-                        <p className="truncate text-xs font-semibold text-[#EEF2FA]">
+                        <p className="truncate text-xs font-semibold text-ink-primary">
                           {nextRecommendedAchievement.name}
                         </p>
                         {nextRecommendedAchievement.description && (
-                          <p className="line-clamp-2 text-[11px] text-[#94A0B8]">
+                          <p className="line-clamp-2 text-[11px] text-ink-secondary">
                             {nextRecommendedAchievement.description}
                           </p>
                         )}
                         {nextRecommendedAchievement.rarity_percent != null && (
-                          <p className="mt-0.5 text-[10px] text-[#6E7C99] tabular-nums">
+                          <p className="mt-0.5 text-[10px] text-ink-secondary tabular-nums">
                             {nextRecommendedAchievement.rarity_percent.toFixed(1)}% dos jogadores
                             possuem
                           </p>
@@ -1590,11 +1614,11 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
           )}
 
           {discs.length > 0 && (
-            <div className="rounded-xl border border-[#232B3D] bg-[#11151E] p-5">
+            <div className="rounded-xl border border-subtle-border bg-surface p-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
-                  <Disc3 className="h-4 w-4 text-[#4C82FF]" />
-                  <h2 className="text-sm font-semibold text-[#EEF2FA]">
+                  <Disc3 className="h-4 w-4 text-accent" />
+                  <h2 className="text-sm font-semibold text-ink-primary">
                     Discos do Jogo ({availableDiscs.length} de {discs.length} disponíveis)
                   </h2>
                 </div>
@@ -1621,7 +1645,7 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                       onClick={() =>
                         launchDiscMutation.mutate({ discNumber: availableDiscs[0].disc_number })
                       }
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#4C82FF] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
                     >
                       <Play className="h-3.5 w-3.5 fill-current" />
                       Iniciar Disco {availableDiscs[0].disc_number}
@@ -1634,7 +1658,7 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                       disabled={launchDiscMutation.isPending}
                       onClick={() => launchDiscMutation.mutate({ useM3u: true })}
                       title="Inicia usando a playlist M3U gerada pelo NEXUS para troca de disco no emulador"
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#4C82FF]/45 bg-[#4C82FF]/15 px-3 py-1.5 text-xs font-medium text-[#CFE0FF] hover:bg-[#4C82FF]/25 disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-accent/45 bg-accent/15 px-3 py-1.5 text-xs font-medium text-ink-primary hover:bg-accent/25 disabled:opacity-50"
                     >
                       <ListMusic className="h-3.5 w-3.5" />
                       Iniciar via M3U
@@ -1653,13 +1677,13 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                         disc.is_available
                           ? isLast
                             ? 'border-[#2FD187]/40 bg-[#10261D]/45'
-                            : 'border-[#232B3D] bg-[#0D1017]'
+                            : 'border-subtle-border bg-canvas'
                           : 'border-[#F05D6C]/35 bg-[#261217]/50'
                       }`}
                     >
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-semibold text-[#EEF2FA]">{disc.disc_label}</span>
+                          <span className="font-semibold text-ink-primary">{disc.disc_label}</span>
                           <span
                             className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
                               disc.is_available
@@ -1670,17 +1694,17 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                             {disc.is_available ? 'Disponível' : 'Ausente no disco'}
                           </span>
                           {isLast && (
-                            <span className="rounded bg-[#4C82FF]/15 px-1.5 py-0.5 text-[10px] font-medium text-[#CFE0FF]">
+                            <span className="rounded bg-accent/15 px-1.5 py-0.5 text-[10px] font-medium text-ink-primary">
                               Último jogado
                             </span>
                           )}
                           {disc.size_bytes != null && disc.size_bytes > 0 && (
-                            <span className="tabular-nums text-[11px] text-[#6E7C99]">
+                            <span className="tabular-nums text-[11px] text-ink-secondary">
                               {formatBytes(disc.size_bytes)}
                             </span>
                           )}
                         </div>
-                        <div className="mt-1 truncate font-mono text-[11px] text-[#94A0B8]">
+                        <div className="mt-1 truncate font-mono text-[11px] text-ink-secondary">
                           {disc.rom_path || 'Arquivo deste disco não encontrado na pasta de ROMs'}
                         </div>
                       </div>
@@ -1692,9 +1716,9 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                           onClick={() =>
                             launchDiscMutation.mutate({ discNumber: disc.disc_number })
                           }
-                          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#232B3D] bg-[#181E2B] px-3 py-1.5 text-xs font-medium text-[#EEF2FA] hover:border-[#4C82FF]"
+                          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-subtle-border bg-elevated px-3 py-1.5 text-xs font-medium text-ink-primary hover:border-accent"
                         >
-                          <Play className="h-3 w-3 fill-current text-[#4C82FF]" />
+                          <Play className="h-3 w-3 fill-current text-accent" />
                           Iniciar Disco {disc.disc_number}
                         </button>
                       ) : (
@@ -1710,9 +1734,9 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
             </div>
           )}
 
-          <div className="rounded-xl border border-[#232B3D] bg-[#11151E] p-5">
+          <div className="rounded-xl border border-subtle-border bg-surface p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold text-[#EEF2FA]">Sobre o jogo</h2>
+              <h2 className="text-sm font-semibold text-ink-primary">Sobre o jogo</h2>
               {!editingReleaseDate && (
                 <button
                   type="button"
@@ -1720,27 +1744,119 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                     setReleaseDateDraft(game.release_date ?? '');
                     setEditingReleaseDate(true);
                   }}
-                  className="inline-flex items-center gap-1 rounded-md border border-[#232B3D] bg-[#0D1017] px-2 py-1 text-[11px] text-[#94A0B8] transition hover:border-[#4C82FF] hover:text-[#EEF2FA]"
+                  className="inline-flex items-center gap-1 rounded-md border border-subtle-border bg-canvas px-2 py-1 text-[11px] text-ink-secondary transition hover:border-accent hover:text-ink-primary"
                 >
                   <Pencil className="h-3 w-3" />
                   {game.release_date ? 'Editar ano' : 'Definir ano de lançamento'}
                 </button>
               )}
             </div>
+            <button
+              type="button"
+              className="console-button mt-3"
+              onClick={() => setDescriptionOpen(true)}
+            >
+              Buscar ou editar descrição
+            </button>
+            <DescriptionSourceLabel gameId={game.id} />
+            <GameMediaGallery gameId={game.id} onChooseReference={() => setDescriptionOpen(true)} />
+            <GameDlcSection gameId={game.id} />
             {game.description && (
-              <p className="mt-2 text-xs leading-relaxed text-[#CBD5E8]">{game.description}</p>
+              <p className="mt-2 text-xs leading-relaxed text-ink-primary/85">{game.description}</p>
             )}
-            <div className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-[#94A0B8]">
+            <div className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-ink-secondary">
               {game.developer && (
                 <span>
-                  <strong className="text-[#EEF2FA]">Estúdio:</strong> {game.developer}
+                  <strong className="text-ink-primary">Estúdio:</strong> {game.developer}
                 </span>
               )}
               {game.publisher && (
                 <span>
-                  <strong className="text-[#EEF2FA]">Publicadora:</strong> {game.publisher}
+                  <strong className="text-ink-primary">Publicadora:</strong> {game.publisher}
                 </span>
               )}
+              {game.provider_games.some((pg) =>
+                ['recomps', 'classics', 'gamewave', 'manual', 'hydra'].includes(pg.provider_id),
+              ) &&
+                (() => {
+                  const retroPg = game.provider_games.find((pg) =>
+                    ['recomps', 'classics', 'gamewave', 'manual', 'hydra'].includes(pg.provider_id),
+                  );
+                  let currentSys = retroPg?.commercial_origin ?? '';
+                  if (!currentSys && retroPg?.source_metadata_json) {
+                    try {
+                      const parsed = JSON.parse(retroPg.source_metadata_json) as {
+                        system_name?: string;
+                        source_platform?: string;
+                      };
+                      currentSys = parsed.system_name ?? parsed.source_platform ?? '';
+                    } catch {
+                      // ignore invalid JSON
+                    }
+                  }
+                  return (
+                    <label className="inline-flex items-center gap-2">
+                      <strong className="text-ink-primary">Plataforma:</strong>
+                      <select
+                        value={currentSys}
+                        disabled={updateMutation.isPending}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          updateMutation.mutate({ system_name: val || null });
+                        }}
+                        className="rounded-md border border-subtle-border bg-canvas px-2 py-0.5 text-xs text-ink-primary focus:border-accent focus:outline-none"
+                      >
+                        <option value="">Selecionar console…</option>
+                        {CONSOLE_SYSTEM_OPTIONS.map((sys) => (
+                          <option key={sys} value={sys}>
+                            {sys}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  );
+                })()}
+              {game.provider_games.some((pg) =>
+                ['recomps', 'classics', 'gamewave', 'manual', 'hydra'].includes(pg.provider_id),
+              ) &&
+                (() => {
+                  const retroPg = game.provider_games.find((pg) =>
+                    ['recomps', 'classics', 'gamewave', 'manual', 'hydra'].includes(pg.provider_id),
+                  );
+                  let currentSys = retroPg?.commercial_origin ?? '';
+                  if (!currentSys && retroPg?.source_metadata_json) {
+                    try {
+                      const parsed = JSON.parse(retroPg.source_metadata_json) as {
+                        system_name?: string;
+                        source_platform?: string;
+                      };
+                      currentSys = parsed.system_name ?? parsed.source_platform ?? '';
+                    } catch {
+                      // ignore invalid JSON
+                    }
+                  }
+                  return (
+                    <label className="inline-flex items-center gap-2">
+                      <strong className="text-ink-primary">Plataforma:</strong>
+                      <select
+                        value={currentSys}
+                        disabled={updateMutation.isPending}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          updateMutation.mutate({ system_name: val || null });
+                        }}
+                        className="rounded-md border border-subtle-border bg-canvas px-2 py-0.5 text-xs text-ink-primary focus:border-accent focus:outline-none"
+                      >
+                        <option value="">Selecionar console…</option>
+                        {CONSOLE_SYSTEM_OPTIONS.map((sys) => (
+                          <option key={sys} value={sys}>
+                            {sys}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  );
+                })()}
               {editingReleaseDate ? (
                 <form
                   onSubmit={(e) => {
@@ -1755,7 +1871,7 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                   }}
                   className="flex flex-wrap items-center gap-2"
                 >
-                  <label htmlFor="release-date-input" className="font-semibold text-[#EEF2FA]">
+                  <label htmlFor="release-date-input" className="font-semibold text-ink-primary">
                     Lançamento:
                   </label>
                   <input
@@ -1764,28 +1880,30 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                     value={releaseDateDraft}
                     onChange={(e) => setReleaseDateDraft(e.target.value)}
                     placeholder="Ex.: 1998 ou 2004-10-26"
-                    className="w-44 rounded-md border border-[#2B354C] bg-[#0D1017] px-2.5 py-1 text-xs text-[#EEF2FA] placeholder:text-[#6E7C99] focus:border-[#4C82FF] focus:outline-none"
+                    className="w-44 rounded-md border border-subtle-border bg-canvas px-2.5 py-1 text-xs text-ink-primary placeholder:text-ink-secondary focus:border-accent focus:outline-none"
                   />
                   <button
                     type="submit"
                     disabled={updateMutation.isPending}
-                    className="rounded-md bg-[#4C82FF] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
+                    className="rounded-md bg-accent px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
                   >
                     Salvar
                   </button>
                   <button
                     type="button"
                     onClick={() => setEditingReleaseDate(false)}
-                    className="rounded-md border border-[#232B3D] bg-[#0D1017] px-2 py-1 text-[11px] text-[#94A0B8] hover:text-white"
+                    className="rounded-md border border-subtle-border bg-canvas px-2 py-1 text-[11px] text-ink-secondary hover:text-white"
                   >
                     Cancelar
                   </button>
                 </form>
               ) : (
                 <span>
-                  <strong className="text-[#EEF2FA]">Lançamento:</strong>{' '}
+                  <strong className="text-ink-primary">Lançamento:</strong>{' '}
                   {game.release_date ?? (
-                    <span className="text-[#6E7C99]">Não informado (usado para ordenar sagas)</span>
+                    <span className="text-ink-secondary">
+                      Não informado (usado para ordenar sagas)
+                    </span>
                   )}
                 </span>
               )}
@@ -1795,7 +1913,7 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                 {game.genres.map((genre) => (
                   <span
                     key={genre}
-                    className="rounded-md border border-[#232B3D] bg-[#0D1017] px-2 py-0.5 text-[11px] text-[#94A0B8]"
+                    className="rounded-md border border-subtle-border bg-canvas px-2 py-0.5 text-[11px] text-ink-secondary"
                   >
                     {genre}
                   </span>
@@ -1843,13 +1961,13 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
             }
           })()}
 
-          <div className="rounded-xl border border-[#232B3D] bg-[#11151E] p-5">
+          <div className="rounded-xl border border-subtle-border bg-surface p-5">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold text-[#EEF2FA]">
+              <h2 className="text-sm font-semibold text-ink-primary">
                 Plataformas e instalações ({game.provider_games.length})
               </h2>
               {game.can_ungroup && (
-                <span className="rounded bg-[#4C82FF]/15 px-2 py-0.5 text-[11px] text-[#CFE0FF]">
+                <span className="rounded bg-accent/15 px-2 py-0.5 text-[11px] text-ink-primary">
                   Agrupado multiplataforma
                 </span>
               )}
@@ -1875,22 +1993,22 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                     key={pg.id}
                     className={`rounded-lg border p-4 ${
                       isPreferred
-                        ? 'border-[#4C82FF]/50 bg-[#0F1624]'
-                        : 'border-[#232B3D] bg-[#0D1017]'
+                        ? 'border-accent/50 bg-[#0F1624]'
+                        : 'border-subtle-border bg-canvas'
                     }`}
                   >
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div className="space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <HardDrive className="h-4 w-4 text-[#4C82FF]" />
-                          <span className="text-xs font-semibold text-[#EEF2FA]">
+                          <HardDrive className="h-4 w-4 text-accent" />
+                          <span className="text-xs font-semibold text-ink-primary">
                             {providerDisplayName(pg.provider_id)}
                           </span>
                           <span
                             className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
                               isInstalled
                                 ? 'bg-[#2FD187]/15 text-[#2FD187]'
-                                : 'bg-[#232B3D] text-[#94A0B8]'
+                                : 'bg-[#232B3D] text-ink-secondary'
                             }`}
                           >
                             {inst ? INSTALL_STATE_LABELS[inst.install_state] : 'Não instalado'}
@@ -1901,13 +2019,13 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                             </span>
                           )}
                           {isPreferred && (
-                            <span className="inline-flex items-center gap-1 rounded bg-[#4C82FF]/20 px-1.5 py-0.5 text-[10px] font-medium text-[#CFE0FF]">
+                            <span className="inline-flex items-center gap-1 rounded bg-accent/20 px-1.5 py-0.5 text-[10px] font-medium text-ink-primary">
                               <Check className="h-2.5 w-2.5" />
                               Padrão
                             </span>
                           )}
                         </div>
-                        <p className="text-[11px] text-[#94A0B8]">
+                        <p className="text-[11px] text-ink-secondary">
                           ID {pg.external_id}
                           {pg.playtime_seconds != null && pg.playtime_seconds > 0
                             ? ` · Tempo oficial: ${formatPlaytime(pg.playtime_seconds)}`
@@ -1915,7 +2033,7 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                           {inst?.size_bytes != null ? ` · ${formatBytes(inst.size_bytes)}` : ''}
                         </p>
                         {inst && (
-                          <p className="break-all text-[11px] text-[#6E7C99]">
+                          <p className="break-all text-[11px] text-ink-secondary">
                             {inst.install_path}
                           </p>
                         )}
@@ -1927,7 +2045,7 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                                 title={dep.notes ?? undefined}
                                 className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-medium ${
                                   dep.client_detected
-                                    ? 'border-[#4C82FF]/35 bg-[#4C82FF]/10 text-[#CFE0FF]'
+                                    ? 'border-accent/35 bg-accent/10 text-ink-primary'
                                     : 'border-[#F5B749]/45 bg-[#F5B749]/15 text-[#F5B749]'
                                 }`}
                               >
@@ -1944,7 +2062,7 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                           <button
                             type="button"
                             onClick={() => launchMutation.mutate(inst.id)}
-                            className="inline-flex items-center gap-1 rounded-md bg-[#4C82FF] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#3B71EE]"
+                            className="inline-flex items-center gap-1 rounded-md bg-accent px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#3B71EE]"
                           >
                             <Play className="h-3 w-3 fill-current" />
                             Jogar
@@ -1954,7 +2072,7 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                           <button
                             type="button"
                             onClick={() => installMutation.mutate(pg.provider_id)}
-                            className="inline-flex items-center gap-1 rounded-md bg-[#4C82FF]/15 px-2.5 py-1.5 text-xs font-medium text-[#CFE0FF] hover:bg-[#4C82FF]/25"
+                            className="inline-flex items-center gap-1 rounded-md bg-accent/15 px-2.5 py-1.5 text-xs font-medium text-ink-primary hover:bg-accent/25"
                           >
                             <Download className="h-3 w-3" />
                             {pg.provider_id === 'steam'
@@ -1973,7 +2091,7 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                                 installationId: inst?.id ?? null,
                               })
                             }
-                            className="rounded-md border border-[#232B3D] bg-[#181E2B] px-2.5 py-1.5 text-xs text-[#EEF2FA] hover:border-[#3A4868]"
+                            className="rounded-md border border-subtle-border bg-elevated px-2.5 py-1.5 text-xs text-ink-primary hover:border-[#3A4868]"
                           >
                             Definir como padrão
                           </button>
@@ -1993,7 +2111,7 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                             disabled={ungroupMutation.isPending}
                             onClick={() => ungroupMutation.mutate(pg.id)}
                             title="Separar esta plataforma em um card independente na biblioteca"
-                            className="inline-flex items-center gap-1 rounded-md border border-[#232B3D] bg-[#11151E] px-2 py-1.5 text-xs text-[#94A0B8] hover:text-[#EEF2FA]"
+                            className="inline-flex items-center gap-1 rounded-md border border-subtle-border bg-surface px-2 py-1.5 text-xs text-ink-secondary hover:text-ink-primary"
                           >
                             <Unlink className="h-3 w-3" />
                             Desagrupar
@@ -2015,19 +2133,19 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
           </div>
 
           {/* Diário de Sessões do Jogo */}
-          <div className="rounded-xl border border-[#232B3D] bg-[#11151E] p-5">
+          <div className="rounded-xl border border-subtle-border bg-surface p-5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <History className="h-4 w-4 text-[#4C82FF]" />
-                <h2 className="text-sm font-semibold text-[#EEF2FA]">
+                <History className="h-4 w-4 text-accent" />
+                <h2 className="text-sm font-semibold text-ink-primary">
                   Diário de Sessões ({sessions.length})
                 </h2>
               </div>
-              <span className="text-[11px] text-[#6E7C99]">Monitoramento passivo NEXUS</span>
+              <span className="text-[11px] text-ink-secondary">Monitoramento passivo NEXUS</span>
             </div>
 
             {sessions.length === 0 ? (
-              <p className="mt-3 text-xs text-[#6E7C99]">
+              <p className="mt-3 text-xs text-ink-secondary">
                 Nenhuma sessão registrada pelo monitor passivo do NEXUS para este jogo ainda.
               </p>
             ) : (
@@ -2035,16 +2153,18 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                 {sessions.map((sess) => (
                   <div
                     key={sess.id}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#232B3D] bg-[#0D1017] px-3.5 py-2.5 text-xs"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-subtle-border bg-canvas px-3.5 py-2.5 text-xs"
                   >
                     <div className="flex items-center gap-2.5">
-                      <Clock className="h-3.5 w-3.5 text-[#4C82FF]" />
+                      <Clock className="h-3.5 w-3.5 text-accent" />
                       <div>
-                        <p className="font-medium text-[#EEF2FA]">
+                        <p className="font-medium text-ink-primary">
                           {formatDateTimePtBr(sess.started_at)}
                         </p>
                         {sess.exe_name && (
-                          <p className="font-mono text-[10px] text-[#6E7C99]">{sess.exe_name}</p>
+                          <p className="font-mono text-[10px] text-ink-secondary">
+                            {sess.exe_name}
+                          </p>
                         )}
                       </div>
                     </div>
@@ -2052,7 +2172,7 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                       <span className="font-semibold tabular-nums text-[#2FD187]">
                         {formatPlaytime(sess.duration_seconds)}
                       </span>
-                      <span className="rounded bg-[#181E2B] px-1.5 py-0.5 text-[10px] text-[#94A0B8]">
+                      <span className="rounded bg-elevated px-1.5 py-0.5 text-[10px] text-ink-secondary">
                         {sess.status === 'active'
                           ? 'Em andamento'
                           : sess.status === 'recovered'
@@ -2066,9 +2186,9 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
             )}
           </div>
 
-          <div className="rounded-xl border border-[#232B3D] bg-[#11151E] p-5">
+          <div className="rounded-xl border border-subtle-border bg-surface p-5">
             <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-[#EEF2FA]">Notas pessoais</h2>
+              <h2 className="text-sm font-semibold text-ink-primary">Notas pessoais</h2>
               {notesSaved && <span className="text-xs text-[#2FD187]">Salvo localmente</span>}
             </div>
             <textarea
@@ -2076,14 +2196,14 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
               onChange={(e) => setNotesDraft(e.target.value)}
               rows={4}
               placeholder="Anote configurações, builds, mods ou lembretes sobre este jogo..."
-              className="mt-3 w-full rounded-lg border border-[#232B3D] bg-[#090B10] p-3 text-sm text-[#EEF2FA] placeholder:text-[#5B6780] focus:border-[#4C82FF] focus:outline-none"
+              className="mt-3 w-full rounded-lg border border-subtle-border bg-canvas p-3 text-sm text-ink-primary placeholder:text-[#5B6780] focus:border-accent focus:outline-none"
             />
             <div className="mt-3 flex justify-end">
               <button
                 type="button"
                 disabled={updateMutation.isPending}
                 onClick={handleSaveNotes}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#181E2B] px-3.5 py-2 text-xs font-medium text-[#EEF2FA] hover:bg-[#232B3D]"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-elevated px-3.5 py-2 text-xs font-medium text-ink-primary hover:bg-[#232B3D]"
               >
                 <Save className="h-3.5 w-3.5" />
                 Salvar notas
@@ -2094,45 +2214,114 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
 
         {/* Right Sidebar: Backlog Status, Tags & Collections */}
         <aside className="space-y-6">
-          <div className="rounded-xl border border-[#232B3D] bg-[#11151E] p-5">
-            <h2 className="text-sm font-semibold text-[#EEF2FA]">Organização</h2>
-            <div className="mt-4 space-y-4">
-              <div>
-                <label
-                  htmlFor={`detail-backlog-status-${game.id}`}
-                  className="block text-xs font-medium text-[#94A0B8]"
-                >
-                  Status na biblioteca
-                </label>
-                <select
-                  id={`detail-backlog-status-${game.id}`}
-                  value={game.backlog_status}
-                  onChange={(e) =>
-                    updateMutation.mutate({
-                      backlog_status: e.target.value as BacklogStatus,
-                    })
-                  }
-                  className="mt-1.5 w-full rounded-lg border border-[#232B3D] bg-[#090B10] px-3 py-2 text-xs text-[#EEF2FA]"
-                >
-                  {BACKLOG_OPTIONS.map((status) => (
-                    <option key={status} value={status}>
-                      {BACKLOG_LABELS[status]}
-                    </option>
-                  ))}
-                </select>
-              </div>
+          <div className="rounded-2xl border border-subtle-border bg-surface p-5 shadow-lg">
+            <h2 className="text-sm font-bold text-ink-primary">Status na biblioteca</h2>
+            <div className="mt-3 grid grid-cols-2 gap-2">
+              {BACKLOG_OPTIONS.map((status) => {
+                const active = game.backlog_status === status;
+                const meta = STATUS_STYLE[status];
+                const Icon = meta.icon;
+                return (
+                  <button
+                    key={status}
+                    type="button"
+                    disabled={updateMutation.isPending}
+                    onClick={() => updateMutation.mutate({ backlog_status: status })}
+                    className={`inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-left text-xs font-semibold transition-all ${
+                      active
+                        ? 'border-accent bg-accent/15 text-ink-primary shadow-sm ring-1 ring-accent/40'
+                        : 'border-subtle-border bg-canvas/70 text-ink-secondary hover:border-accent/50 hover:text-ink-primary'
+                    }`}
+                  >
+                    <Icon className={`h-3.5 w-3.5 shrink-0 ${meta.color}`} />
+                    <span className="truncate">{BACKLOG_LABELS[status]}</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
+          {(() => {
+            const retroPg = game.provider_games.find((pg) =>
+              ['classics', 'recomps', 'gamewave', 'hydra', 'manual', 'local'].includes(
+                pg.provider_id,
+              ),
+            );
+            if (!retroPg) return null;
+            let currentSys = retroPg.commercial_origin ?? '';
+            if (!currentSys && retroPg.source_metadata_json) {
+              try {
+                const parsed = JSON.parse(retroPg.source_metadata_json) as {
+                  system_name?: string;
+                  source_platform?: string;
+                };
+                currentSys = parsed.system_name ?? parsed.source_platform ?? '';
+              } catch {
+                /* ignore invalid json */
+              }
+            }
+            const currentKey = currentSys ? retroSystemKey(currentSys) : 'other';
+            return (
+              <div className="rounded-2xl border border-subtle-border bg-surface p-5 shadow-lg">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-sm font-bold text-ink-primary">Plataforma / Console</h2>
+                  <span className="inline-flex items-center gap-1.5 rounded-lg border border-subtle-border bg-canvas px-2.5 py-1 text-[11px] font-semibold text-ink-primary">
+                    <span className="flex h-4 w-4 items-center justify-center [&>img]:max-h-4 [&>img]:max-w-4 [&>img]:object-contain">
+                      <RetroSystemArt system={currentKey} kind="color" />
+                    </span>
+                    {currentSys || 'Não definido'}
+                  </span>
+                </div>
+                <div className="mt-4 space-y-3">
+                  {CONSOLE_SYSTEM_FAMILIES.map((family) => (
+                    <div key={family.id}>
+                      <p className="mb-1.5 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-ink-secondary">
+                        <span
+                          className="h-1.5 w-1.5 rounded-full"
+                          style={{ backgroundColor: family.accent }}
+                        />
+                        {family.label}
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {family.systems.map((sys) => {
+                          const sysKey = retroSystemKey(sys);
+                          const isCurrent = currentSys === sys;
+                          return (
+                            <button
+                              key={sys}
+                              type="button"
+                              disabled={updateMutation.isPending}
+                              onClick={() => updateMutation.mutate({ system_name: sys })}
+                              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-all ${
+                                isCurrent
+                                  ? 'border-accent bg-accent/15 text-ink-primary ring-1 ring-accent/40'
+                                  : 'border-subtle-border bg-canvas/70 text-ink-secondary hover:border-accent/50 hover:text-ink-primary'
+                              }`}
+                            >
+                              <span className="flex h-4 w-4 items-center justify-center [&>img]:max-h-4 [&>img]:max-w-4 [&>img]:object-contain">
+                                <RetroSystemArt system={sysKey} kind="color" />
+                              </span>
+                              <span>{sys}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
+
           {/* Tags Personalizadas */}
-          <div className="rounded-xl border border-[#232B3D] bg-[#11151E] p-5">
+          <div className="rounded-xl border border-subtle-border bg-surface p-5">
             <div className="flex items-center gap-2">
-              <Tag className="h-4 w-4 text-[#4C82FF]" />
-              <h2 className="text-sm font-semibold text-[#EEF2FA]">Tags Personalizadas</h2>
+              <Tag className="h-4 w-4 text-accent" />
+              <h2 className="text-sm font-semibold text-ink-primary">Tags Personalizadas</h2>
             </div>
 
             {gameTags.length === 0 ? (
-              <p className="mt-2.5 text-xs text-[#6E7C99]">
+              <p className="mt-2.5 text-xs text-ink-secondary">
                 Nenhuma tag associada. Adicione tags para filtrar ou criar coleções dinâmicas.
               </p>
             ) : (
@@ -2140,7 +2329,7 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                 {gameTags.map((tag) => (
                   <span
                     key={tag.id}
-                    className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium text-[#EEF2FA]"
+                    className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium text-ink-primary"
                     style={{
                       borderColor: `${tag.color}66`,
                       backgroundColor: `${tag.color}22`,
@@ -2152,7 +2341,7 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                       type="button"
                       aria-label={`Remover tag ${tag.name}`}
                       onClick={() => removeTagFromGameMutation.mutate(tag.id)}
-                      className="ml-0.5 text-[#94A0B8] hover:text-white"
+                      className="ml-0.5 text-ink-secondary hover:text-white"
                     >
                       <X className="h-3 w-3" />
                     </button>
@@ -2163,14 +2352,14 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
 
             {availableTagsToAdd.length > 0 && (
               <div className="mt-3">
-                <p className="text-[11px] text-[#6E7C99]">Adicionar tag existente:</p>
+                <p className="text-[11px] text-ink-secondary">Adicionar tag existente:</p>
                 <div className="mt-1.5 flex flex-wrap gap-1.5">
                   {availableTagsToAdd.slice(0, 12).map((tag) => (
                     <button
                       key={tag.id}
                       type="button"
                       onClick={() => addTagToGameMutation.mutate(tag.id)}
-                      className="inline-flex items-center gap-1 rounded-full border border-[#232B3D] bg-[#0D1017] px-2 py-0.5 text-[11px] text-[#94A0B8] hover:border-[#4C82FF] hover:text-[#EEF2FA]"
+                      className="inline-flex items-center gap-1 rounded-full border border-subtle-border bg-canvas px-2 py-0.5 text-[11px] text-ink-secondary hover:border-accent hover:text-ink-primary"
                     >
                       <Plus className="h-2.5 w-2.5" />
                       {tag.name}
@@ -2186,7 +2375,7 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                 if (!newTagName.trim()) return;
                 createAndAssignTagMutation.mutate();
               }}
-              className="mt-4 space-y-2 border-t border-[#232B3D] pt-3"
+              className="mt-4 space-y-2 border-t border-subtle-border pt-3"
             >
               <div className="flex gap-1.5">
                 <input
@@ -2194,12 +2383,12 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                   value={newTagName}
                   onChange={(e) => setNewTagName(e.target.value)}
                   placeholder="Nova tag (ex: Coop, Zerar)..."
-                  className="min-w-0 flex-1 rounded-lg border border-[#232B3D] bg-[#090B10] px-2.5 py-1.5 text-xs text-[#EEF2FA] placeholder:text-[#5B6780] focus:border-[#4C82FF] focus:outline-none"
+                  className="min-w-0 flex-1 rounded-lg border border-subtle-border bg-canvas px-2.5 py-1.5 text-xs text-ink-primary placeholder:text-[#5B6780] focus:border-accent focus:outline-none"
                 />
                 <button
                   type="submit"
                   disabled={!newTagName.trim() || createAndAssignTagMutation.isPending}
-                  className="inline-flex items-center gap-1 rounded-lg bg-[#4C82FF] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-45"
+                  className="inline-flex items-center gap-1 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-45"
                 >
                   <Plus className="h-3.5 w-3.5" />
                   Criar
@@ -2225,14 +2414,14 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
           </div>
 
           {/* Coleções do jogo */}
-          <div className="rounded-xl border border-[#232B3D] bg-[#11151E] p-5">
+          <div className="rounded-xl border border-subtle-border bg-surface p-5">
             <div className="flex items-center gap-2">
-              <FolderHeart className="h-4 w-4 text-[#4C82FF]" />
-              <h2 className="text-sm font-semibold text-[#EEF2FA]">Coleções</h2>
+              <FolderHeart className="h-4 w-4 text-accent" />
+              <h2 className="text-sm font-semibold text-ink-primary">Coleções</h2>
             </div>
 
             {manualCollections.length === 0 ? (
-              <p className="mt-2.5 text-xs text-[#6E7C99]">
+              <p className="mt-2.5 text-xs text-ink-secondary">
                 Crie coleções manuais ou dinâmicas na página Biblioteca para organizar seus jogos.
               </p>
             ) : (
@@ -2252,8 +2441,8 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                       }
                       className={`flex w-full items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-xs transition ${
                         isMember
-                          ? 'border-[#4C82FF]/50 bg-[#142038] text-[#EEF2FA]'
-                          : 'border-[#232B3D] bg-[#0D1017] text-[#94A0B8] hover:text-[#EEF2FA]'
+                          ? 'border-accent/50 bg-[#142038] text-ink-primary'
+                          : 'border-subtle-border bg-canvas text-ink-secondary hover:text-ink-primary'
                       }`}
                     >
                       <span className="flex min-w-0 items-center gap-2">
@@ -2266,7 +2455,7 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                       {isMember ? (
                         <Check className="h-3.5 w-3.5 shrink-0 text-[#2FD187]" />
                       ) : (
-                        <Plus className="h-3.5 w-3.5 shrink-0 text-[#6E7C99]" />
+                        <Plus className="h-3.5 w-3.5 shrink-0 text-ink-secondary" />
                       )}
                     </button>
                   );
@@ -2277,6 +2466,9 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
         </aside>
       </div>
 
+      {descriptionOpen && (
+        <DescriptionEditor game={game} onClose={() => setDescriptionOpen(false)} />
+      )}
       <ArtworkPickerModal
         open={artworkModalOpen}
         game={game}
@@ -2289,17 +2481,17 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-md rounded-xl border border-[#232B3D] bg-[#11151E] p-6 shadow-2xl">
-            <h2 className="text-base font-semibold text-[#EEF2FA]">Remover jogo manual?</h2>
-            <p className="mt-2 text-xs leading-relaxed text-[#94A0B8]">
-              O registro de <strong className="text-[#EEF2FA]">{game.canonical_title}</strong> será
-              removido da biblioteca do NEXUS. Nenhum arquivo do jogo no disco será apagado.
+          <div className="w-full max-w-md rounded-xl border border-subtle-border bg-surface p-6 shadow-2xl">
+            <h2 className="text-base font-semibold text-ink-primary">Remover jogo manual?</h2>
+            <p className="mt-2 text-xs leading-relaxed text-ink-secondary">
+              O registro de <strong className="text-ink-primary">{game.canonical_title}</strong>{' '}
+              será removido da biblioteca do NEXUS. Nenhum arquivo do jogo no disco será apagado.
             </p>
             <div className="mt-5 flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setConfirmDeleteManual(false)}
-                className="rounded-lg border border-[#232B3D] px-4 py-2 text-xs text-[#94A0B8] hover:text-[#EEF2FA]"
+                className="rounded-lg border border-subtle-border px-4 py-2 text-xs text-ink-secondary hover:text-ink-primary"
               >
                 Cancelar
               </button>
@@ -2339,20 +2531,20 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-md rounded-xl border border-[#232B3D] bg-[#11151E] p-6 shadow-2xl">
-            <h2 className="text-base font-semibold text-[#EEF2FA]">
+          <div className="w-full max-w-md rounded-xl border border-subtle-border bg-surface p-6 shadow-2xl">
+            <h2 className="text-base font-semibold text-ink-primary">
               Abrir desinstalação no {providerDisplayName(confirmUninstallProvider)}?
             </h2>
-            <p className="mt-2 text-xs leading-relaxed text-[#94A0B8]">
+            <p className="mt-2 text-xs leading-relaxed text-ink-secondary">
               O NEXUS nunca apaga arquivos diretamente. Vamos acionar o diálogo oficial de
               desinstalação do {providerDisplayName(confirmUninstallProvider)} para{' '}
-              <strong className="text-[#EEF2FA]">{game.canonical_title}</strong>.
+              <strong className="text-ink-primary">{game.canonical_title}</strong>.
             </p>
             <div className="mt-5 flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setConfirmUninstallProvider(null)}
-                className="rounded-lg border border-[#232B3D] px-4 py-2 text-xs text-[#94A0B8] hover:text-[#EEF2FA]"
+                className="rounded-lg border border-subtle-border px-4 py-2 text-xs text-ink-secondary hover:text-ink-primary"
               >
                 Cancelar
               </button>

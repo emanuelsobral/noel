@@ -3,7 +3,12 @@ export type ThemePaletteId =
   | 'steam_slate'
   | 'emerald_cyber'
   | 'crimson_forge'
-  | 'oled_black';
+  | 'oled_black'
+  | 'amethyst'
+  | 'amber'
+  | 'arctic'
+  | 'sakura'
+  | 'copper';
 
 export interface ThemePaletteDefinition {
   id: ThemePaletteId;
@@ -67,16 +72,60 @@ export const THEME_PALETTES: ThemePaletteDefinition[] = [
     border: '#1F2636',
     accent: '#4C82FF',
   },
+  {
+    id: 'amethyst',
+    name: 'Amethyst Night',
+    description: 'Violeta suave em superfícies de berinjela.',
+    canvas: '#0E0A16',
+    surface: '#191123',
+    elevated: '#251A33',
+    border: '#48345D',
+    accent: '#BF9BFF',
+  },
+  {
+    id: 'amber',
+    name: 'Amber Arcade',
+    description: 'Âmbar quente sobre grafite, inspirado em arcades.',
+    canvas: '#100D08',
+    surface: '#1D180F',
+    elevated: '#2C2415',
+    border: '#51432C',
+    accent: '#F4BE62',
+  },
+  {
+    id: 'arctic',
+    name: 'Arctic Teal',
+    description: 'Azul glacial com destaque turquesa.',
+    canvas: '#071115',
+    surface: '#0E2027',
+    elevated: '#17313A',
+    border: '#2A4D59',
+    accent: '#71D9E2',
+  },
+  {
+    id: 'sakura',
+    name: 'Sakura Dusk',
+    description: 'Rosa suave e tons de ameixa ao anoitecer.',
+    canvas: '#130C13',
+    surface: '#231521',
+    elevated: '#342131',
+    border: '#593A51',
+    accent: '#F3A9CF',
+  },
+  {
+    id: 'copper',
+    name: 'Copper Studio',
+    description: 'Cobre iluminado sobre superfícies de café.',
+    canvas: '#140E0B',
+    surface: '#241B15',
+    elevated: '#35271F',
+    border: '#594334',
+    accent: '#EAAF85',
+  },
 ];
 
 export function isValidThemePaletteId(value: unknown): value is ThemePaletteId {
-  return (
-    value === 'obsidian' ||
-    value === 'steam_slate' ||
-    value === 'emerald_cyber' ||
-    value === 'crimson_forge' ||
-    value === 'oled_black'
-  );
+  return THEME_PALETTES.some((theme) => theme.id === value);
 }
 
 export function applyThemePalette(id: ThemePaletteId): void {

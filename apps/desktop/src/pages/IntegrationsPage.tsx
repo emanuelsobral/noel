@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+﻿import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -37,7 +37,7 @@ const SYNC_STATUS_LABELS: Record<SyncRunStatus, string> = {
 function renderAuthStatusBadge(authStatus?: AuthStatus) {
   if (!authStatus || authStatus.state === 'not_required') {
     return (
-      <span className="rounded border border-[#232B3D] bg-[#0D1017] px-2 py-0.5 text-[11px] text-[#94A0B8]">
+      <span className="rounded border border-subtle-border bg-canvas px-2 py-0.5 text-[11px] text-ink-secondary">
         Offline / Sem conta necessária
       </span>
     );
@@ -70,7 +70,7 @@ function renderAuthStatusBadge(authStatus?: AuthStatus) {
     );
   }
   return (
-    <span className="rounded border border-[#232B3D] bg-[#0D1017] px-2 py-0.5 text-[11px] text-[#94A0B8]">
+    <span className="rounded border border-subtle-border bg-canvas px-2 py-0.5 text-[11px] text-ink-secondary">
       Conta desconectada
     </span>
   );
@@ -288,15 +288,15 @@ export function IntegrationsPage() {
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden p-6">
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#232B3D] pb-4">
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-subtle-border pb-4">
         <div>
           <h1
-            className="text-xl font-semibold tracking-tight text-[#EEF2FA]"
+            className="text-xl font-semibold tracking-tight text-ink-primary"
             style={{ fontFamily: 'var(--font-display)' }}
           >
             Central de integrações e contas
           </h1>
-          <p className="mt-1 text-xs text-[#94A0B8]">
+          <p className="mt-1 text-xs text-ink-secondary">
             Implementação, detecção do cliente, conta conectada e sincronização são rastreadas de
             forma independente e transparente.
           </p>
@@ -319,7 +319,7 @@ export function IntegrationsPage() {
             type="button"
             disabled={refreshProvider.isPending}
             onClick={() => refreshProvider.mutate(undefined)}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#4C82FF] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
           >
             <RefreshCw
               className={`h-3.5 w-3.5 ${refreshProvider.isPending ? 'animate-spin' : ''}`}
@@ -352,10 +352,10 @@ export function IntegrationsPage() {
       {/* Phase 3: Connected Accounts & Official OAuth2/PKCE + OpenID */}
       <section className="mt-6">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-[#EEF2FA]">
+          <h2 className="text-sm font-semibold text-ink-primary">
             Contas oficiais e sincronização em nuvem (OAuth 2.0 + PKCE / OpenID)
           </h2>
-          <span className="inline-flex items-center gap-1.5 text-[11px] text-[#94A0B8]">
+          <span className="inline-flex items-center gap-1.5 text-[11px] text-ink-secondary">
             <ShieldCheck className="h-3.5 w-3.5 text-[#2FD187]" />
             Login exclusivamente no navegador padrão · Tokens no Windows Credential Manager
           </span>
@@ -363,11 +363,11 @@ export function IntegrationsPage() {
 
         <div className="mt-3 grid grid-cols-1 gap-4 lg:grid-cols-2">
           {/* Steam Account Card */}
-          <article className="rounded-xl border border-[#232B3D] bg-[#11151E] p-5">
+          <article className="rounded-xl border border-subtle-border bg-surface p-5">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <h3 className="text-base font-semibold text-[#EEF2FA]">Steam</h3>
-                <p className="mt-0.5 text-xs text-[#94A0B8]">
+                <h3 className="text-base font-semibold text-ink-primary">Steam</h3>
+                <p className="mt-0.5 text-xs text-ink-secondary">
                   Steam OpenID 2.0 (loopback local) + Steam Web API (`GetOwnedGames`) para
                   biblioteca completa e horas oficiais.
                 </p>
@@ -377,26 +377,26 @@ export function IntegrationsPage() {
                   Conectada
                 </span>
               ) : (
-                <span className="rounded border border-[#232B3D] bg-[#0D1017] px-2 py-0.5 text-[11px] text-[#94A0B8]">
+                <span className="rounded border border-subtle-border bg-canvas px-2 py-0.5 text-[11px] text-ink-secondary">
                   Desconectada
                 </span>
               )}
             </div>
 
             {steamAccount ? (
-              <div className="mt-3 rounded-lg border border-[#232B3D]/70 bg-[#0D1017] p-3 text-xs">
-                <p className="font-medium text-[#EEF2FA]">{steamAccount.display_name}</p>
-                <p className="mt-0.5 text-[11px] text-[#94A0B8]">
+              <div className="mt-3 rounded-lg border border-subtle-border/70 bg-canvas p-3 text-xs">
+                <p className="font-medium text-ink-primary">{steamAccount.display_name}</p>
+                <p className="mt-0.5 text-[11px] text-ink-secondary">
                   SteamID64: <span className="font-mono">{steamAccount.external_account_id}</span> ·
                   Método: {steamAccount.auth_method === 'openid' ? 'OpenID 2.0' : 'Web API Key'}
                 </p>
-                <p className="mt-0.5 text-[11px] text-[#6E7C99]">
+                <p className="mt-0.5 text-[11px] text-ink-secondary">
                   Última sincronização: {formatDateTimePtBr(steamAccount.last_synced_at)} · Steam
                   Web API Key: {steamWebConfigured ? 'Configurada' : 'Não configurada'}
                 </p>
               </div>
             ) : (
-              <p className="mt-3 text-xs text-[#6E7C99]">
+              <p className="mt-3 text-xs text-ink-secondary">
                 Conecte via navegador padrão para autenticar seu SteamID64 ou configure sua Steam
                 Web API Key em Configurações.
               </p>
@@ -408,7 +408,7 @@ export function IntegrationsPage() {
                   type="button"
                   disabled={connectSteamMutation.isPending}
                   onClick={() => connectSteamMutation.mutate()}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#4C82FF] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
                 >
                   <ExternalLink className="h-3.5 w-3.5" />
                   {connectSteamMutation.isPending
@@ -421,7 +421,7 @@ export function IntegrationsPage() {
                 <button
                   type="button"
                   onClick={() => void nexusApi.cancelPendingAuth()}
-                  className="rounded-lg border border-[#232B3D] bg-[#181E2B] px-2.5 py-1.5 text-xs text-[#94A0B8] hover:text-[#EEF2FA]"
+                  className="rounded-lg border border-subtle-border bg-elevated px-2.5 py-1.5 text-xs text-ink-secondary hover:text-ink-primary"
                 >
                   Cancelar
                 </button>
@@ -430,9 +430,9 @@ export function IntegrationsPage() {
               <button
                 type="button"
                 onClick={() => navigate('/settings')}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#232B3D] bg-[#181E2B] px-3 py-1.5 text-xs font-medium text-[#EEF2FA] hover:border-[#3A4868]"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-subtle-border bg-elevated px-3 py-1.5 text-xs font-medium text-ink-primary hover:border-[#3A4868]"
               >
-                <KeyRound className="h-3.5 w-3.5 text-[#4C82FF]" />
+                <KeyRound className="h-3.5 w-3.5 text-accent" />
                 {steamWebConfigured ? 'Gerenciar Web API Key' : 'Configurar Web API Key'}
               </button>
 
@@ -463,13 +463,13 @@ export function IntegrationsPage() {
           </article>
 
           {/* GOG OAuth 2.0 + PKCE Card */}
-          <article className="rounded-xl border border-[#232B3D] bg-[#11151E] p-5">
+          <article className="rounded-xl border border-subtle-border bg-surface p-5">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <h3 className="text-base font-semibold text-[#EEF2FA]">
+                <h3 className="text-base font-semibold text-ink-primary">
                   GOG.com (OAuth 2.0 + PKCE)
                 </h3>
-                <p className="mt-0.5 text-xs text-[#94A0B8]">
+                <p className="mt-0.5 text-xs text-ink-secondary">
                   Complementa a leitura offline de `galaxy-2.0.db` com sincronização direta da conta
                   GOG e renovação automática de tokens.
                 </p>
@@ -479,25 +479,25 @@ export function IntegrationsPage() {
                   {gogAccount.status === 'expired' ? 'Expirada' : 'Conectada'}
                 </span>
               ) : (
-                <span className="rounded border border-[#232B3D] bg-[#0D1017] px-2 py-0.5 text-[11px] text-[#94A0B8]">
+                <span className="rounded border border-subtle-border bg-canvas px-2 py-0.5 text-[11px] text-ink-secondary">
                   Desconectada
                 </span>
               )}
             </div>
 
             {gogAccount ? (
-              <div className="mt-3 rounded-lg border border-[#232B3D]/70 bg-[#0D1017] p-3 text-xs">
-                <p className="font-medium text-[#EEF2FA]">{gogAccount.display_name}</p>
-                <p className="mt-0.5 text-[11px] text-[#94A0B8]">
+              <div className="mt-3 rounded-lg border border-subtle-border/70 bg-canvas p-3 text-xs">
+                <p className="font-medium text-ink-primary">{gogAccount.display_name}</p>
+                <p className="mt-0.5 text-[11px] text-ink-secondary">
                   ID: <span className="font-mono">{gogAccount.external_account_id}</span> ·
                   Armazenado em {gogAccount.storage_backend}
                 </p>
-                <p className="mt-0.5 text-[11px] text-[#6E7C99]">
+                <p className="mt-0.5 text-[11px] text-ink-secondary">
                   Última sincronização: {formatDateTimePtBr(gogAccount.last_synced_at)}
                 </p>
               </div>
             ) : (
-              <p className="mt-3 text-xs text-[#6E7C99]">
+              <p className="mt-3 text-xs text-ink-secondary">
                 O login oficial da GOG abre no navegador padrão. O NEXUS nunca vê sua senha; os
                 tokens OAuth ficam salvos apenas no Windows Credential Manager.
               </p>
@@ -506,9 +506,9 @@ export function IntegrationsPage() {
             {gogCodeOpen && (
               <form
                 onSubmit={handleSubmitGogCode}
-                className="mt-3 space-y-2 rounded-lg border border-[#4C82FF]/35 bg-[#0D1017] p-3"
+                className="mt-3 space-y-2 rounded-lg border border-accent/35 bg-canvas p-3"
               >
-                <label className="block text-[11px] font-medium text-[#CFE0FF]">
+                <label className="block text-[11px] font-medium text-ink-primary">
                   Cole a URL final de retorno do navegador
                   (`...on_login_success?origin=client&amp;code=...`)
                   <input
@@ -516,14 +516,14 @@ export function IntegrationsPage() {
                     value={gogCodeDraft}
                     onChange={(e) => setGogCodeDraft(e.target.value)}
                     placeholder="https://embed.gog.com/on_login_success?origin=client&code=..."
-                    className="mt-1.5 w-full rounded-md border border-[#232B3D] bg-[#11151E] px-2.5 py-1.5 font-mono text-xs text-[#EEF2FA] placeholder:text-[#5B6780] focus:border-[#4C82FF] focus:outline-none"
+                    className="mt-1.5 w-full rounded-md border border-subtle-border bg-surface px-2.5 py-1.5 font-mono text-xs text-ink-primary placeholder:text-[#5B6780] focus:border-accent focus:outline-none"
                   />
                 </label>
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="submit"
                     disabled={completeGogMutation.isPending || !gogCodeDraft.trim()}
-                    className="rounded-md bg-[#4C82FF] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
+                    className="rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
                   >
                     {completeGogMutation.isPending ? 'Validando...' : 'Concluir conexão GOG'}
                   </button>
@@ -537,7 +537,7 @@ export function IntegrationsPage() {
                           text: 'Link de login GOG copiado para a área de transferência.',
                         });
                       }}
-                      className="rounded-md border border-[#232B3D] bg-[#181E2B] px-2.5 py-1.5 text-xs text-[#EEF2FA] hover:border-[#3A4868]"
+                      className="rounded-md border border-subtle-border bg-elevated px-2.5 py-1.5 text-xs text-ink-primary hover:border-[#3A4868]"
                     >
                       Copiar link de login
                     </button>
@@ -548,7 +548,7 @@ export function IntegrationsPage() {
                       setGogCodeOpen(false);
                       setGogCodeDraft('');
                     }}
-                    className="rounded-md border border-[#232B3D] px-2.5 py-1.5 text-xs text-[#94A0B8] hover:text-[#EEF2FA]"
+                    className="rounded-md border border-subtle-border px-2.5 py-1.5 text-xs text-ink-secondary hover:text-ink-primary"
                   >
                     Cancelar
                   </button>
@@ -561,7 +561,7 @@ export function IntegrationsPage() {
                 type="button"
                 disabled={startGogMutation.isPending}
                 onClick={() => startGogMutation.mutate()}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#4C82FF] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
               >
                 <ExternalLink className="h-3.5 w-3.5" />
                 {gogAccount ? 'Reconectar GOG' : 'Conectar com GOG (OAuth)'}
@@ -593,17 +593,17 @@ export function IntegrationsPage() {
           </article>
 
           {/* Battle.net Isolated Incognito Login + Automatic JSON Import Card */}
-          <article className="rounded-xl border border-[#232B3D] bg-[#11151E] p-5 lg:col-span-2">
+          <article className="rounded-xl border border-subtle-border bg-surface p-5 lg:col-span-2">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <h3 className="text-base font-semibold text-[#EEF2FA]">
+                <h3 className="text-base font-semibold text-ink-primary">
                   Battle.net (Importação automática após login isolado)
                 </h3>
-                <p className="mt-0.5 text-xs text-[#94A0B8]">
+                <p className="mt-0.5 text-xs text-ink-secondary">
                   Abre uma janela isolada e anônima (sem IPC e sem salvar cookies) direto em{' '}
-                  <span className="font-mono text-[#CBD5E8]">account.battle.net/games</span>. Assim
-                  que você concluir o login/MFA da Blizzard, o NEXUS importa automaticamente sua
-                  biblioteca completa de jogos adquiridos e fecha a janela.
+                  <span className="font-mono text-ink-primary/85">account.battle.net/games</span>.
+                  Assim que você concluir o login/MFA da Blizzard, o NEXUS importa automaticamente
+                  sua biblioteca completa de jogos adquiridos e fecha a janela.
                 </p>
               </div>
               {bnetAccount ? (
@@ -611,14 +611,14 @@ export function IntegrationsPage() {
                   Sincronizada
                 </span>
               ) : (
-                <span className="shrink-0 rounded border border-[#232B3D] bg-[#0D1017] px-2 py-0.5 text-[11px] text-[#94A0B8]">
+                <span className="shrink-0 rounded border border-subtle-border bg-canvas px-2 py-0.5 text-[11px] text-ink-secondary">
                   Apenas instalados
                 </span>
               )}
             </div>
 
             {bnetAccount && (
-              <p className="mt-2 text-[11px] text-[#6E7C99]">
+              <p className="mt-2 text-[11px] text-ink-secondary">
                 Última importação Battle.net: {formatDateTimePtBr(bnetAccount.last_synced_at)} ·
                 Nenhum cookie ou senha é persistido pelo NEXUS.
               </p>
@@ -627,9 +627,9 @@ export function IntegrationsPage() {
             {bnetManualOpen && (
               <form
                 onSubmit={handleSubmitBnetJson}
-                className="mt-3 space-y-2 rounded-lg border border-[#4C82FF]/35 bg-[#0D1017] p-3"
+                className="mt-3 space-y-2 rounded-lg border border-accent/35 bg-canvas p-3"
               >
-                <label className="block text-[11px] font-medium text-[#CFE0FF]">
+                <label className="block text-[11px] font-medium text-ink-primary">
                   Alternativa manual: cole o JSON copiado de{' '}
                   <span className="font-mono">https://account.battle.net/api/games-and-subs</span>
                   <textarea
@@ -637,14 +637,14 @@ export function IntegrationsPage() {
                     value={bnetJsonDraft}
                     onChange={(e) => setBnetJsonDraft(e.target.value)}
                     placeholder='{"gameAccounts":[...],"classicGames":[...]}'
-                    className="mt-1.5 w-full rounded-md border border-[#232B3D] bg-[#11151E] px-2.5 py-1.5 font-mono text-xs text-[#EEF2FA] placeholder:text-[#5B6780] focus:border-[#4C82FF] focus:outline-none"
+                    className="mt-1.5 w-full rounded-md border border-subtle-border bg-surface px-2.5 py-1.5 font-mono text-xs text-ink-primary placeholder:text-[#5B6780] focus:border-accent focus:outline-none"
                   />
                 </label>
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="submit"
                     disabled={importBattleNetJsonMutation.isPending || !bnetJsonDraft.trim()}
-                    className="rounded-md bg-[#4C82FF] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
+                    className="rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
                   >
                     {importBattleNetJsonMutation.isPending ? 'Importando...' : 'Importar JSON'}
                   </button>
@@ -655,7 +655,7 @@ export function IntegrationsPage() {
                         'https://account.battle.net/api/games-and-subs',
                       );
                     }}
-                    className="rounded-md border border-[#232B3D] bg-[#181E2B] px-2.5 py-1.5 text-xs text-[#EEF2FA] hover:border-[#3A4868]"
+                    className="rounded-md border border-subtle-border bg-elevated px-2.5 py-1.5 text-xs text-ink-primary hover:border-[#3A4868]"
                   >
                     Abrir URL no navegador padrão
                   </button>
@@ -665,7 +665,7 @@ export function IntegrationsPage() {
                       setBnetManualOpen(false);
                       setBnetJsonDraft('');
                     }}
-                    className="rounded-md border border-[#232B3D] px-2.5 py-1.5 text-xs text-[#94A0B8] hover:text-[#EEF2FA]"
+                    className="rounded-md border border-subtle-border px-2.5 py-1.5 text-xs text-ink-secondary hover:text-ink-primary"
                   >
                     Cancelar
                   </button>
@@ -678,7 +678,7 @@ export function IntegrationsPage() {
                 type="button"
                 disabled={connectBattleNetMutation.isPending}
                 onClick={() => connectBattleNetMutation.mutate()}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#4C82FF] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
               >
                 <CloudDownload className="h-3.5 w-3.5" />
                 {connectBattleNetMutation.isPending
@@ -689,7 +689,7 @@ export function IntegrationsPage() {
               <button
                 type="button"
                 onClick={() => setBnetManualOpen((v) => !v)}
-                className="rounded-lg border border-[#232B3D] bg-[#181E2B] px-3 py-1.5 text-xs font-medium text-[#EEF2FA] hover:border-[#3A4868]"
+                className="rounded-lg border border-subtle-border bg-elevated px-3 py-1.5 text-xs font-medium text-ink-primary hover:border-[#3A4868]"
               >
                 {bnetManualOpen ? 'Ocultar modo manual' : 'Ou colar JSON manualmente'}
               </button>
@@ -700,22 +700,22 @@ export function IntegrationsPage() {
 
       {/* All 14 Providers Matrix */}
       <section className="mt-8">
-        <h2 className="text-sm font-semibold text-[#EEF2FA]">
+        <h2 className="text-sm font-semibold text-ink-primary">
           Provedores implementados ({implemented.length})
         </h2>
         <div className="mt-3 grid grid-cols-1 gap-4 lg:grid-cols-2">
           {implemented.map((p) => (
-            <article key={p.id} className="rounded-xl border border-[#232B3D] bg-[#11151E] p-5">
+            <article key={p.id} className="rounded-xl border border-subtle-border bg-surface p-5">
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="text-base font-semibold text-[#EEF2FA]">{p.display_name}</h3>
+                    <h3 className="text-base font-semibold text-ink-primary">{p.display_name}</h3>
                     <span className="rounded bg-[#2FD187]/15 px-2 py-0.5 text-[11px] font-medium text-[#2FD187]">
                       {IMPLEMENTATION_LABELS[p.implementation_status]}
                     </span>
                     {renderAuthStatusBadge(p.auth_status)}
                   </div>
-                  <p className="mt-1 text-xs text-[#94A0B8]">
+                  <p className="mt-1 text-xs text-ink-secondary">
                     Adaptador v{p.adapter_version} ·{' '}
                     {p.client_detected ? 'Cliente detectado' : 'Cliente não detectado'}
                     {p.client_version ? ` (v${p.client_version})` : ''}
@@ -726,36 +726,39 @@ export function IntegrationsPage() {
                   type="button"
                   disabled={refreshProvider.isPending}
                   onClick={() => refreshProvider.mutate(p.id)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#232B3D] bg-[#181E2B] px-3 py-1.5 text-xs font-medium text-[#EEF2FA] hover:border-[#3A4868]"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-subtle-border bg-elevated px-3 py-1.5 text-xs font-medium text-ink-primary hover:border-[#3A4868]"
                 >
                   <RefreshCw className="h-3.5 w-3.5" />
                   Atualizar
                 </button>
               </div>
 
-              <div className="mt-4 grid grid-cols-3 gap-3 rounded-lg border border-[#232B3D]/70 bg-[#0D1017] p-3 text-xs">
+              <div className="mt-4 grid grid-cols-3 gap-3 rounded-lg border border-subtle-border/70 bg-canvas p-3 text-xs">
                 <div>
-                  <span className="text-[#6E7C99]">Instalados</span>
+                  <span className="text-ink-secondary">Instalados</span>
                   <p className="tabular-nums mt-0.5 text-sm font-semibold text-[#2FD187]">
                     {p.installed_games_count}
                   </p>
                 </div>
                 <div>
-                  <span className="text-[#6E7C99]">No catálogo</span>
-                  <p className="tabular-nums mt-0.5 text-sm font-semibold text-[#EEF2FA]">
+                  <span className="text-ink-secondary">No catálogo</span>
+                  <p className="tabular-nums mt-0.5 text-sm font-semibold text-ink-primary">
                     {p.total_games_count}
                   </p>
                 </div>
                 <div>
-                  <span className="text-[#6E7C99]">Última sincronização</span>
-                  <p className="mt-0.5 text-xs text-[#EEF2FA]">
+                  <span className="text-ink-secondary">Última sincronização</span>
+                  <p className="mt-0.5 text-xs text-ink-primary">
                     {formatDateTimePtBr(p.last_synced_at)}
                   </p>
                 </div>
               </div>
 
               {p.client_exe_path && (
-                <p className="mt-3 truncate text-[11px] text-[#94A0B8]" title={p.client_exe_path}>
+                <p
+                  className="mt-3 truncate text-[11px] text-ink-secondary"
+                  title={p.client_exe_path}
+                >
                   Executável: {p.client_exe_path}
                 </p>
               )}
@@ -771,9 +774,9 @@ export function IntegrationsPage() {
                   <span
                     key={cap.key}
                     title={cap.notes ?? undefined}
-                    className="inline-flex items-center gap-1 rounded border border-[#232B3D] bg-[#0D1017] px-2 py-0.5 text-[11px] text-[#94A0B8]"
+                    className="inline-flex items-center gap-1 rounded border border-subtle-border bg-canvas px-2 py-0.5 text-[11px] text-ink-secondary"
                   >
-                    <CheckCircle2 className="h-3 w-3 text-[#4C82FF]" />
+                    <CheckCircle2 className="h-3 w-3 text-accent" />
                     {cap.key}: {CAPABILITY_STATUS_LABELS[cap.status]}
                   </span>
                 ))}
@@ -786,13 +789,13 @@ export function IntegrationsPage() {
       {/* Recent Sync Manager Runs */}
       {syncRuns.length > 0 && (
         <section className="mt-8">
-          <h2 className="inline-flex items-center gap-2 text-sm font-semibold text-[#EEF2FA]">
-            <History className="h-4 w-4 text-[#4C82FF]" />
+          <h2 className="inline-flex items-center gap-2 text-sm font-semibold text-ink-primary">
+            <History className="h-4 w-4 text-accent" />
             Histórico recente do Sync Manager ({syncRuns.length})
           </h2>
-          <div className="mt-3 overflow-x-auto rounded-xl border border-[#232B3D] bg-[#11151E]">
+          <div className="mt-3 overflow-x-auto rounded-xl border border-subtle-border bg-surface">
             <table className="w-full text-left text-xs">
-              <thead className="border-b border-[#232B3D] bg-[#0D1017] text-[11px] text-[#6E7C99]">
+              <thead className="border-b border-subtle-border bg-canvas text-[11px] text-ink-secondary">
                 <tr>
                   <th className="px-4 py-2.5 font-medium">Provedor</th>
                   <th className="px-4 py-2.5 font-medium">Status</th>
@@ -802,10 +805,10 @@ export function IntegrationsPage() {
                   <th className="px-4 py-2.5 font-medium">Data</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#232B3D]/60 text-[#CBD5E8]">
+              <tbody className="divide-y divide-[#232B3D]/60 text-ink-primary/85">
                 {syncRuns.map((run) => (
                   <tr key={run.id}>
-                    <td className="px-4 py-2.5 font-medium text-[#EEF2FA]">
+                    <td className="px-4 py-2.5 font-medium text-ink-primary">
                       {providerDisplayName(run.provider_id)}
                     </td>
                     <td className="px-4 py-2.5">
@@ -829,7 +832,7 @@ export function IntegrationsPage() {
                     <td className="tabular-nums px-4 py-2.5">
                       {run.duration_ms != null ? `${run.duration_ms} ms` : '—'}
                     </td>
-                    <td className="px-4 py-2.5 text-[#94A0B8]">
+                    <td className="px-4 py-2.5 text-ink-secondary">
                       {formatDateTimePtBr(run.started_at)}
                     </td>
                   </tr>
@@ -842,24 +845,24 @@ export function IntegrationsPage() {
 
       {planned.length > 0 && (
         <section className="mt-8">
-          <h2 className="text-sm font-semibold text-[#EEF2FA]">
+          <h2 className="text-sm font-semibold text-ink-primary">
             Ecossistemas planejados ({planned.length})
           </h2>
           <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {planned.map((p) => (
               <article
                 key={p.id}
-                className="rounded-xl border border-[#232B3D]/70 bg-[#11151E]/60 p-4"
+                className="rounded-xl border border-subtle-border/70 bg-surface/60 p-4"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <h3 className="text-sm font-medium text-[#EEF2FA]">{p.display_name}</h3>
-                  <span className="inline-flex items-center gap-1 rounded border border-[#232B3D] bg-[#0D1017] px-2 py-0.5 text-[11px] text-[#94A0B8]">
+                  <h3 className="text-sm font-medium text-ink-primary">{p.display_name}</h3>
+                  <span className="inline-flex items-center gap-1 rounded border border-subtle-border bg-canvas px-2 py-0.5 text-[11px] text-ink-secondary">
                     <Clock className="h-3 w-3" />
                     {IMPLEMENTATION_LABELS[p.implementation_status]}
                   </span>
                 </div>
                 {p.capabilities[0]?.notes && (
-                  <p className="mt-2 text-xs text-[#6E7C99]">{p.capabilities[0].notes}</p>
+                  <p className="mt-2 text-xs text-ink-secondary">{p.capabilities[0].notes}</p>
                 )}
               </article>
             ))}

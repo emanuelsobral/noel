@@ -15,6 +15,7 @@ pub enum GameKind {
     Manual,
     Emulated,
     ConsoleCatalog,
+    Software,
 }
 
 impl GameKind {
@@ -30,6 +31,7 @@ impl GameKind {
             Self::Manual => "manual",
             Self::Emulated => "emulated",
             Self::ConsoleCatalog => "console_catalog",
+            Self::Software => "software",
         }
     }
 
@@ -44,6 +46,7 @@ impl GameKind {
             "manual" => Self::Manual,
             "emulated" => Self::Emulated,
             "console_catalog" => Self::ConsoleCatalog,
+            "software" => Self::Software,
             _ => Self::Native,
         }
     }
@@ -307,6 +310,28 @@ pub struct GameEditionView {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GameDlcItem {
+    pub appid: i64,
+    pub name: String,
+    pub installed: bool,
+    pub price_cents: Option<i64>,
+    pub discount_percent: Option<i32>,
+    pub currency: Option<String>,
+    pub store_url: String,
+    pub header_url: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct GameDlcsView {
+    pub supported: bool,
+    pub provider_id: Option<String>,
+    pub installed_count: usize,
+    pub total_count: usize,
+    pub items: Vec<GameDlcItem>,
+    pub notice: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GameDetail {
     pub id: Uuid,
     pub canonical_title: String,
@@ -367,6 +392,10 @@ pub enum LibrarySort {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct LibraryFilter {
+    #[serde(default)]
+    pub software_only: bool,
+    #[serde(default)]
+    pub include_software: bool,
     pub search: Option<String>,
     pub provider_id: Option<String>,
     #[serde(default)]
@@ -589,6 +618,8 @@ pub struct UpdateGameUserData {
     pub personal_rating: Option<Option<i32>>,
     #[serde(default)]
     pub release_date: Option<Option<String>>,
+    #[serde(default)]
+    pub system_name: Option<Option<String>>,
 }
 
 pub fn normalize_sort_title(title: &str) -> String {

@@ -1,0 +1,71 @@
+import { fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
+import { type ConsoleHomeRow, ConsoleHomeRows } from '../components/ConsoleHomeRows';
+import type { FranchiseShelf } from '../types/ipc';
+
+vi.mock('../components/ConsoleCards', () => ({
+  ConsoleFranchiseMosaicCard: ({ shelf, focused }: { shelf: FranchiseShelf; focused: boolean }) => (
+    <button type="button" aria-pressed={focused}>
+      {shelf.name}
+    </button>
+  ),
+  ConsoleHomeGameCard: () => null,
+}));
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+it('keeps the actual franchise strip and its horizontal position when moving down and back', () => {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  vi.stubGlobal('matchMedia', () => ({ matches: true }));
+  const scrollTo = vi.fn(function (this: HTMLElement, options: ScrollToOptions) {
+    this.scrollLeft = options.left ?? 0;
+  });
+  Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value: scrollTo });
+  const shelves: FranchiseShelf[] = Array.from({ length: 10 }, (_, index) => ({
+    id: `shelf-${index}`,
+    name: `Franquia ${index}`,
+    games_count: 0,
+    installed_count: 0,
+    completed_count: 0,
+    total_playtime_seconds: 0,
+    games: [],
+    sub_series: [],
+  }));
+  const rows: ConsoleHomeRow[] = [
+    { id: 'franchises', label: 'Franquias', kind: 'franchises', shelves },
+    { id: 'games', label: 'Jogos', kind: 'games', games: [] },
+  ];
+  const props = {
+    rows,
+    columns: { franchises: 5 },
+    onFocus: vi.fn(),
+    onOpenGame: vi.fn(),
+    onOpenFranchise: vi.fn(),
+  };
+  const { rerender, unmount } = render(<ConsoleHomeRows {...props} activeRow={0} />);
+  const strip = screen
+    .getByRole('region', { name: 'Franquias' })
+    .querySelector('.console-home-strip') as HTMLElement;
+  strip.scrollLeft = 980;
+  fireEvent.scroll(strip);
+  rerender(<ConsoleHomeRows {...props} activeRow={1} />);
+  expect(
+    screen.getByRole('region', { name: 'Franquias' }).querySelector('.console-home-strip'),
+  ).toBe(strip);
+  expect(strip.scrollLeft).toBe(980);
+  rerender(<ConsoleHomeRows {...props} activeRow={0} />);
+  expect(strip.scrollLeft).toBe(980);
+  expect(screen.getByRole('button', { name: 'Franquia 5' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  expect(screen.getByRole('button', { name: 'Franquia 9' })).toBeInTheDocument();
+  unmount();
+});

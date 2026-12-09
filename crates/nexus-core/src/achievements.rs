@@ -1555,7 +1555,7 @@ impl AchievementService {
                 ("key", api_key),
                 ("steamid", steam_id),
                 ("appid", app_id),
-                ("l", "portuguese"),
+                ("l", "brazilian"),
             ])
             .send()
             .await
@@ -1619,7 +1619,7 @@ impl AchievementService {
         let schema_fut = self
             .http
             .get(STEAM_SCHEMA_FOR_GAME_URL)
-            .query(&[("key", api_key), ("appid", app_id), ("l", "portuguese")])
+            .query(&[("key", api_key), ("appid", app_id), ("l", "brazilian")])
             .send();
         let rarity_fut = self
             .http

@@ -245,9 +245,9 @@ impl SteamProvider {
                 best_cover = Some((rank, path.clone()));
             }
 
-            let banner_rank = if stem_name == "library_hero.jpg" {
+            let banner_rank = if stem_name == "library_hero_2x.jpg" {
                 Some(100)
-            } else if stem_name == "library_hero_2x.jpg" {
+            } else if stem_name == "library_hero.jpg" {
                 Some(95)
             } else if stem_name.starts_with("library_hero") && !stem_name.contains("blur") {
                 Some(90)

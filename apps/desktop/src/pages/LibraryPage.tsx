@@ -12,6 +12,7 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  SlidersHorizontal,
   Sparkles,
   Star,
 } from 'lucide-react';
@@ -61,6 +62,7 @@ const SORT_OPTIONS: Array<{ value: LibrarySort; label: string }> = [
 
 export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
   const navigate = useNavigate();
+  const [softwareOnly, setSoftwareOnly] = useState(false);
   const queryClient = useQueryClient();
   const viewMode = useUiStore((s) => s.viewMode);
   const setViewMode = useUiStore((s) => s.setViewMode);
@@ -97,9 +99,11 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
   const [artworkTargetGame, setArtworkTargetGame] = useState<GameDetail | null>(null);
   const [collectionModalOpen, setCollectionModalOpen] = useState(false);
   const [randomizerModalOpen, setRandomizerModalOpen] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
 
   const filter: LibraryFilter = useMemo(
     () => ({
+      software_only: softwareOnly,
       search: search.trim() ? search.trim() : null,
       provider_id: providerFilter,
       // Hydra and GameWave live in their own dedicated tabs so they don't clutter main Library
@@ -117,6 +121,7 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
       sort,
     }),
     [
+      softwareOnly,
       search,
       providerFilter,
       installedOnly,
@@ -306,12 +311,23 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
     [games],
   );
 
+  const advancedFilterCount = [
+    providerFilter,
+    volumeFilter,
+    backlogFilter,
+    collectionFilter,
+    tagFilter,
+    includeHidden ? 'hidden' : null,
+    !installedOnly && formerGamePassOnly ? 'gp' : null,
+    !installedOnly && installFilter === 'not_installed' ? 'uninst' : null,
+  ].filter(Boolean).length;
+
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#232B3D] bg-[#0D1017] px-6 py-3.5">
-        <div className="flex items-baseline gap-3">
+    <div className="flex min-h-0 flex-1 flex-col bg-canvas">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-subtle-border bg-surface/85 px-6 py-3.5 backdrop-blur-xl">
+        <div className="flex items-center gap-3">
           <h1
-            className="text-xl font-semibold tracking-tight text-[#EEF2FA]"
+            className="text-xl font-extrabold tracking-tight text-ink-primary"
             style={{ fontFamily: 'var(--font-display)' }}
           >
             {installedOnly
@@ -320,23 +336,51 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
                 ? 'Histórico Game Pass'
                 : 'Biblioteca'}
           </h1>
-          <span className="tabular-nums text-xs text-[#94A0B8]">
-            {gamesQuery.isLoading ? 'Carregando...' : `${games.length} jogos`}
+          <span className="rounded-full border border-subtle-border bg-canvas/80 px-2.5 py-0.5 tabular-nums text-xs font-semibold text-ink-secondary">
+            {gamesQuery.isLoading
+              ? 'Carregando...'
+              : `${games.length} ${softwareOnly ? 'softwares' : 'jogos'}`}
           </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {/* 1-click Steam "Pronto para jogar" toggle */}
+          <div className="inline-flex rounded-xl border border-subtle-border bg-canvas p-0.5 text-xs font-semibold">
+            <button
+              type="button"
+              aria-pressed={!softwareOnly}
+              onClick={() => setSoftwareOnly(false)}
+              className={`rounded-lg px-3 py-1 transition ${
+                !softwareOnly
+                  ? 'bg-accent text-canvas shadow-sm'
+                  : 'text-ink-secondary hover:text-ink-primary'
+              }`}
+            >
+              Jogos
+            </button>
+            <button
+              type="button"
+              aria-pressed={softwareOnly}
+              onClick={() => setSoftwareOnly(true)}
+              className={`rounded-lg px-3 py-1 transition ${
+                softwareOnly
+                  ? 'bg-accent text-canvas shadow-sm'
+                  : 'text-ink-secondary hover:text-ink-primary'
+              }`}
+            >
+              Softwares
+            </button>
+          </div>
+
           {!installedOnly && (
             <button
               type="button"
               aria-pressed={installFilter === 'installed'}
               onClick={() => setInstallFilter(installFilter === 'installed' ? 'all' : 'installed')}
-              title="Filtro rápido Steam: mostrar apenas jogos prontos para jogar (instalados)"
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+              title="Mostrar apenas jogos prontos para jogar (instalados)"
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors ${
                 installFilter === 'installed'
-                  ? 'border-[#2FD187]/60 bg-[#2FD187]/15 text-[#2FD187]'
-                  : 'border-[#232B3D] bg-[#11151E] text-[#94A0B8] hover:text-[#EEF2FA]'
+                  ? 'border-emerald-400/60 bg-emerald-500/15 text-emerald-300'
+                  : 'border-subtle-border bg-canvas text-ink-secondary hover:border-accent/60 hover:text-ink-primary'
               }`}
             >
               <PlayCircle className="h-3.5 w-3.5" />
@@ -344,12 +388,156 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
             </button>
           )}
 
+          <button
+            type="button"
+            aria-pressed={favoritesOnly}
+            onClick={() => setFavoritesOnly(!favoritesOnly)}
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors ${
+              favoritesOnly
+                ? 'border-amber-400/60 bg-amber-500/15 text-amber-300'
+                : 'border-subtle-border bg-canvas text-ink-secondary hover:border-accent/60 hover:text-ink-primary'
+            }`}
+          >
+            <Star className={`h-3.5 w-3.5 ${favoritesOnly ? 'fill-current' : ''}`} />
+            Favoritos
+          </button>
+
+          <button
+            type="button"
+            aria-expanded={filtersOpen}
+            onClick={() => setFiltersOpen((v) => !v)}
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors ${
+              filtersOpen || advancedFilterCount > 0
+                ? 'border-accent bg-accent/15 text-ink-primary'
+                : 'border-subtle-border bg-canvas text-ink-secondary hover:border-accent/60 hover:text-ink-primary'
+            }`}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            Filtros
+            {advancedFilterCount > 0 && (
+              <span className="rounded-full bg-accent px-1.5 py-0.2 text-[10px] font-bold text-canvas">
+                {advancedFilterCount}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setRandomizerModalOpen(true)}
+            title="Sortear um jogo para jogar agora"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/45 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20"
+          >
+            <Dices className="h-3.5 w-3.5" />O que jogar?
+          </button>
+
+          <select
+            aria-label="Ordenar jogos"
+            value={sort}
+            onChange={(e) => setSort(e.target.value as LibrarySort)}
+            className="rounded-xl border border-subtle-border bg-canvas px-3 py-1.5 text-xs font-medium text-ink-primary focus:border-accent focus:outline-none"
+          >
+            {SORT_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+
+          {viewMode === 'grid' && (
+            <fieldset
+              className="inline-flex rounded-xl border border-subtle-border bg-canvas p-0.5 text-[11px] font-bold"
+              aria-label="Tamanho das capas"
+            >
+              {(['sm', 'md', 'lg'] as CardSize[]).map((sz) => (
+                <button
+                  key={sz}
+                  type="button"
+                  aria-pressed={cardSize === sz}
+                  title={
+                    sz === 'sm' ? 'Capas pequenas' : sz === 'md' ? 'Capas médias' : 'Capas grandes'
+                  }
+                  onClick={() => setCardSize(sz)}
+                  className={`rounded-lg px-2.5 py-1 uppercase transition ${
+                    cardSize === sz
+                      ? 'bg-accent text-canvas shadow-sm'
+                      : 'text-ink-secondary hover:text-ink-primary'
+                  }`}
+                >
+                  {sz === 'sm' ? 'P' : sz === 'md' ? 'M' : 'G'}
+                </button>
+              ))}
+            </fieldset>
+          )}
+
+          <fieldset
+            className="inline-flex rounded-lg border border-subtle-border bg-surface p-0.5"
+            aria-label="Modo de visualização"
+          >
+            <button
+              type="button"
+              aria-label="Visualização em grade"
+              title="Grade de capas"
+              aria-pressed={viewMode === 'grid'}
+              onClick={() => setViewMode('grid')}
+              className={`rounded-md p-1.5 ${
+                viewMode === 'grid'
+                  ? 'bg-[#232B3D] text-ink-primary'
+                  : 'text-ink-secondary hover:text-ink-primary'
+              }`}
+            >
+              <LayoutGrid className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              aria-label="Visualização em lista"
+              title="Lista compacta"
+              aria-pressed={viewMode === 'list'}
+              onClick={() => setViewMode('list')}
+              className={`rounded-lg p-1.5 transition ${
+                viewMode === 'list'
+                  ? 'bg-accent text-canvas shadow-sm'
+                  : 'text-ink-secondary hover:text-ink-primary'
+              }`}
+            >
+              <List className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              aria-label="Painel estilo Steam (Split-View)"
+              title="Painel Steam (lista lateral + detalhes ao vivo)"
+              aria-pressed={viewMode === 'steam'}
+              onClick={() => setViewMode('steam')}
+              className={`rounded-lg p-1.5 transition ${
+                viewMode === 'steam'
+                  ? 'bg-accent text-canvas shadow-sm'
+                  : 'text-ink-secondary hover:text-ink-primary'
+              }`}
+            >
+              <Columns2 className="h-3.5 w-3.5" />
+            </button>
+          </fieldset>
+
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-medium text-ink-secondary hover:text-ink-primary"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Limpar
+            </button>
+          )}
+        </div>
+      </div>
+
+      {filtersOpen && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-subtle-border bg-surface/50 px-6 py-3">
           {!installedOnly && (
             <select
               aria-label="Filtrar por estado de instalação"
               value={installFilter}
               onChange={(e) => setInstallFilter(e.target.value as InstallFilterMode)}
-              className="rounded-lg border border-[#232B3D] bg-[#11151E] px-2.5 py-1.5 text-xs text-[#EEF2FA]"
+              className="rounded-xl border border-subtle-border bg-canvas px-3 py-1.5 text-xs text-ink-primary"
             >
               <option value="all">Todos os jogos</option>
               <option value="installed">Apenas instalados</option>
@@ -361,7 +549,7 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
             aria-label="Filtrar por coleção"
             value={collectionFilter ?? ''}
             onChange={(e) => setCollectionFilter(e.target.value || null)}
-            className="rounded-lg border border-[#232B3D] bg-[#11151E] px-2.5 py-1.5 text-xs text-[#EEF2FA]"
+            className="rounded-xl border border-subtle-border bg-canvas px-3 py-1.5 text-xs text-ink-primary"
           >
             <option value="">Todas as coleções</option>
             {collections.map((c) => (
@@ -376,10 +564,10 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
             type="button"
             onClick={() => setCollectionModalOpen(true)}
             title="Criar nova coleção manual ou dinâmica"
-            className="inline-flex items-center gap-1 rounded-lg border border-[#232B3D] bg-[#11151E] px-2.5 py-1.5 text-xs font-medium text-[#CBD5E8] hover:border-[#4C82FF] hover:text-white"
+            className="inline-flex items-center gap-1 rounded-xl border border-subtle-border bg-canvas px-3 py-1.5 text-xs font-medium text-ink-primary hover:border-accent"
           >
-            <FolderPlus className="h-3.5 w-3.5 text-[#4C82FF]" />
-            Coleção
+            <FolderPlus className="h-3.5 w-3.5 text-accent" />
+            Nova coleção
           </button>
 
           {tags.length > 0 && (
@@ -387,7 +575,7 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
               aria-label="Filtrar por tag"
               value={tagFilter ?? ''}
               onChange={(e) => setTagFilter(e.target.value || null)}
-              className="rounded-lg border border-[#232B3D] bg-[#11151E] px-2.5 py-1.5 text-xs text-[#EEF2FA]"
+              className="rounded-xl border border-subtle-border bg-canvas px-3 py-1.5 text-xs text-ink-primary"
             >
               <option value="">Todas as tags</option>
               {tags.map((t) => (
@@ -402,7 +590,7 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
             aria-label="Filtrar por plataforma"
             value={providerFilter ?? ''}
             onChange={(e) => setProviderFilter(e.target.value || null)}
-            className="rounded-lg border border-[#232B3D] bg-[#11151E] px-2.5 py-1.5 text-xs text-[#EEF2FA]"
+            className="rounded-xl border border-subtle-border bg-canvas px-3 py-1.5 text-xs text-ink-primary"
           >
             <option value="">Todas as plataformas</option>
             {activeProviders.map((p) => (
@@ -416,7 +604,7 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
             aria-label="Filtrar por disco"
             value={volumeFilter ?? ''}
             onChange={(e) => setVolumeFilter(e.target.value || null)}
-            className="rounded-lg border border-[#232B3D] bg-[#11151E] px-2.5 py-1.5 text-xs text-[#EEF2FA]"
+            className="rounded-xl border border-subtle-border bg-canvas px-3 py-1.5 text-xs text-ink-primary"
           >
             <option value="">Todos os discos</option>
             {(volumesQuery.data ?? []).map((vol) => (
@@ -430,7 +618,7 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
             aria-label="Filtrar por status de backlog"
             value={backlogFilter ?? ''}
             onChange={(e) => setBacklogFilter((e.target.value || null) as BacklogStatus | null)}
-            className="rounded-lg border border-[#232B3D] bg-[#11151E] px-2.5 py-1.5 text-xs text-[#EEF2FA]"
+            className="rounded-xl border border-subtle-border bg-canvas px-3 py-1.5 text-xs text-ink-primary"
           >
             <option value="">Qualquer status</option>
             {BACKLOG_OPTIONS.map((status) => (
@@ -442,26 +630,12 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
 
           <button
             type="button"
-            aria-pressed={favoritesOnly}
-            onClick={() => setFavoritesOnly(!favoritesOnly)}
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
-              favoritesOnly
-                ? 'border-[#F5B749]/60 bg-[#F5B749]/15 text-[#F5B749]'
-                : 'border-[#232B3D] bg-[#11151E] text-[#94A0B8] hover:text-[#EEF2FA]'
-            }`}
-          >
-            <Star className={`h-3.5 w-3.5 ${favoritesOnly ? 'fill-current' : ''}`} />
-            Favoritos
-          </button>
-
-          <button
-            type="button"
             aria-pressed={includeHidden}
             onClick={() => setIncludeHidden(!includeHidden)}
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors ${
               includeHidden
-                ? 'border-[#4C82FF]/60 bg-[#4C82FF]/15 text-[#EEF2FA]'
-                : 'border-[#232B3D] bg-[#11151E] text-[#94A0B8] hover:text-[#EEF2FA]'
+                ? 'border-accent/60 bg-accent/15 text-ink-primary'
+                : 'border-subtle-border bg-canvas text-ink-secondary hover:text-ink-primary'
             }`}
           >
             <EyeOff className="h-3.5 w-3.5" />
@@ -473,11 +647,10 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
               type="button"
               aria-pressed={formerGamePassOnly}
               onClick={() => setFormerGamePassOnly(!formerGamePassOnly)}
-              title="Jogos jogados anteriormente no Xbox Game Pass que não pertencem à sua biblioteca adquirida"
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors ${
                 formerGamePassOnly
-                  ? 'border-[#F5B749]/60 bg-[#F5B749]/15 text-[#F5B749]'
-                  : 'border-[#232B3D] bg-[#11151E] text-[#94A0B8] hover:text-[#EEF2FA]'
+                  ? 'border-amber-400/60 bg-amber-500/15 text-amber-300'
+                  : 'border-subtle-border bg-canvas text-ink-secondary hover:text-ink-primary'
               }`}
             >
               <History className="h-3.5 w-3.5" />
@@ -485,127 +658,19 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={() => setRandomizerModalOpen(true)}
-            title="Sortear um jogo para jogar agora"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#2FD187]/45 bg-[#2FD187]/12 px-2.5 py-1.5 text-xs font-medium text-[#9AF0C7] hover:bg-[#2FD187]/20"
-          >
-            <Dices className="h-3.5 w-3.5 text-[#2FD187]" />O que jogar?
-          </button>
-
           {sgdbStatusQuery.data?.configured && missingCoverCount > 0 && (
             <button
               type="button"
               disabled={batchArtMutation.isPending || Boolean(batchArtworkProgress)}
               onClick={() => batchArtMutation.mutate()}
-              title="Preenche automaticamente capas e banners faltantes sem sobrescrever artes existentes ou travadas"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#4C82FF]/50 bg-[#4C82FF]/12 px-2.5 py-1.5 text-xs font-medium text-[#CFE0FF] hover:bg-[#4C82FF]/20 disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-accent/50 bg-accent/15 px-3 py-1.5 text-xs font-semibold text-ink-primary hover:bg-accent/25 disabled:opacity-50"
             >
-              <Sparkles className="h-3.5 w-3.5 text-[#4C82FF]" />
+              <Sparkles className="h-3.5 w-3.5 text-accent" />
               Buscar artes faltantes ({missingCoverCount})
             </button>
           )}
-
-          <select
-            aria-label="Ordenar jogos"
-            value={sort}
-            onChange={(e) => setSort(e.target.value as LibrarySort)}
-            className="rounded-lg border border-[#232B3D] bg-[#11151E] px-2.5 py-1.5 text-xs text-[#EEF2FA]"
-          >
-            {SORT_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-
-          {viewMode === 'grid' && (
-            <fieldset
-              className="inline-flex rounded-lg border border-[#232B3D] bg-[#11151E] p-0.5 text-[11px] font-semibold"
-              aria-label="Tamanho das capas"
-            >
-              {(['sm', 'md', 'lg'] as CardSize[]).map((sz) => (
-                <button
-                  key={sz}
-                  type="button"
-                  aria-pressed={cardSize === sz}
-                  title={
-                    sz === 'sm' ? 'Capas pequenas' : sz === 'md' ? 'Capas médias' : 'Capas grandes'
-                  }
-                  onClick={() => setCardSize(sz)}
-                  className={`rounded-md px-2 py-1 uppercase transition ${
-                    cardSize === sz
-                      ? 'bg-[#232B3D] text-[#EEF2FA]'
-                      : 'text-[#6E7C99] hover:text-[#EEF2FA]'
-                  }`}
-                >
-                  {sz === 'sm' ? 'P' : sz === 'md' ? 'M' : 'G'}
-                </button>
-              ))}
-            </fieldset>
-          )}
-
-          <fieldset
-            className="inline-flex rounded-lg border border-[#232B3D] bg-[#11151E] p-0.5"
-            aria-label="Modo de visualização"
-          >
-            <button
-              type="button"
-              aria-label="Visualização em grade"
-              title="Grade de capas"
-              aria-pressed={viewMode === 'grid'}
-              onClick={() => setViewMode('grid')}
-              className={`rounded-md p-1.5 ${
-                viewMode === 'grid'
-                  ? 'bg-[#232B3D] text-[#EEF2FA]'
-                  : 'text-[#94A0B8] hover:text-[#EEF2FA]'
-              }`}
-            >
-              <LayoutGrid className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              aria-label="Visualização em lista"
-              title="Lista compacta"
-              aria-pressed={viewMode === 'list'}
-              onClick={() => setViewMode('list')}
-              className={`rounded-md p-1.5 ${
-                viewMode === 'list'
-                  ? 'bg-[#232B3D] text-[#EEF2FA]'
-                  : 'text-[#94A0B8] hover:text-[#EEF2FA]'
-              }`}
-            >
-              <List className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              aria-label="Painel estilo Steam (Split-View)"
-              title="Painel Steam (lista lateral + detalhes ao vivo)"
-              aria-pressed={viewMode === 'steam'}
-              onClick={() => setViewMode('steam')}
-              className={`rounded-md p-1.5 ${
-                viewMode === 'steam'
-                  ? 'bg-[#232B3D] text-[#EEF2FA]'
-                  : 'text-[#94A0B8] hover:text-[#EEF2FA]'
-              }`}
-            >
-              <Columns2 className="h-3.5 w-3.5" />
-            </button>
-          </fieldset>
-
-          {hasActiveFilters && (
-            <button
-              type="button"
-              onClick={resetFilters}
-              className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs text-[#94A0B8] hover:text-[#EEF2FA]"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              Limpar
-            </button>
-          )}
         </div>
-      </div>
+      )}
 
       {!installedOnly && formerGamePassOnly && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#F5B749]/25 bg-[#F5B749]/8 px-6 py-2 text-xs text-[#F5D08A]">
@@ -624,9 +689,9 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
       )}
 
       {storageQuery.data && storageQuery.data.volumes.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#232B3D]/70 bg-[#0B0E15] px-6 py-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-subtle-border/70 bg-[#0B0E15] px-6 py-2">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#6E7C99]">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-ink-secondary">
               <HardDrive className="h-3.5 w-3.5" />
               Unidades:
             </span>
@@ -637,8 +702,8 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
               onClick={() => setVolumeFilter(null)}
               className={`rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors ${
                 volumeFilter === null
-                  ? 'border-[#4C82FF]/60 bg-[#4C82FF]/15 text-[#EEF2FA]'
-                  : 'border-[#232B3D] bg-[#11151E] text-[#94A0B8] hover:text-[#EEF2FA]'
+                  ? 'border-accent/60 bg-accent/15 text-ink-primary'
+                  : 'border-subtle-border bg-surface text-ink-secondary hover:text-ink-primary'
               }`}
             >
               Todas ({storageQuery.data.total_installed_games} ·{' '}
@@ -657,7 +722,7 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
                   className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium tabular-nums transition-colors ${
                     active
                       ? 'border-[#2FD187]/60 bg-[#2FD187]/15 text-[#2FD187]'
-                      : 'border-[#232B3D] bg-[#11151E] text-[#94A0B8] hover:border-[#3A4868] hover:text-[#EEF2FA]'
+                      : 'border-subtle-border bg-surface text-ink-secondary hover:border-[#3A4868] hover:text-ink-primary'
                   }`}
                 >
                   <HardDrive className="h-3 w-3" />
@@ -672,7 +737,7 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
           <button
             type="button"
             onClick={() => navigate('/storage')}
-            className="text-[11px] font-medium text-[#94A0B8] hover:text-[#4C82FF]"
+            className="text-[11px] font-medium text-ink-secondary hover:text-accent"
           >
             Ver detalhamento por GB →
           </button>
@@ -684,15 +749,15 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
           {['s1', 's2', 's3', 's4', 's5', 's6', 's7', 's8', 's9', 's10', 's11', 's12'].map(
             (slot) => (
               <div key={slot} className="space-y-2">
-                <div className="aspect-[2/3] w-full animate-pulse rounded-lg bg-[#141925]" />
-                <div className="h-3.5 w-3/4 animate-pulse rounded bg-[#141925]" />
+                <div className="aspect-[2/3] w-full animate-pulse rounded-lg bg-elevated" />
+                <div className="h-3.5 w-3/4 animate-pulse rounded bg-elevated" />
               </div>
             ),
           )}
         </div>
       ) : gamesQuery.isError ? (
         <div className="m-6 rounded-xl border border-[#F05D6C]/40 bg-[#F05D6C]/10 p-6">
-          <h2 className="text-sm font-semibold text-[#EEF2FA]">
+          <h2 className="text-sm font-semibold text-ink-primary">
             Não foi possível carregar a biblioteca
           </h2>
           <p className="mt-1 text-xs text-[#F7A3AC]">
@@ -703,7 +768,7 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
           <button
             type="button"
             onClick={() => void gamesQuery.refetch()}
-            className="mt-4 rounded-lg bg-[#4C82FF] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#3B71EE]"
+            className="mt-4 rounded-lg bg-accent px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#3B71EE]"
           >
             Tentar novamente
           </button>
@@ -711,14 +776,14 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
       ) : games.length === 0 ? (
         <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
           <p
-            className="text-lg font-semibold text-[#EEF2FA]"
+            className="text-lg font-semibold text-ink-primary"
             style={{ fontFamily: 'var(--font-display)' }}
           >
             {hasActiveFilters
               ? 'Nenhum jogo corresponde aos filtros atuais'
               : 'Sua biblioteca ainda está vazia'}
           </p>
-          <p className="mt-1.5 max-w-md text-sm text-[#94A0B8]">
+          <p className="mt-1.5 max-w-md text-sm text-ink-secondary">
             {hasActiveFilters
               ? 'Limpe os filtros aplicados ou ajuste o termo de busca para visualizar seus jogos.'
               : 'Execute uma descoberta para importar suas bibliotecas Steam, Epic e GOG ou cadastre um jogo manualmente.'}
@@ -728,7 +793,7 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
               <button
                 type="button"
                 onClick={resetFilters}
-                className="rounded-lg bg-[#4C82FF] px-4 py-2 text-xs font-semibold text-white hover:bg-[#3B71EE]"
+                className="rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-white hover:bg-[#3B71EE]"
               >
                 Limpar filtros
               </button>
@@ -737,7 +802,7 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
                 <button
                   type="button"
                   onClick={() => rescanMutation.mutate()}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#4C82FF] px-4 py-2 text-xs font-semibold text-white hover:bg-[#3B71EE]"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-white hover:bg-[#3B71EE]"
                 >
                   <RefreshCw className="h-3.5 w-3.5" />
                   Detectar jogos agora
@@ -745,7 +810,7 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
                 <button
                   type="button"
                   onClick={() => setManualModalOpen(true)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#232B3D] bg-[#181E2B] px-4 py-2 text-xs font-medium text-[#EEF2FA] hover:border-[#3A4868]"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-subtle-border bg-elevated px-4 py-2 text-xs font-medium text-ink-primary hover:border-[#3A4868]"
                 >
                   <Plus className="h-3.5 w-3.5" />
                   Adicionar jogo manual

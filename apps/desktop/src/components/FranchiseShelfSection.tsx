@@ -3,6 +3,7 @@ import {
   ChevronLeft,
   ChevronRight,
   HardDrive,
+  ImagePlus,
   Layers,
   Play,
   Trophy,
@@ -12,7 +13,10 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { BACKLOG_LABELS, formatPlaytime, providerDisplayName } from '../lib/format';
+import { readFranchiseBackgrounds } from '../lib/franchiseBackground';
 import type { BacklogStatus, FranchiseShelf, GameCardSummary } from '../types/ipc';
+import { ConsoleFranchiseMosaicCard } from './ConsoleCards';
+import { ConsoleFranchiseBgModal } from './ConsoleFranchiseBgModal';
 import { GameArtwork } from './GameArtwork';
 
 interface FranchiseShelfSectionProps {
@@ -36,6 +40,8 @@ export function FranchiseShelfSection({ shelves, onQuickLaunch }: FranchiseShelf
   const rowRef = useRef<HTMLDivElement | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedSubSeries, setSelectedSubSeries] = useState<string>('__primary__');
+  const [bgModalShelf, setBgModalShelf] = useState<FranchiseShelf | null>(null);
+  const [bgOverrides, setBgOverrides] = useState(readFranchiseBackgrounds);
   const [canLeft, setCanLeft] = useState(false);
   const [canRight, setCanRight] = useState(false);
 
@@ -115,7 +121,7 @@ export function FranchiseShelfSection({ shelves, onQuickLaunch }: FranchiseShelf
             aria-label="Rolar franquias para a esquerda"
             disabled={!canLeft}
             onClick={() => scrollRow(-1)}
-            className="rounded-lg border border-[#232B3D] bg-[#11151E] p-1.5 text-[#CBD5E8] transition hover:border-[#4C82FF] disabled:opacity-30"
+            className="rounded-xl border border-subtle-border bg-surface p-2 text-ink-primary transition hover:border-accent disabled:opacity-30"
           >
             <ChevronLeft className="h-4 w-4" />
           </button>
@@ -124,183 +130,35 @@ export function FranchiseShelfSection({ shelves, onQuickLaunch }: FranchiseShelf
             aria-label="Rolar franquias para a direita"
             disabled={!canRight}
             onClick={() => scrollRow(1)}
-            className="rounded-lg border border-[#232B3D] bg-[#11151E] p-1.5 text-[#CBD5E8] transition hover:border-[#4C82FF] disabled:opacity-30"
+            className="rounded-xl border border-subtle-border bg-surface p-2 text-ink-primary transition hover:border-accent disabled:opacity-30"
           >
             <ChevronRight className="h-4 w-4" />
           </button>
         </div>
       </div>
 
-      {/* Horizontal Row of Franchise Cards */}
+      {/* Horizontal Row of Big Picture Collector's Saga Boxes */}
       <div
         ref={rowRef}
-        className="-mx-1 -mt-1 flex gap-4 overflow-x-auto px-1 pb-3 pt-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="-mx-2 flex gap-5 overflow-x-auto px-2 pb-4 pt-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
-        {shelves.map((shelf) => {
-          const isOpen = selectedId === shelf.id;
-          // Pick up to 3 covers (prioritizing games that actually have cached covers + playtime)
-          const coverGames = [...shelf.games]
-            .sort((a, b) => {
-              const ca = a.cover_cache_path ? 1 : 0;
-              const cb = b.cover_cache_path ? 1 : 0;
-              if (cb !== ca) return cb - ca;
-              return b.total_playtime_seconds - a.total_playtime_seconds;
-            })
-            .slice(0, 3);
-          const leadCover = coverGames[0];
-          const progressPct =
-            shelf.games_count > 0
-              ? Math.round((shelf.completed_count / shelf.games_count) * 100)
-              : 0;
-
-          return (
-            <button
-              key={shelf.id}
-              type="button"
-              aria-expanded={isOpen}
-              onClick={() => handleToggleShelf(shelf)}
-              className={`group relative flex w-64 shrink-0 flex-col overflow-hidden rounded-2xl border text-left transition duration-200 ${
-                isOpen
-                  ? 'border-[#4C82FF] bg-[#131C30] shadow-lg shadow-[#4C82FF]/15'
-                  : 'border-[#232B3D] bg-[#11151E] hover:-translate-y-0.5 hover:border-[#3A4A6B]'
-              }`}
-            >
-              {/* Fan / Mosaic of up to 3 covers */}
-              <div className="relative flex h-36 w-full items-center justify-center overflow-hidden bg-[#0A0D14] px-3 pt-3">
-                {leadCover?.cover_cache_path && (
-                  <div className="pointer-events-none absolute -inset-4 scale-110 opacity-30 blur-2xl">
-                    <GameArtwork
-                      gameId={leadCover.id}
-                      title={leadCover.canonical_title}
-                      providerId={leadCover.primary_provider_id}
-                      hasArtwork
-                      artworkPath={leadCover.cover_cache_path}
-                      kind="cover"
-                      fit="cover"
-                    />
-                  </div>
-                )}
-                <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#11151E] via-transparent to-transparent" />
-
-                <div className="relative z-10 flex items-end justify-center">
-                  {coverGames[1] && (
-                    <div className="-mr-5 mb-1 aspect-[2/3] w-16 -rotate-6 overflow-hidden rounded-md border border-[#2A344B] bg-[#0D1017] opacity-85 shadow-lg transition-transform duration-200 group-hover:-rotate-8">
-                      <GameArtwork
-                        gameId={coverGames[1].id}
-                        title={coverGames[1].canonical_title}
-                        providerId={coverGames[1].primary_provider_id}
-                        hasArtwork={Boolean(coverGames[1].cover_cache_path)}
-                        artworkPath={coverGames[1].cover_cache_path}
-                        kind="cover"
-                        fit="contain"
-                      />
-                    </div>
-                  )}
-
-                  {leadCover && (
-                    <div className="relative z-20 aspect-[2/3] w-20 overflow-hidden rounded-lg border border-[#3B4B6B] bg-[#0D1017] shadow-2xl transition-transform duration-200 group-hover:scale-105">
-                      <GameArtwork
-                        gameId={leadCover.id}
-                        title={leadCover.canonical_title}
-                        providerId={leadCover.primary_provider_id}
-                        hasArtwork={Boolean(leadCover.cover_cache_path)}
-                        artworkPath={leadCover.cover_cache_path}
-                        kind="cover"
-                        fit="contain"
-                      />
-                    </div>
-                  )}
-
-                  {coverGames[2] && (
-                    <div className="-ml-5 mb-1 aspect-[2/3] w-16 rotate-6 overflow-hidden rounded-md border border-[#2A344B] bg-[#0D1017] opacity-85 shadow-lg transition-transform duration-200 group-hover:rotate-8">
-                      <GameArtwork
-                        gameId={coverGames[2].id}
-                        title={coverGames[2].canonical_title}
-                        providerId={coverGames[2].primary_provider_id}
-                        hasArtwork={Boolean(coverGames[2].cover_cache_path)}
-                        artworkPath={coverGames[2].cover_cache_path}
-                        kind="cover"
-                        fit="contain"
-                      />
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* Franchise Info Body */}
-              <div className="flex flex-1 flex-col justify-between gap-2.5 p-3.5">
-                <div>
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="truncate text-sm font-bold text-[#EEF2FA] group-hover:text-[#7AA2FF]">
-                      {shelf.name}
-                    </h3>
-                    <span className="shrink-0 rounded bg-[#181E2B] px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[#CBD5E8]">
-                      {shelf.games_count} jogos
-                    </span>
-                  </div>
-
-                  {/* Sub-series chips shown together on the main card */}
-                  {shelf.sub_series.length >= 1 && (
-                    <div className="mt-1.5 flex flex-wrap gap-1">
-                      {shelf.sub_series.slice(0, 3).map((sub) => (
-                        <span
-                          key={sub.name}
-                          className="rounded border border-[#2B354C] bg-[#0D1017] px-1.5 py-0.5 text-[10px] text-[#94A0B8]"
-                        >
-                          {sub.name} · {sub.games.length}
-                        </span>
-                      ))}
-                      {shelf.sub_series.length > 3 && (
-                        <span className="rounded border border-[#2B354C] bg-[#0D1017] px-1.5 py-0.5 text-[10px] text-[#6E7C99]">
-                          +{shelf.sub_series.length - 3}
-                        </span>
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-[11px] tabular-nums">
-                    <span className="font-semibold text-[#CBD5E8]">
-                      {shelf.total_playtime_seconds > 0
-                        ? formatPlaytime(shelf.total_playtime_seconds)
-                        : 'Ainda não jogada'}
-                    </span>
-                    {shelf.completed_count > 0 ? (
-                      <span className="inline-flex items-center gap-1 font-medium text-[#F5B749]">
-                        <Trophy className="h-3 w-3" />
-                        {shelf.completed_count}/{shelf.games_count}
-                      </span>
-                    ) : shelf.installed_count > 0 ? (
-                      <span className="inline-flex items-center gap-1 font-medium text-[#2FD187]">
-                        <HardDrive className="h-3 w-3" />
-                        {shelf.installed_count} inst.
-                      </span>
-                    ) : null}
-                  </div>
-
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#1C2436]">
-                    <div
-                      className="h-full rounded-full bg-gradient-to-r from-[#4C82FF] to-[#2FD187]"
-                      style={{
-                        width: `${Math.max(progressPct, shelf.completed_count > 0 ? 8 : 0)}%`,
-                      }}
-                    />
-                  </div>
-                </div>
-              </div>
-            </button>
-          );
-        })}
+        {shelves.map((shelf) => (
+          <ConsoleFranchiseMosaicCard
+            key={shelf.id}
+            shelf={shelf}
+            focused={selectedId === shelf.id}
+            onSelect={() => handleToggleShelf(shelf)}
+          />
+        ))}
       </div>
 
       {/* Expandable Saga Drawer right below the row */}
       {activeShelf && (
-        <div className="rounded-2xl border border-[#4C82FF]/45 bg-gradient-to-b from-[#131B2D] to-[#0E131D] p-5 shadow-2xl">
-          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#232B3D] pb-3.5">
+        <div className="rounded-3xl border border-accent/45 bg-gradient-to-b from-elevated to-surface p-6 shadow-2xl">
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-subtle-border pb-3.5">
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                <span className="rounded bg-[#4C82FF]/20 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#CFE0FF]">
+                <span className="rounded-lg bg-accent/20 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-ink-primary">
                   Franquia
                 </span>
                 <h3
@@ -331,10 +189,10 @@ export function FranchiseShelfSection({ shelves, onQuickLaunch }: FranchiseShelf
                         key={sub.name}
                         type="button"
                         onClick={() => setSelectedSubSeries(sub.name)}
-                        className={`rounded-lg border px-3 py-1 text-xs font-medium transition ${
+                        className={`rounded-xl border px-3 py-1 text-xs font-medium transition ${
                           active
-                            ? 'border-[#4C82FF] bg-[#4C82FF]/20 text-[#EEF2FA]'
-                            : 'border-[#232B3D] bg-[#0D1017] text-[#94A0B8] hover:border-[#3A4868] hover:text-white'
+                            ? 'border-accent bg-accent/20 text-ink-primary'
+                            : 'border-subtle-border bg-canvas text-ink-secondary hover:border-accent/60 hover:text-ink-primary'
                         }`}
                       >
                         {sub.name}{' '}
@@ -347,10 +205,10 @@ export function FranchiseShelfSection({ shelves, onQuickLaunch }: FranchiseShelf
                   <button
                     type="button"
                     onClick={() => setSelectedSubSeries('__all__')}
-                    className={`rounded-lg border px-3 py-1 text-xs font-medium transition ${
+                    className={`rounded-xl border px-3 py-1 text-xs font-medium transition ${
                       selectedSubSeries === '__all__'
-                        ? 'border-[#4C82FF] bg-[#4C82FF]/20 text-[#EEF2FA]'
-                        : 'border-[#232B3D] bg-[#0D1017] text-[#94A0B8] hover:border-[#3A4868] hover:text-white'
+                        ? 'border-accent bg-accent/20 text-ink-primary'
+                        : 'border-subtle-border bg-canvas text-ink-secondary hover:border-accent/60 hover:text-ink-primary'
                     }`}
                   >
                     Todos{' '}
@@ -362,27 +220,37 @@ export function FranchiseShelfSection({ shelves, onQuickLaunch }: FranchiseShelf
               )}
             </div>
 
-            <button
-              type="button"
-              onClick={() => setSelectedId(null)}
-              aria-label="Fechar detalhes da franquia"
-              className="inline-flex items-center gap-1 rounded-lg border border-[#232B3D] bg-[#0D1017] px-2.5 py-1.5 text-xs text-[#94A0B8] hover:border-[#4C82FF] hover:text-white"
-            >
-              <X className="h-3.5 w-3.5" />
-              Fechar
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setBgModalShelf(activeShelf)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-subtle-border bg-canvas px-3 py-1.5 text-xs font-medium text-ink-primary hover:border-accent"
+              >
+                <ImagePlus className="h-3.5 w-3.5 text-accent" />
+                Personalizar fundo
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedId(null)}
+                aria-label="Fechar detalhes da franquia"
+                className="inline-flex items-center gap-1 rounded-xl border border-subtle-border bg-canvas px-3 py-1.5 text-xs text-ink-secondary hover:border-accent hover:text-ink-primary"
+              >
+                <X className="h-3.5 w-3.5" />
+                Fechar
+              </button>
+            </div>
           </div>
 
           {/* Chronological / Sequential Timeline of Games */}
-          <div className="mt-3 flex items-stretch gap-2.5 overflow-x-auto pb-2 pt-1">
+          <div className="mt-4 flex items-stretch gap-3.5 overflow-x-auto pb-3 pt-1">
             {visibleDrawerGames.map((game, idx) => {
               const statusCls = STATUS_BADGE_STYLES[game.backlog_status];
               const drive = game.volume_root ? game.volume_root.replace(/\\+$/, '') : null;
 
               return (
-                <div key={game.id} className="flex shrink-0 items-center gap-2.5">
-                  <div className="group flex w-40 flex-col overflow-hidden rounded-xl border border-[#232B3D] bg-[#0D1017] transition hover:border-[#4C82FF]/80">
-                    <div className="relative aspect-[2/3] w-full overflow-hidden bg-[#0A0D14]">
+                <div key={game.id} className="flex shrink-0 items-center gap-3.5">
+                  <div className="group flex w-56 flex-col overflow-hidden rounded-2xl border border-subtle-border bg-canvas transition hover:border-accent/80 hover:shadow-xl">
+                    <div className="relative aspect-[2/3] w-full overflow-hidden bg-surface">
                       {game.cover_cache_path && (
                         <div className="pointer-events-none absolute -inset-2 scale-110 opacity-35 blur-lg">
                           <GameArtwork
@@ -414,23 +282,25 @@ export function FranchiseShelfSection({ shelves, onQuickLaunch }: FranchiseShelf
                         />
                       </button>
 
-                      <span
-                        className={`pointer-events-none absolute left-2 top-2 z-20 inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-semibold backdrop-blur-md ${statusCls}`}
-                      >
-                        {game.backlog_status === 'completed_100' && (
-                          <Trophy className="h-2.5 w-2.5" />
-                        )}
-                        {BACKLOG_LABELS[game.backlog_status]}
-                      </span>
-
-                      {game.release_year != null && (
-                        <span className="pointer-events-none absolute right-2 top-2 z-20 rounded border border-[#232B3D] bg-[#090B10]/85 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-[#EEF2FA] backdrop-blur-md">
-                          {game.release_year}
+                      <div className="pointer-events-none absolute inset-x-2 top-2 z-20 flex items-start justify-between gap-2">
+                        <span
+                          className={`inline-flex items-center gap-1 whitespace-nowrap rounded-md border px-2 py-0.5 text-[10px] font-semibold backdrop-blur-md ${statusCls}`}
+                        >
+                          {game.backlog_status === 'completed_100' && (
+                            <Trophy className="h-2.5 w-2.5 shrink-0" />
+                          )}
+                          <span>{BACKLOG_LABELS[game.backlog_status]}</span>
                         </span>
-                      )}
+
+                        {game.release_year != null && (
+                          <span className="shrink-0 rounded-md border border-subtle-border bg-canvas/85 px-2 py-0.5 text-[10px] font-bold tabular-nums text-ink-primary backdrop-blur-md">
+                            {game.release_year}
+                          </span>
+                        )}
+                      </div>
 
                       {game.is_installed && drive && (
-                        <span className="pointer-events-none absolute bottom-2 left-2 z-20 inline-flex items-center gap-1 rounded border border-[#2FD187]/40 bg-[#090B10]/85 px-1.5 py-0.5 text-[10px] font-semibold text-[#2FD187] backdrop-blur-xs">
+                        <span className="pointer-events-none absolute bottom-2 left-2 z-20 inline-flex items-center gap-1 rounded-md border border-emerald-400/40 bg-canvas/85 px-2 py-0.5 text-[10px] font-semibold text-emerald-300 backdrop-blur-xs">
                           <HardDrive className="h-2.5 w-2.5" />
                           {drive}
                         </span>
@@ -443,9 +313,9 @@ export function FranchiseShelfSection({ shelves, onQuickLaunch }: FranchiseShelf
                             e.stopPropagation();
                             onQuickLaunch(game);
                           }}
-                          className="absolute bottom-2 right-2 z-20 inline-flex items-center gap-1 rounded-md bg-[#2FD187] px-2 py-1 text-[10px] font-bold text-[#07130D] opacity-0 shadow transition-opacity hover:bg-[#25BA76] group-hover:opacity-100"
+                          className="absolute bottom-2 right-2 z-20 inline-flex items-center gap-1 rounded-lg bg-emerald-400 px-2.5 py-1 text-[11px] font-bold text-[#07130D] opacity-0 shadow transition-opacity hover:brightness-110 group-hover:opacity-100"
                         >
-                          <Play className="h-2.5 w-2.5 fill-current" />
+                          <Play className="h-3 w-3 fill-current" />
                           Jogar
                         </button>
                       )}
@@ -454,20 +324,20 @@ export function FranchiseShelfSection({ shelves, onQuickLaunch }: FranchiseShelf
                     <button
                       type="button"
                       onClick={() => navigate(`/game/${game.id}`)}
-                      className="flex flex-1 flex-col justify-between gap-1.5 p-2.5 text-left"
+                      className="flex flex-1 flex-col justify-between gap-1.5 p-3 text-left"
                     >
                       <p
                         title={game.canonical_title}
-                        className="line-clamp-2 text-xs font-semibold leading-snug text-[#EEF2FA] group-hover:text-[#7AA2FF]"
+                        className="line-clamp-2 text-xs font-bold leading-snug text-ink-primary group-hover:text-accent"
                       >
                         {game.canonical_title}
                       </p>
-                      <div className="flex items-center justify-between gap-1 text-[10px] text-[#6E7C99]">
+                      <div className="flex items-center justify-between gap-1 text-[11px] text-ink-secondary">
                         <span className="truncate">
                           {providerDisplayName(game.primary_provider_id)}
                         </span>
                         {game.total_playtime_seconds > 0 && (
-                          <span className="shrink-0 font-semibold tabular-nums text-[#CBD5E8]">
+                          <span className="shrink-0 font-semibold tabular-nums text-ink-primary/85">
                             {formatPlaytime(game.total_playtime_seconds)}
                           </span>
                         )}
@@ -476,13 +346,28 @@ export function FranchiseShelfSection({ shelves, onQuickLaunch }: FranchiseShelf
                   </div>
 
                   {idx < visibleDrawerGames.length - 1 && (
-                    <ArrowRight className="h-4 w-4 shrink-0 text-[#3B4A6B]" />
+                    <ArrowRight className="h-4 w-4 shrink-0 text-ink-secondary/60" />
                   )}
                 </div>
               );
             })}
           </div>
         </div>
+      )}
+      {bgModalShelf && (
+        <ConsoleFranchiseBgModal
+          shelf={bgModalShelf}
+          currentChoice={bgOverrides[bgModalShelf.id]}
+          onSelect={(choice) => {
+            setBgOverrides((prev) => {
+              const next = { ...prev };
+              if (choice === null) delete next[bgModalShelf.id];
+              else next[bgModalShelf.id] = choice;
+              return next;
+            });
+          }}
+          onClose={() => setBgModalShelf(null)}
+        />
       )}
     </section>
   );

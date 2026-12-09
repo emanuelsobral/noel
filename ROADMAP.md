@@ -1,10 +1,36 @@
 # ROADMAP.md — Plano Progressivo de Implementação
 
+## Big Picture · etapa 6 · 05/12/2026
+
+A revisão do armazenamento por unidade está implementada. A próxima tela do roteiro é Wishlist. [Roteiro e capturas](docs/big-picture/PALACIO_DE_MEMORIAS.md).
+
+## Big Picture · etapa 5 · 05/12/2026
+
+Estatísticas e NEXUS Replay implementada para revisão. A próxima tela planejada é Armazenamento. [Prévia e roteiro](docs/big-picture/PALACIO_DE_MEMORIAS.md).
+
+## Big Picture · etapa 4 · 05/12/2026
+
+A galeria de Conquistas está implementada e em revisão. A próxima tela prevista é Estatísticas e NEXUS Replay. [Roteiro e capturas](docs/big-picture/PALACIO_DE_MEMORIAS.md).
+
+## Big Picture · etapa 8 · 05/12/2026
+
+Emuladores e Recomps recebeu a grade responsiva com memória por filtro, cadastro e acesso à descoberta de ROMs e de ports GameWave. Build Vite, TypeScript e 32 testes passaram. [Atalhos e capturas no palácio de memórias](docs/big-picture/PALACIO_DE_MEMORIAS.md).
+
+## Biblioteca do Big Picture · etapa 3 · 05/12/2026
+
+Grade responsiva com catálogo completo, foco por filtro e retorno ao mesmo jogo. TypeScript, build de produção e 27 testes passaram. Prévia com 157 itens em 720p e 1080p; validação nativa com controle físico pendente. [Roteiro e capturas](docs/big-picture/PALACIO_DE_MEMORIAS.md).
+
+## Big Picture · etapa 2 da página do jogo · 04/12/2026
+
+Home aprovada. Página do jogo implementada e em revisão, com ação principal junto ao logo e acesso direto à galeria pelo direcional. O roteiro por aba, o método de trabalho, as validações e os exemplos visuais estão no [Palácio de memórias do Big Picture](docs/big-picture/PALACIO_DE_MEMORIAS.md).
+
 **Versão:** 2.0 (Atualizado ao encerrar Fase 0 — `2026-11-30`)
 
 ---
 
 ## Visão Geral das Fases
+
+**Manutenção Big Picture — 2026-12-03:** fileiras reais contínuas com posição preservada, página do jogo com instalação e gerenciamento, conquistas Steam isoladas com filtros/ícones/solicitação pt-BR, Estatísticas e Replay reorganizados, disco filtrado em largura total e cores dos temas aplicadas. Verificado em navegador com fixtures de teste, TypeScript/Biome, 8 testes frontend e 35 testes core. Controle físico e instalação real não executados. Não inicia a Fase 7.
 
 | Fase | Nome | Status | Foco Principal |
 |---|---|---|---|
@@ -76,3 +102,20 @@
 5. O Launch Engine valida o alvo no backend e dispara inicialização autorizada (teste real de lançamento mediante autorização do usuário; testes automatizados validam toda a resolução e bloqueio de entradas inválidas).
 6. Todos os Quality Gates passam: `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`, `tsc --noEmit`, `biome check`, `vitest run` e build de produção.
 7. Primeira medição real de desempenho (Cold Start, Rust RAM, WebView2 RAM, tempo de descoberta Steam e busca FTS5) registrada em `PERFORMANCE.md`.
+
+### Ajustes após revisão dos prints — 2026-12-03
+
+- Home do Big Picture reformulada com destaque no jogo, capas sem metadados repetidos, fileiras reais e transição vertical; posições horizontais preservadas. Franquias com altura natural e mosaico maior, sem esticamento.
+- Página do jogo usa seleção explícita e navegação espacial pelo controle, independente do foco nativo da WebView; ações continuam usando os comandos existentes.
+- Conquistas priorizam Steam quando há dados; sem dados Steam, mostram uma loja disponível identificada, sem somar contagens entre lojas. Nenhuma nova integração ou alteração de banco nesta revisão.
+- Validação desta revisão: TypeScript, Biome (55 arquivos), 11 testes Vitest e build Vite; Playwright com fixtures em 1440×900/1280×720, incluindo D-pad/A/B via Gamepad API, foco nativo removido e preservação de rolagem. Controle físico não validado. Nenhum jogo ou instalação real executado. Aviso de bundle >500 kB permanece.
+
+**Manutenção adicional 2026-12-03:** navegação de conquistas/ranking, artes e CRUD de Recomps no Console, descrições Steam/GOG sob demanda. Não inicia nova fase. Validação e pendência do check nativo em PROJECT_STATE.md.
+
+**Manutenção autorizada 2026-12-03:** descrições complementares, teclado virtual do Console e cinco novos temas implementados. Validação core/frontend concluída; validação nativa e provedores com credenciais pendentes. Não inicia nem encerra uma fase; ver PROJECT_STATE.md.
+
+**Manutenção adicional autorizada 2026-12-03:** APIs em Configurações, recorte do seletor de arte, softwares Steam e imagens/avaliações para referências de jogos locais. Implementação core/frontend e regressões realizadas; shell nativo e serviços autenticados pendentes conforme PROJECT_STATE.md. Não constitui encerramento de fase.
+
+### Galerias automáticas — 2026-12-04
+
+Manutenção pós-Fase 6 implementou a busca automática da galeria, o cache por instalação e a identificação de referências IGDB/RAWG para ISOs e Recomps.

@@ -192,6 +192,7 @@ impl OrganizationService {
             .db
             .list_games(&LibraryFilter {
                 include_hidden: true,
+                include_software: true,
                 sort: LibrarySort::TitleAsc,
                 ..Default::default()
             })
@@ -257,6 +258,7 @@ impl OrganizationService {
             .db
             .list_games(&LibraryFilter {
                 include_hidden: true,
+                include_software: true,
                 ..Default::default()
             })
             .await

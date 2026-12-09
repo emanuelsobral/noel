@@ -1,45 +1,65 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  Award,
   BarChart3,
   Bookmark,
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
-  Clock,
   Dices,
   Filter,
-  Flame,
   Gamepad2,
   HardDrive,
-  Heart,
   Home,
-  Info,
-  Layers,
   Library,
   LogOut,
   MonitorDown,
   Palette,
-  Play,
   RefreshCw,
   Rocket,
   Settings,
-  Sparkles,
   Trophy,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-
-import { ConsoleFranchiseMosaicCard, ConsoleGamePosterCard } from '../components/ConsoleCards';
+import { ConsoleAchievementGallery } from '../components/ConsoleAchievementGallery';
+import { ConsoleAddRecompModal } from '../components/ConsoleAddRecompModal';
+import { ConsoleFranchiseBgModal } from '../components/ConsoleFranchiseBgModal';
 import { ConsoleGameDetailOverlay } from '../components/ConsoleGameDetailOverlay';
-import { GameArtwork } from '../components/GameArtwork';
-import { useConsoleGamepad } from '../hooks/useConsoleGamepad';
+import { ConsoleGameSuggestion } from '../components/ConsoleGameSuggestion';
+import { ConsoleHomeRows } from '../components/ConsoleHomeRows';
+import { ConsoleKeyboard } from '../components/ConsoleKeyboard';
+import { ConsoleLibraryGrid, libraryNeighbor } from '../components/ConsoleLibraryGrid';
+import { ConsoleModalControls } from '../components/ConsoleModalControls';
+import { ConsoleRetroDiscovery } from '../components/ConsoleRetroDiscovery';
+import { ConsoleStatistics } from '../components/ConsoleStatistics';
+import { ConsoleStorage } from '../components/ConsoleStorage';
 import {
-  formatBytes,
-  formatDateTimePtBr,
-  formatPlaytime,
-  providerDisplayName,
-} from '../lib/format';
+  ControllerButton,
+  ControllerContext,
+  type ControllerPreference,
+  controllerFamily,
+  readControllerPreference,
+} from '../components/ControllerButton';
+import { DescriptionApiSettings } from '../components/DescriptionApiSettings';
+import { GameArtwork } from '../components/GameArtwork';
+import { RetroSystemArt, RetroSystemShelf } from '../components/RetroSystemShelf';
+import { useConsoleGamepad } from '../hooks/useConsoleGamepad';
+import { prioritizeSteamRollups } from '../lib/consoleAchievements';
+import {
+  CONSOLE_SOUND_LABELS,
+  CONSOLE_SOUND_LEVELS,
+  type ConsoleSoundLevel,
+  playConsoleSound,
+  readConsoleSoundLevel,
+  setConsoleSoundLevel,
+} from '../lib/consoleAudio';
+import { groupRetroSystems, matchesRetroFilter, type RetroFilterId } from '../lib/consoleRetro';
+import { providerDisplayName } from '../lib/format';
+import {
+  type FranchiseBackgroundChoice,
+  readFranchiseBackgrounds,
+  resolveFranchiseBackdrop,
+} from '../lib/franchiseBackground';
 import { isTauriRuntime, nexusApi } from '../lib/ipc';
 import { THEME_PALETTES } from '../lib/themes';
 import { useUiStore } from '../store/uiStore';
@@ -67,6 +87,7 @@ const CONSOLE_TABS: Array<{ id: ConsoleTabId; label: string; icon: typeof Home }
 ];
 
 type LibraryQuickFilter =
+  | 'software'
   | 'all'
   | 'installed'
   | 'favorites'
@@ -78,7 +99,8 @@ type LibraryQuickFilter =
   | 'completed_100';
 
 const LIBRARY_FILTERS: Array<{ id: LibraryQuickFilter; label: string }> = [
-  { id: 'all', label: 'Todos' },
+  { id: 'software', label: 'Softwares' },
+  { id: 'all', label: 'Jogos' },
   { id: 'installed', label: 'Instalados' },
   { id: 'favorites', label: 'Favoritos' },
   { id: 'steam', label: 'Steam' },
@@ -105,37 +127,11 @@ const STATS_SUBTABS: Array<{ id: StatsSubTabId; label: string }> = [
   { id: 'replay', label: 'NEXUS Replay' },
 ];
 
-type RetroFilterId = 'all' | 'classics' | 'recomps';
 const RETRO_FILTERS: Array<{ id: RetroFilterId; label: string }> = [
   { id: 'all', label: 'Todos' },
   { id: 'classics', label: 'Emuladores' },
   { id: 'recomps', label: 'Recomps' },
 ];
-
-const PROVIDER_BAR_COLORS: Record<string, string> = {
-  steam: '#4C82FF',
-  epic: '#94A3B8',
-  gog: '#A855F7',
-  xbox: '#2FD187',
-  ea: '#F97316',
-  ubisoft: '#38BDF8',
-  battlenet: '#60A5FA',
-  amazon: '#F5B749',
-  classics: '#10B981',
-  recomps: '#F43F5E',
-  hydra: '#EC4899',
-};
-
-const BACKLOG_DISPLAY: Record<string, { label: string; color: string }> = {
-  playing: { label: 'Jogando', color: '#4C82FF' },
-  paused: { label: 'Pausado', color: '#F5B749' },
-  completed: { label: 'Zerado', color: '#38BDF8' },
-  completed_100: { label: 'Completado 100%', color: '#2FD187' },
-  never_played: { label: 'Nunca jogado', color: '#64748B' },
-  dropped: { label: 'Abandonado', color: '#F05D6C' },
-  plan_to_play: { label: 'Quero jogar', color: '#A855F7' },
-  replaying: { label: 'Rejogando', color: '#22D3EE' },
-};
 
 const GRID_COLS = 5;
 
@@ -150,28 +146,93 @@ function TriggerBar({
 }) {
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <span className="rounded-md border border-white/15 bg-white/10 px-2 py-0.5 text-[10px] font-extrabold text-[#CFE0FF]">
-        LT
+      <span className="rounded-md border border-white/15 bg-white/10 px-2 py-0.5 text-[10px] font-extrabold text-ink-primary">
+        <ControllerButton button="LT" />
       </span>
       {items.map((item, idx) => (
         <button
           key={item.id}
           type="button"
+          aria-pressed={idx === activeIdx}
           onClick={() => onSelect(idx)}
           className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
             idx === activeIdx
-              ? 'bg-[#4C82FF] text-white shadow-md shadow-[#4C82FF]/30'
-              : 'border border-[#232B3D] bg-[#11151E] text-[#94A0B8] hover:text-white'
+              ? 'bg-accent text-white shadow-md shadow-accent/30'
+              : 'border border-subtle-border bg-surface text-ink-secondary hover:text-white'
           }`}
         >
           {item.label}
         </button>
       ))}
-      <span className="rounded-md border border-white/15 bg-white/10 px-2 py-0.5 text-[10px] font-extrabold text-[#CFE0FF]">
-        RT
+      <span className="rounded-md border border-white/15 bg-white/10 px-2 py-0.5 text-[10px] font-extrabold text-ink-primary">
+        <ControllerButton button="RT" />
       </span>
     </div>
   );
+}
+
+function readCustomWishlistArt(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem('nexus.wishlistArt');
+    return raw ? (JSON.parse(raw) as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function WishlistArt({
+  steamAppId,
+  customUrl,
+  alt,
+  className,
+  iconClassName = 'h-5 w-5',
+}: {
+  steamAppId: number | null;
+  customUrl?: string | null;
+  alt: string;
+  className: string;
+  iconClassName?: string;
+}) {
+  const [attempt, setAttempt] = useState(0);
+  const urls = [
+    ...(customUrl ? [customUrl] : []),
+    ...(steamAppId
+      ? [
+          `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${steamAppId}/header.jpg`,
+          `https://cdn.akamai.steamstatic.com/steam/apps/${steamAppId}/header.jpg`,
+          `https://cdn.akamai.steamstatic.com/steam/apps/${steamAppId}/capsule_616x353.jpg`,
+        ]
+      : []),
+  ];
+  if (attempt >= urls.length) {
+    return (
+      <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-elevated to-canvas text-ink-secondary/50">
+        <Bookmark className={iconClassName} />
+      </div>
+    );
+  }
+  return (
+    <img
+      loading="lazy"
+      decoding="async"
+      src={urls[attempt]}
+      alt={alt}
+      className={className}
+      onError={() => setAttempt((a) => a + 1)}
+    />
+  );
+}
+
+function formatPriceCents(cents: number | null, currency?: string | null): string | null {
+  if (cents == null) return null;
+  if (cents === 0) return 'Grátis';
+  const code = (currency || 'BRL').toUpperCase();
+  const value = cents / 100;
+  try {
+    return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: code }).format(value);
+  } catch {
+    return `${code} ${value.toFixed(2)}`;
+  }
 }
 
 export function ConsoleModePage() {
@@ -181,24 +242,57 @@ export function ConsoleModePage() {
   const themePalette = useUiStore((s) => s.themePalette);
   const setThemePalette = useUiStore((s) => s.setThemePalette);
 
+  const [sectionsOpen, setSectionsOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<ConsoleTabId>('home');
   const [homeRowIdx, setHomeRowIdx] = useState(0);
-  const [homeRowDir, setHomeRowDir] = useState<'up' | 'down'>('down');
-  const [homeColIdx, setHomeColIdx] = useState(0);
-  const [expandedFranchise, setExpandedFranchise] = useState<FranchiseShelf | null>(null);
+  const [homeColumns, setHomeColumns] = useState<Record<string, number>>({});
+  const homeReturnRow = useRef(0);
+  const [wishlistIdx, setWishlistIdx] = useState(0);
+  const [selectedWishlistId, setSelectedWishlistId] = useState<string | null>(null);
+  const [confirmRemoveWishlist, setConfirmRemoveWishlist] = useState(false);
+  const [addWishlistOpen, setAddWishlistOpen] = useState(false);
+  const [newWishTitle, setNewWishTitle] = useState('');
+  const [newWishStore, setNewWishStore] = useState('');
+  const [newWishTarget, setNewWishTarget] = useState('');
+  const [newWishPriority, setNewWishPriority] = useState(2);
+  const [customWishlistArt, setCustomWishlistArt] =
+    useState<Record<string, string>>(readCustomWishlistArt);
+  const [sgdbWishOpen, setSgdbWishOpen] = useState(false);
+  const [sgdbWishQuery, setSgdbWishQuery] = useState('');
+  const [sgdbWishAssets, setSgdbWishAssets] = useState<
+    Array<{ id: number; url: string; thumb: string }>
+  >([]);
+  const [sgdbWishLoading, setSgdbWishLoading] = useState(false);
+  const [apiSettingsOpen, setApiSettingsOpen] = useState(false);
+  const [retroToolsOpen, setRetroToolsOpen] = useState(false);
+  const [addRecompOpen, setAddRecompOpen] = useState(false);
+  const [selectedShelf, setExpandedFranchise] = useState<FranchiseShelf | null>(null);
   const [expandedSubIdx, setExpandedSubIdx] = useState(0);
+  const [franchiseBgMap, setFranchiseBgMap] =
+    useState<Record<string, FranchiseBackgroundChoice>>(readFranchiseBackgrounds);
+  const [franchiseBgModalShelf, setFranchiseBgModalShelf] = useState<FranchiseShelf | null>(null);
 
-  const [libFilterIdx, setLibFilterIdx] = useState(1);
+  const [libraryColumns, setLibraryColumns] = useState(5);
+  const [catalogPositions, setCatalogPositions] = useState<
+    Partial<Record<string, { id: string; index: number }>>
+  >({});
+  const [libFilterIdx, setLibFilterIdx] = useState(2);
+  const [achievementColumns, setAchievementColumns] = useState(2);
+  const [achievementPositions, setAchievementPositions] = useState<
+    Partial<Record<AchFilterId, string>>
+  >({});
   const [achFilterIdx, setAchFilterIdx] = useState(0);
   const [statsSubIdx, setStatsSubIdx] = useState(0);
-  const [storageVolIdx, setStorageVolIdx] = useState(0);
+  const [storageRoot, setStorageRoot] = useState<string | null>(null);
+  const [systemKey, setSystemKey] = useState('');
+  const [systemShelfFocused, setSystemShelfFocused] = useState(true);
   const [retroFilterIdx, setRetroFilterIdx] = useState(0);
 
   const [gridIdx, setGridIdx] = useState(0);
   const [settingsIdx, setSettingsIdx] = useState(0);
 
   const [detailGameId, setDetailGameId] = useState<string | null>(null);
-  const [randomizerGame, setRandomizerGame] = useState<GameCardSummary | null>(null);
+  const [suggestionOpen, setSuggestionOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [clockText, setClockText] = useState(() =>
     new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
@@ -211,6 +305,38 @@ export function ConsoleModePage() {
     queryKey: ['dashboard'],
     queryFn: () => nexusApi.getDashboardSummary(),
   });
+  const collectionsQuery = useQuery({
+    queryKey: ['collections'],
+    queryFn: nexusApi.listCollections,
+    enabled: activeTab === 'home',
+  });
+  const collections = collectionsQuery.data ?? [];
+  const personalGames = useQueries({
+    queries: collections.map((collection) => ({
+      queryKey: ['games', 'console-collection', collection.id],
+      enabled: activeTab === 'home',
+      queryFn: () =>
+        nexusApi.listGames({
+          collection_id: collection.id,
+          search: null,
+          provider_id: null,
+          installed_only: false,
+          favorites_only: false,
+          include_hidden: false,
+          backlog_status: null,
+          volume_root: null,
+          sort: 'recent_played',
+        }),
+    })),
+  });
+  const personalIndex = collections.findIndex(
+    (collection) => `collection:${collection.id}` === selectedShelf?.id,
+  );
+  const collectionGames = personalGames[personalIndex]?.data;
+  const expandedFranchise = useMemo(() => {
+    const games = collectionGames;
+    return selectedShelf && games ? { ...selectedShelf, games } : selectedShelf;
+  }, [selectedShelf, collectionGames]);
   const installedQuery = useQuery({
     queryKey: ['games', 'console-installed'],
     queryFn: () =>
@@ -243,6 +369,7 @@ export function ConsoleModePage() {
           ? currentLibFilter
           : null;
       return nexusApi.listGames({
+        software_only: currentLibFilter === 'software',
         search: null,
         provider_id: providerId,
         installed_only: currentLibFilter === 'installed',
@@ -263,7 +390,12 @@ export function ConsoleModePage() {
       nexusApi.listGames({
         search: null,
         provider_id: null,
-        provider_ids: currentRetroFilter === 'all' ? ['classics', 'recomps'] : [currentRetroFilter],
+        provider_ids:
+          currentRetroFilter === 'all'
+            ? ['classics', 'recomps', 'gamewave']
+            : currentRetroFilter === 'recomps'
+              ? ['recomps', 'gamewave']
+              : ['classics'],
         installed_only: false,
         favorites_only: false,
         include_hidden: false,
@@ -274,9 +406,23 @@ export function ConsoleModePage() {
   });
 
   const achOverviewQuery = useQuery({
-    queryKey: ['achievements-overview'],
+    queryKey: ['achievements-overview', 'console-priority'],
     enabled: activeTab === 'achievements',
-    queryFn: () => nexusApi.getAchievementsOverview(),
+    queryFn: async () => {
+      const [available, steam] = await Promise.all([
+        nexusApi.getAchievementsOverview(),
+        nexusApi.getAchievementsOverview('steam'),
+      ]);
+      const by_game = prioritizeSteamRollups(available.by_game, steam.by_game);
+      return {
+        by_game,
+        games_with_achievements: by_game.length,
+        perfect_games_count: by_game.filter(
+          (game) => game.total_count > 0 && game.unlocked_count === game.total_count,
+        ).length,
+        unlocked_achievements: by_game.reduce((sum, game) => sum + game.unlocked_count, 0),
+      };
+    },
   });
 
   const statsQuery = useQuery({
@@ -314,7 +460,10 @@ export function ConsoleModePage() {
   });
 
   const launchMutation = useMutation({
-    mutationFn: (gameId: string) => nexusApi.launchGame(gameId),
+    mutationFn: (gameId: string) => {
+      playConsoleSound('launch');
+      return nexusApi.launchGame(gameId);
+    },
     onSuccess: (res) => setToast(res.message || 'Iniciando jogo...'),
     onError: (err) => setToast(err instanceof Error ? err.message : String(err)),
   });
@@ -368,7 +517,7 @@ export function ConsoleModePage() {
     | { kind: 'franchises'; id: string; label: string; shelves: FranchiseShelf[] }
     | { kind: 'games'; id: string; label: string; games: GameCardSummary[] };
 
-  const homeRows: HomeRow[] = useMemo(() => {
+  let homeRows: HomeRow[] = useMemo(() => {
     const list: HomeRow[] = [];
     const dash = dashQuery.data;
     const installed = installedQuery.data ?? [];
@@ -387,20 +536,20 @@ export function ConsoleModePage() {
       return list;
     }
 
-    if (dash?.franchise_shelves?.length) {
-      list.push({
-        kind: 'franchises',
-        id: 'franchises',
-        label: 'Suas Franquias e Sagas',
-        shelves: dash.franchise_shelves,
-      });
-    }
     if (dash?.continue_playing.length) {
       list.push({
         kind: 'games',
         id: 'continue',
         label: 'Continuar Jogando',
         games: dash.continue_playing,
+      });
+    }
+    if (dash?.franchise_shelves?.length) {
+      list.push({
+        kind: 'franchises',
+        id: 'franchises',
+        label: 'Suas Franquias e Sagas',
+        shelves: dash.franchise_shelves,
       });
     }
     if (installed.length) {
@@ -425,15 +574,43 @@ export function ConsoleModePage() {
     return list;
   }, [dashQuery.data, installedQuery.data, expandedFranchise, expandedSubIdx]);
 
+  if (!expandedFranchise && collections.length) {
+    const shelves = collections.map((collection, index) => {
+      const games = personalGames[index]?.data ?? [];
+      return {
+        id: `collection:${collection.id}`,
+        name: collection.name,
+        games,
+        games_count: personalGames[index]?.isSuccess ? games.length : collection.game_count,
+        sub_series: [],
+        installed_count: games.filter((g) => g.is_installed).length,
+        completed_count: games.filter(
+          (g) => g.backlog_status === 'completed' || g.backlog_status === 'completed_100',
+        ).length,
+        total_playtime_seconds: games.reduce((total, g) => total + g.total_playtime_seconds, 0),
+      };
+    });
+    homeRows = [
+      ...homeRows,
+      { kind: 'franchises', id: 'personal', label: 'Minhas coleções', shelves },
+    ];
+  }
+
   const safeHomeRowIdx = homeRows.length > 0 ? Math.min(homeRowIdx, homeRows.length - 1) : 0;
   const activeHomeRow = homeRows[safeHomeRowIdx];
-  const prevHomeRow = safeHomeRowIdx > 0 ? homeRows[safeHomeRowIdx - 1] : null;
-  const nextHomeRow = safeHomeRowIdx < homeRows.length - 1 ? homeRows[safeHomeRowIdx + 1] : null;
   const activeHomeLen = activeHomeRow
     ? activeHomeRow.kind === 'franchises'
       ? activeHomeRow.shelves.length
       : activeHomeRow.games.length
     : 0;
+  const homeColIdx = homeColumns[activeHomeRow?.id ?? ''] ?? 0;
+  const setHomeColIdx = (next: number | ((current: number) => number)) => {
+    if (!activeHomeRow) return;
+    setHomeColumns((columns) => ({
+      ...columns,
+      [activeHomeRow.id]: typeof next === 'function' ? next(columns[activeHomeRow.id] ?? 0) : next,
+    }));
+  };
   const safeHomeColIdx = activeHomeLen > 0 ? Math.min(homeColIdx, activeHomeLen - 1) : 0;
 
   const focusedHomeGame: GameCardSummary | null = (() => {
@@ -447,45 +624,173 @@ export function ConsoleModePage() {
     activeHomeRow?.kind === 'franchises' ? (activeHomeRow.shelves[safeHomeColIdx] ?? null) : null;
 
   // Filtered tab lists
-  const libraryGames = (libraryQuery.data ?? []).slice(0, 120);
-  const retroGames = retroQuery.data ?? [];
+  const retroGames = useMemo(
+    () => (retroQuery.data ?? []).filter((game) => matchesRetroFilter(game, currentRetroFilter)),
+    [retroQuery.data, currentRetroFilter],
+  );
+  const systems = useMemo(() => groupRetroSystems(retroGames), [retroGames]);
+  const selectedSystem = systems.find((system) => system.key === systemKey) ?? systems[0];
+  const browsingRetro = activeTab === 'retro';
+  const catalogQuery = browsingRetro ? retroQuery : libraryQuery;
+  const catalogFilter = browsingRetro
+    ? `retro-${currentRetroFilter}-${selectedSystem?.key}`
+    : currentLibFilter;
+  const catalogGames = browsingRetro ? (selectedSystem?.games ?? []) : (libraryQuery.data ?? []);
+  const catalogPosition = catalogPositions[catalogFilter];
+  const matchedIndex = catalogPosition
+    ? catalogGames.findIndex((game) => game.id === catalogPosition.id)
+    : -1;
+  const catalogIndex =
+    matchedIndex >= 0
+      ? matchedIndex
+      : Math.min(catalogPosition?.index ?? 0, Math.max(0, catalogGames.length - 1));
+  const selectCatalogGame = (index: number) => {
+    const game = catalogGames[index];
+    if (game)
+      setCatalogPositions((previous) => ({
+        ...previous,
+        [catalogFilter]: { id: game.id, index },
+      }));
+  };
+  const openCatalogGame = (index: number) => {
+    const game = catalogGames[index];
+    if (!game) return;
+    selectCatalogGame(index);
+    setDetailGameId(game.id);
+  };
+  const moveCatalog = (direction: 'left' | 'right' | 'up' | 'down') => {
+    if (browsingRetro && selectedSystem) {
+      if (systemShelfFocused) {
+        if (direction === 'down') setSystemShelfFocused(false);
+        if (direction === 'left' || direction === 'right') {
+          const next = systems[systems.indexOf(selectedSystem) + (direction === 'left' ? -1 : 1)];
+          if (next) setSystemKey(next.key);
+        }
+        return;
+      }
+      if (direction === 'up' && catalogIndex < libraryColumns) {
+        setSystemShelfFocused(true);
+        return;
+      }
+    }
+    selectCatalogGame(
+      libraryNeighbor(catalogIndex, catalogGames.length, libraryColumns, direction),
+    );
+  };
 
   const achFilter = ACH_FILTERS[achFilterIdx]?.id ?? 'all';
   const achGames = useMemo(() => {
     const raw = achOverviewQuery.data?.by_game ?? [];
-    return raw
-      .filter((g) => {
-        const pct = g.total_count > 0 ? (g.unlocked_count / g.total_count) * 100 : 0;
-        if (achFilter === 'perfect') return pct >= 100;
-        if (achFilter === 'almost') return pct >= 75 && pct < 100;
-        if (achFilter === 'in_progress') return pct > 0 && pct < 100;
-        return true;
-      })
-      .slice(0, 60);
+    return raw.filter((g) => {
+      const pct = g.total_count > 0 ? (g.unlocked_count / g.total_count) * 100 : 0;
+      if (achFilter === 'perfect') return pct >= 100;
+      if (achFilter === 'almost') return pct >= 75 && pct < 100;
+      if (achFilter === 'in_progress') return pct > 0 && pct < 100;
+      return true;
+    });
   }, [achOverviewQuery.data, achFilter]);
+
+  const achievementIndex = Math.max(
+    0,
+    achGames.findIndex((game) => game.game_id === achievementPositions[achFilter]),
+  );
+  const focusedAchievementGame = achGames[achievementIndex];
+  const selectAchievementGame = (id: string) =>
+    setAchievementPositions((previous) => ({ ...previous, [achFilter]: id }));
+  const moveAchievement = (direction: 'left' | 'right' | 'up' | 'down') => {
+    const game =
+      achGames[libraryNeighbor(achievementIndex, achGames.length, achievementColumns, direction)];
+    if (game) selectAchievementGame(game.game_id);
+  };
 
   const hallGames = statsQuery.data?.top_played_games ?? [];
   const statsSubTab = STATS_SUBTABS[statsSubIdx]?.id ?? 'overview';
 
-  const storageVolumes = storageQuery.data?.volumes ?? [];
-  const storageFilterItems = useMemo(
-    () => [
-      { id: 'all', label: 'Todos os Discos' },
-      ...storageVolumes.map((v) => ({
-        id: v.volume_root,
-        label: `Unidade ${v.volume_root.replace(/\\+$/, '')}`,
-      })),
-    ],
-    [storageVolumes],
-  );
-  const safeStorageVolIdx = Math.min(storageVolIdx, Math.max(0, storageFilterItems.length - 1));
-  const visibleVolumes =
-    safeStorageVolIdx === 0
-      ? storageVolumes
-      : storageVolumes.filter((v) => v.volume_root === storageFilterItems[safeStorageVolIdx]?.id);
-  const storageGames = visibleVolumes.flatMap((v) => v.games).slice(0, 45);
-
   const wishlistItems = wishlistQuery.data ?? [];
+  const safeWishlistIdx =
+    wishlistItems.length > 0 ? Math.min(wishlistIdx, wishlistItems.length - 1) : 0;
+  const focusedWishlistItem = wishlistItems[safeWishlistIdx] ?? null;
+  const selectedWishlistItem = wishlistItems.find((item) => item.id === selectedWishlistId) ?? null;
+  const removeWishlistMutation = useMutation({
+    mutationFn: (id: string) => nexusApi.deleteWishlistItem(id),
+    onSuccess: () => {
+      setSelectedWishlistId(null);
+      setConfirmRemoveWishlist(false);
+      setToast('Item removido da Wishlist.');
+      void queryClient.invalidateQueries({ queryKey: ['wishlist'] });
+    },
+    onError: (err) => setToast(String(err)),
+  });
+  const createWishlistMutation = useMutation({
+    mutationFn: () =>
+      nexusApi.createWishlistItem({
+        title: newWishTitle.trim(),
+        store_name: newWishStore.trim() || null,
+        target_price: newWishTarget.trim() || null,
+        priority: newWishPriority,
+      }),
+    onSuccess: () => {
+      setAddWishlistOpen(false);
+      setNewWishTitle('');
+      setNewWishStore('');
+      setNewWishTarget('');
+      setNewWishPriority(2);
+      setToast('Jogo adicionado à Wishlist!');
+      void queryClient.invalidateQueries({ queryKey: ['wishlist'] });
+    },
+    onError: (err) => setToast(String(err)),
+  });
+  const loadWishlistSgdbArt = async (title: string) => {
+    const queryText = title.trim();
+    if (!queryText) return;
+    setSgdbWishOpen(true);
+    setSgdbWishQuery(queryText);
+    setSgdbWishLoading(true);
+    setSgdbWishAssets([]);
+    try {
+      const games = await nexusApi.searchSteamGridDbGames(queryText);
+      if (!games.length) {
+        setToast('Nenhum jogo encontrado no SteamGridDB. Tente outro nome.');
+        return;
+      }
+      let assets = await nexusApi.listSteamGridDbAssets(games[0].id, 'banner');
+      if (!assets.length) {
+        assets = await nexusApi.listSteamGridDbAssets(games[0].id, 'cover');
+      }
+      setSgdbWishAssets(
+        assets.slice(0, 8).map((a) => ({ id: a.id, url: a.url, thumb: a.thumb || a.url })),
+      );
+      if (!assets.length) setToast('Nenhuma arte disponível no SteamGridDB.');
+    } catch (err) {
+      setToast(String(err));
+    } finally {
+      setSgdbWishLoading(false);
+    }
+  };
+  const saveWishlistCustomArt = (itemId: string, url: string) => {
+    setCustomWishlistArt((prev) => {
+      const next = { ...prev, [itemId]: url };
+      try {
+        localStorage.setItem('nexus.wishlistArt', JSON.stringify(next));
+      } catch {
+        /* ignore storage quota */
+      }
+      return next;
+    });
+    setSgdbWishOpen(false);
+    setToast('Arte aplicada ao item da Wishlist!');
+  };
+  const syncWishlistMutation = useMutation({
+    mutationFn: () => nexusApi.syncSteamWishlist(),
+    onSuccess: (summary) => {
+      const msg = summary.notices[0]
+        ? `${summary.steam_synced} da Steam · ${summary.deals_updated} ofertas. ${summary.notices[0]}`
+        : `Wishlist sincronizada: ${summary.steam_synced} da Steam e ${summary.deals_updated} ofertas atualizadas.`;
+      setToast(msg);
+      void queryClient.invalidateQueries({ queryKey: ['wishlist'] });
+    },
+    onError: (err) => setToast(String(err)),
+  });
 
   // Settings
   const trayCloseOn = (trayCloseQuery.data ?? 'false').trim().toLowerCase() === 'true';
@@ -493,12 +798,27 @@ export function ConsoleModePage() {
   const hideMacOn = (hideMacQuery.data ?? 'true').trim().toLowerCase() !== 'false';
   const activeThemeDef = THEME_PALETTES.find((t) => t.id === themePalette) ?? THEME_PALETTES[0];
 
+  const [promptPreference, setPromptPreference] =
+    useState<ControllerPreference>(readControllerPreference);
+  const [soundLevel, setSoundLevel] = useState<ConsoleSoundLevel>(readConsoleSoundLevel);
+  const stepSoundLevel = (delta: number) => {
+    const idx = CONSOLE_SOUND_LEVELS.indexOf(soundLevel);
+    const next =
+      CONSOLE_SOUND_LEVELS[
+        (idx + delta + CONSOLE_SOUND_LEVELS.length) % CONSOLE_SOUND_LEVELS.length
+      ];
+    setSoundLevel(next);
+    setConsoleSoundLevel(next);
+    if (next !== 'off') playConsoleSound('confirm');
+    setToast(`Sons do Big Picture: ${CONSOLE_SOUND_LABELS[next]}.`);
+  };
+  const settingNames = { auto: 'Automático', xbox: 'Xbox', playstation: 'PlayStation' };
   const settingsActions = [
     {
       id: 'theme',
       icon: Palette,
       title: 'Tema e Paleta de Cores',
-      subtitle: `Ativo: ${activeThemeDef.name} — aperte A para alternar ao vivo.`,
+      subtitle: `Ativo: ${activeThemeDef.name} · selecione para alternar.`,
       toggle: null as boolean | null,
       badge: activeThemeDef.name,
       run: () => {
@@ -512,10 +832,50 @@ export function ConsoleModePage() {
       },
     },
     {
+      id: 'controller-prompts',
+      icon: Gamepad2,
+      title: 'Botões do controle',
+      subtitle: 'Escolha os símbolos exibidos no Big Picture.',
+      toggle: null as boolean | null,
+      badge: settingNames[promptPreference],
+      run: () => {
+        const next =
+          promptPreference === 'auto'
+            ? 'xbox'
+            : promptPreference === 'xbox'
+              ? 'playstation'
+              : 'auto';
+        setPromptPreference(next);
+        try {
+          localStorage.setItem('nexus.controllerPrompts', next);
+        } catch {
+          /* Keep the current session preference. */
+        }
+      },
+    },
+    {
+      id: 'navigation-sounds',
+      icon: soundLevel === 'off' ? VolumeX : Volume2,
+      title: 'Sons de navegação',
+      subtitle: 'Feedback sonoro tátil ao navegar, confirmar, voltar e trocar de aba.',
+      toggle: null as boolean | null,
+      badge: CONSOLE_SOUND_LABELS[soundLevel],
+      run: () => stepSoundLevel(1),
+    },
+    {
+      id: 'description-apis',
+      icon: Settings,
+      title: 'APIs e credenciais de provedores',
+      subtitle: 'SteamGridDB, Steam Web API, IGDB, RAWG, ScreenScraper e DeepL.',
+      toggle: null as boolean | null,
+      badge: 'Configurar',
+      run: () => setApiSettingsOpen(true),
+    },
+    {
       id: 'tray-close',
       icon: MonitorDown,
       title: 'Minimizar para a bandeja ao fechar',
-      subtitle: 'Clicar no X oculta o NEXUS na bandeja do Windows sem encerrar.',
+      subtitle: 'Clicar no X oculta o N.o.e.L na bandeja do Windows sem encerrar.',
       toggle: trayCloseOn,
       badge: trayCloseOn ? 'Ativado' : 'Desativado',
       run: () => {
@@ -578,42 +938,41 @@ export function ConsoleModePage() {
 
   // Auto-scroll focused card smoothly
   useEffect(() => {
+    if (
+      activeTab === 'home' ||
+      activeTab === 'statistics' ||
+      activeTab === 'library' ||
+      activeTab === 'retro'
+    )
+      return;
     const key =
-      activeTab === 'home'
-        ? `home:${safeHomeRowIdx}:${safeHomeColIdx}`
-        : activeTab === 'settings'
-          ? `settings:${settingsIdx}`
+      activeTab === 'settings'
+        ? `settings:${settingsIdx}`
+        : activeTab === 'wishlist'
+          ? `wishlist:${safeWishlistIdx}`
           : `${activeTab}:${gridIdx}`;
     const el = itemRefs.current[key];
     if (el) {
       el.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
     }
-  }, [activeTab, safeHomeRowIdx, safeHomeColIdx, gridIdx, settingsIdx]);
+  }, [activeTab, gridIdx, settingsIdx, safeWishlistIdx]);
 
-  const pickRandomInstalled = () => {
-    const pool = installedQuery.data ?? [];
-    if (pool.length === 0) {
-      setToast('Nenhum jogo instalado disponível para sortear.');
-      return;
-    }
-    const chosen = pool[Math.floor(Math.random() * pool.length)];
-    setRandomizerGame(chosen);
+  const selectTab = (tab: ConsoleTabId) => {
+    setActiveTab(tab);
+    setGridIdx(0);
+    setSettingsIdx(0);
+    setExpandedFranchise(null);
   };
 
   const switchTab = (delta: number) => {
     const idx = CONSOLE_TABS.findIndex((t) => t.id === activeTab);
-    const nextIdx = (idx + delta + CONSOLE_TABS.length) % CONSOLE_TABS.length;
-    setActiveTab(CONSOLE_TABS[nextIdx].id);
-    setGridIdx(0);
-    setSettingsIdx(0);
-    setExpandedFranchise(null);
+    selectTab(CONSOLE_TABS[(idx + delta + CONSOLE_TABS.length) % CONSOLE_TABS.length].id);
   };
 
   const switchSubTab = (delta: number) => {
     if (activeTab === 'home' && expandedFranchise && expandedFranchise.sub_series.length >= 2) {
       const total = expandedFranchise.sub_series.length + 1;
       setExpandedSubIdx((i) => (i + delta + total) % total);
-      setHomeColIdx(0);
       return;
     }
     if (activeTab === 'library') {
@@ -625,11 +984,6 @@ export function ConsoleModePage() {
     } else if (activeTab === 'statistics') {
       setStatsSubIdx((i) => (i + delta + STATS_SUBTABS.length) % STATS_SUBTABS.length);
       setGridIdx(0);
-    } else if (activeTab === 'storage') {
-      setStorageVolIdx(
-        (i) => (i + delta + storageFilterItems.length) % Math.max(1, storageFilterItems.length),
-      );
-      setGridIdx(0);
     } else if (activeTab === 'retro') {
       setRetroFilterIdx((i) => (i + delta + RETRO_FILTERS.length) % RETRO_FILTERS.length);
       setGridIdx(0);
@@ -637,11 +991,10 @@ export function ConsoleModePage() {
   };
 
   const activeGridLength = (() => {
-    if (activeTab === 'library') return libraryGames.length;
+    if (activeTab === 'library') return catalogGames.length;
     if (activeTab === 'retro') return retroGames.length;
     if (activeTab === 'achievements') return achGames.length;
     if (activeTab === 'statistics' && statsSubTab === 'hall') return hallGames.length;
-    if (activeTab === 'storage') return storageGames.length;
     if (activeTab === 'wishlist') return wishlistItems.length;
     return 0;
   })();
@@ -650,93 +1003,113 @@ export function ConsoleModePage() {
 
   const { gamepadName } = useConsoleGamepad(
     {
-      onPrevTab: () => !randomizerGame && switchTab(-1),
-      onNextTab: () => !randomizerGame && switchTab(1),
-      onPrevSubTab: () => !randomizerGame && switchSubTab(-1),
-      onNextSubTab: () => !randomizerGame && switchSubTab(1),
-      onMenu: () => (randomizerGame ? setRandomizerGame(null) : pickRandomInstalled()),
+      onPrevTab: () => switchTab(-1),
+      onNextTab: () => switchTab(1),
+      onPrevSubTab: () => switchSubTab(-1),
+      onNextSubTab: () => switchSubTab(1),
+      onLeftStickPress: activeTab === 'home' ? () => setSuggestionOpen(true) : undefined,
+      onMenu: () => setSectionsOpen(true),
       onLeft: () => {
-        if (randomizerGame) return;
+        if (activeTab === 'achievements') return moveAchievement('left');
+        if (activeTab === 'library' || browsingRetro) return moveCatalog('left');
         if (activeTab === 'home') {
           setHomeColIdx((c) => Math.max(0, c - 1));
-        } else if (activeTab !== 'settings') {
+        } else if (activeTab === 'settings') {
+          if (focusedSetting.id === 'theme') {
+            const cur = THEME_PALETTES.findIndex((t) => t.id === themePalette);
+            const prev = THEME_PALETTES[(cur - 1 + THEME_PALETTES.length) % THEME_PALETTES.length];
+            setThemePalette(prev.id);
+            if (isTauriRuntime()) {
+              void nexusApi.setPreference('theme_palette', JSON.stringify(prev.id));
+            }
+            setToast(`Tema alterado para ${prev.name}!`);
+          } else if (focusedSetting.id === 'controller-prompts') {
+            const order: ControllerPreference[] = ['auto', 'xbox', 'playstation'];
+            const next = order[(order.indexOf(promptPreference) - 1 + order.length) % order.length];
+            setPromptPreference(next);
+            try {
+              localStorage.setItem('nexus.controllerPrompts', next);
+            } catch {
+              /* Keep the current session preference. */
+            }
+          } else if (focusedSetting.id === 'navigation-sounds') {
+            stepSoundLevel(-1);
+          }
+        } else {
           setGridIdx((i) => Math.max(0, i - 1));
         }
       },
       onRight: () => {
-        if (randomizerGame) return;
+        if (activeTab === 'achievements') return moveAchievement('right');
+        if (activeTab === 'library' || browsingRetro) return moveCatalog('right');
         if (activeTab === 'home') {
           setHomeColIdx((c) => Math.min(Math.max(0, activeHomeLen - 1), c + 1));
-        } else if (activeTab !== 'settings') {
+        } else if (activeTab === 'settings') {
+          if (
+            focusedSetting.id === 'theme' ||
+            focusedSetting.id === 'controller-prompts' ||
+            focusedSetting.id === 'navigation-sounds'
+          ) {
+            focusedSetting.run();
+          }
+        } else {
           setGridIdx((i) => Math.min(Math.max(0, activeGridLength - 1), i + 1));
         }
       },
       onUp: () => {
-        if (randomizerGame) return;
+        if (activeTab === 'achievements') return moveAchievement('up');
+        if (activeTab === 'library' || browsingRetro) return moveCatalog('up');
         if (activeTab === 'home') {
           if (safeHomeRowIdx > 0) {
-            setHomeRowDir('up');
             setHomeRowIdx(safeHomeRowIdx - 1);
-            setHomeColIdx(0);
           }
         } else if (activeTab === 'settings') {
           setSettingsIdx((i) => Math.max(0, i - 1));
-        } else if (activeTab === 'storage' || activeTab === 'wishlist') {
-          setGridIdx((i) => Math.max(0, i - 1));
+        } else if (activeTab === 'wishlist') {
+          setWishlistIdx((i) => Math.max(0, i - 1));
         } else {
           setGridIdx((i) => Math.max(0, i - GRID_COLS));
         }
       },
       onDown: () => {
-        if (randomizerGame) return;
+        if (activeTab === 'achievements') return moveAchievement('down');
+        if (activeTab === 'library' || browsingRetro) return moveCatalog('down');
         if (activeTab === 'home') {
           if (safeHomeRowIdx < homeRows.length - 1) {
-            setHomeRowDir('down');
             setHomeRowIdx(safeHomeRowIdx + 1);
-            setHomeColIdx(0);
           }
         } else if (activeTab === 'settings') {
           setSettingsIdx((i) => Math.min(settingsActions.length - 1, i + 1));
-        } else if (activeTab === 'storage' || activeTab === 'wishlist') {
-          setGridIdx((i) => Math.min(Math.max(0, activeGridLength - 1), i + 1));
+        } else if (activeTab === 'wishlist') {
+          setWishlistIdx((i) => Math.min(Math.max(0, wishlistItems.length - 1), i + 1));
         } else {
           setGridIdx((i) => Math.min(Math.max(0, activeGridLength - 1), i + GRID_COLS));
         }
       },
       onConfirm: () => {
-        if (randomizerGame) {
-          launchMutation.mutate(randomizerGame.id);
-          setRandomizerGame(null);
-          return;
-        }
         if (activeTab === 'home') {
           if (focusedHomeFranchise) {
+            homeReturnRow.current = safeHomeRowIdx;
             setExpandedFranchise(focusedHomeFranchise);
             setExpandedSubIdx(0);
             setHomeRowIdx(0);
-            setHomeColIdx(0);
           } else if (focusedHomeGame) {
-            if (focusedHomeGame.is_installed) launchMutation.mutate(focusedHomeGame.id);
-            else setDetailGameId(focusedHomeGame.id);
+            setDetailGameId(focusedHomeGame.id);
           }
           return;
         }
-        if (activeTab === 'library') {
-          const g = libraryGames[safeGridIdx];
-          if (g) {
-            if (g.is_installed) launchMutation.mutate(g.id);
-            else setDetailGameId(g.id);
+        if (activeTab === 'library' || browsingRetro) {
+          if (catalogQuery.isError) {
+            void catalogQuery.refetch();
+            return;
           }
-          return;
-        }
-        if (activeTab === 'retro') {
-          const g = retroGames[safeGridIdx];
-          if (g) launchMutation.mutate(g.id);
+          if (browsingRetro && systemShelfFocused) setSystemShelfFocused(false);
+          else openCatalogGame(catalogIndex);
           return;
         }
         if (activeTab === 'achievements') {
-          const g = achGames[safeGridIdx];
-          if (g) setDetailGameId(g.game_id);
+          if (achOverviewQuery.isError) void achOverviewQuery.refetch();
+          else if (focusedAchievementGame) setDetailGameId(focusedAchievementGame.game_id);
           return;
         }
         if (activeTab === 'statistics' && statsSubTab === 'hall') {
@@ -744,9 +1117,11 @@ export function ConsoleModePage() {
           if (g) setDetailGameId(g.game_id);
           return;
         }
-        if (activeTab === 'storage') {
-          const g = storageGames[safeGridIdx];
-          if (g) setDetailGameId(g.game_id);
+        if (activeTab === 'wishlist') {
+          if (focusedWishlistItem) {
+            setConfirmRemoveWishlist(false);
+            setSelectedWishlistId(focusedWishlistItem.id);
+          }
           return;
         }
         if (activeTab === 'settings') {
@@ -754,8 +1129,16 @@ export function ConsoleModePage() {
         }
       },
       onActionX: () => {
-        if (randomizerGame) {
-          pickRandomInstalled();
+        if (browsingRetro) {
+          setAddRecompOpen(true);
+          return;
+        }
+        if (activeTab === 'wishlist') {
+          setAddWishlistOpen(true);
+          return;
+        }
+        if (activeTab === 'home' && focusedHomeFranchise) {
+          setFranchiseBgModalShelf(focusedHomeFranchise);
           return;
         }
         if (activeTab === 'home' && focusedHomeGame) {
@@ -763,32 +1146,32 @@ export function ConsoleModePage() {
             id: focusedHomeGame.id,
             next: !focusedHomeGame.is_favorite,
           });
-        } else if (activeTab === 'library' && libraryGames[safeGridIdx]) {
-          const g = libraryGames[safeGridIdx];
+        } else if (activeTab === 'library' && catalogGames[catalogIndex]) {
+          const g = catalogGames[catalogIndex];
           toggleFavMutation.mutate({ id: g.id, next: !g.is_favorite });
         }
       },
       onActionY: () => {
-        if (randomizerGame) {
-          setDetailGameId(randomizerGame.id);
-          setRandomizerGame(null);
+        if (activeTab === 'wishlist') {
+          if (!syncWishlistMutation.isPending) syncWishlistMutation.mutate();
           return;
         }
-        if (activeTab === 'home' && focusedHomeGame) setDetailGameId(focusedHomeGame.id);
-        else if (activeTab === 'library' && libraryGames[safeGridIdx])
-          setDetailGameId(libraryGames[safeGridIdx].id);
-        else if (activeTab === 'retro' && retroGames[safeGridIdx])
-          setDetailGameId(retroGames[safeGridIdx].id);
+        if (activeTab === 'home' && focusedHomeGame && !focusedHomeFranchise) {
+          if (focusedHomeGame.is_installed) {
+            if (!launchMutation.isPending) launchMutation.mutate(focusedHomeGame.id);
+          } else setDetailGameId(focusedHomeGame.id);
+        } else if (activeTab === 'library' && catalogGames[catalogIndex])
+          openCatalogGame(catalogIndex);
+        else if (browsingRetro) setRetroToolsOpen(true);
       },
       onBack: () => {
-        if (randomizerGame) {
-          setRandomizerGame(null);
-          return;
-        }
         if (activeTab === 'home' && expandedFranchise) {
           setExpandedFranchise(null);
-          setHomeRowIdx(0);
-          setHomeColIdx(0);
+          setHomeRowIdx(homeReturnRow.current);
+          return;
+        }
+        if (browsingRetro && !systemShelfFocused) {
+          setSystemShelfFocused(true);
           return;
         }
         if (activeTab !== 'home') {
@@ -799,1236 +1182,1306 @@ export function ConsoleModePage() {
         navigate('/');
       },
     },
-    Boolean(detailGameId),
+    sectionsOpen ||
+      suggestionOpen ||
+      Boolean(detailGameId) ||
+      retroToolsOpen ||
+      addRecompOpen ||
+      apiSettingsOpen ||
+      Boolean(selectedWishlistItem) ||
+      addWishlistOpen ||
+      Boolean(franchiseBgModalShelf) ||
+      activeTab === 'statistics' ||
+      activeTab === 'storage',
   );
 
-  const heroGame = activeTab === 'home' ? focusedHomeGame : null;
-  const focusedRetroGame = activeTab === 'retro' ? (retroGames[safeGridIdx] ?? null) : null;
+  const heroGame =
+    activeTab === 'home'
+      ? focusedHomeGame
+      : activeTab === 'library' || browsingRetro
+        ? catalogGames[catalogIndex]
+        : null;
+
+  type BackdropTarget =
+    | { kind: 'game'; game: GameCardSummary }
+    | { kind: 'url'; url: string }
+    | null;
+
+  const targetBackdrop: BackdropTarget =
+    activeTab === 'home' && focusedHomeFranchise
+      ? resolveFranchiseBackdrop(focusedHomeFranchise, franchiseBgMap)
+      : heroGame && (heroGame.banner_cache_path || heroGame.cover_cache_path)
+        ? { kind: 'game', game: heroGame }
+        : null;
+
+  // Debounce full-screen backdrop artwork by 140ms so rapid D-pad scrolling never
+  // triggers full-resolution banner decodes on intermediate cards.
+  const [backdropState, setBackdropState] = useState<BackdropTarget>(targetBackdrop);
+  const targetBackdropRef = useRef<BackdropTarget>(targetBackdrop);
+  targetBackdropRef.current = targetBackdrop;
+  const backdropKey =
+    targetBackdrop?.kind === 'url'
+      ? `url:${targetBackdrop.url}`
+      : targetBackdrop?.kind === 'game'
+        ? `game:${targetBackdrop.game.id}`
+        : '';
+  useEffect(() => {
+    if (!backdropKey) {
+      setBackdropState(null);
+      return;
+    }
+    const timer = window.setTimeout(() => setBackdropState(targetBackdropRef.current), 140);
+    return () => window.clearTimeout(timer);
+  }, [backdropKey]);
+
   const focusedSetting = settingsActions[settingsIdx] ?? settingsActions[0];
 
   return (
-    <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-[#06080D] text-[#EEF2FA] select-none">
-      {/* Dynamic Ambient Backdrop on Home */}
-      {heroGame && (heroGame.banner_cache_path || heroGame.cover_cache_path) && (
-        <div className="pointer-events-none absolute inset-0 z-0 overflow-hidden">
-          <div className="h-full w-full scale-105 opacity-35 blur-md transition-opacity duration-300">
-            <GameArtwork
-              gameId={heroGame.id}
-              title={heroGame.canonical_title}
-              providerId={heroGame.primary_provider_id}
-              hasArtwork
-              artworkPath={heroGame.banner_cache_path ?? heroGame.cover_cache_path}
-              kind={heroGame.banner_cache_path ? 'banner' : 'cover'}
-              fit="cover"
-              isHovered
-            />
+    <ControllerContext.Provider value={controllerFamily(promptPreference, gamepadName)}>
+      <div className="console-mode relative flex h-screen w-screen flex-col overflow-hidden bg-canvas text-ink-primary select-none">
+        <ConsoleKeyboard />
+        {addWishlistOpen && (
+          <ConsoleModalControls onClose={() => setAddWishlistOpen(false)}>
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Adicionar à Wishlist"
+              className="fixed inset-0 z-[80] flex items-center justify-center bg-canvas/85 p-8 backdrop-blur-md"
+            >
+              <div className="w-full max-w-xl rounded-3xl border border-subtle-border bg-surface p-7 text-ink-primary shadow-2xl">
+                <div className="flex items-center justify-between gap-4">
+                  <h2
+                    className="text-2xl font-extrabold text-white"
+                    style={{ fontFamily: 'var(--font-display)' }}
+                  >
+                    Adicionar item manual à Wishlist
+                  </h2>
+                  <button
+                    type="button"
+                    className="console-button shrink-0"
+                    onClick={() => setAddWishlistOpen(false)}
+                  >
+                    Voltar <ControllerButton button="B" />
+                  </button>
+                </div>
+                <div className="mt-5 space-y-4">
+                  <label className="block text-sm font-medium">
+                    Título do jogo
+                    <input
+                      type="text"
+                      className="mt-1.5 w-full rounded-xl border border-subtle-border bg-elevated p-3 text-ink-primary"
+                      placeholder="Ex.: Hollow Knight: Silksong"
+                      value={newWishTitle}
+                      onChange={(e) => setNewWishTitle(e.target.value)}
+                    />
+                  </label>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <label className="block text-sm font-medium">
+                      Loja (opcional)
+                      <input
+                        type="text"
+                        className="mt-1.5 w-full rounded-xl border border-subtle-border bg-elevated p-3 text-ink-primary"
+                        placeholder="Steam, GOG, Epic…"
+                        value={newWishStore}
+                        onChange={(e) => setNewWishStore(e.target.value)}
+                      />
+                    </label>
+                    <label className="block text-sm font-medium">
+                      Preço alvo (opcional)
+                      <input
+                        type="text"
+                        className="mt-1.5 w-full rounded-xl border border-subtle-border bg-elevated p-3 text-ink-primary"
+                        placeholder="Ex.: R$ 59,90"
+                        value={newWishTarget}
+                        onChange={(e) => setNewWishTarget(e.target.value)}
+                      />
+                    </label>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm text-ink-secondary">Prioridade:</span>
+                    {[1, 2, 3].map((p) => (
+                      <button
+                        key={p}
+                        type="button"
+                        className={`console-button ${newWishPriority === p ? 'border-accent bg-accent/20' : ''}`}
+                        onClick={() => setNewWishPriority(p)}
+                      >
+                        {p === 1 ? 'Alta (1)' : p === 2 ? 'Média (2)' : 'Baixa (3)'}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="pt-2">
+                    <button
+                      type="button"
+                      className="console-button"
+                      disabled={!newWishTitle.trim() || createWishlistMutation.isPending}
+                      onClick={() => createWishlistMutation.mutate()}
+                    >
+                      {createWishlistMutation.isPending ? 'Salvando…' : 'Salvar na Wishlist'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </ConsoleModalControls>
+        )}
+        {selectedWishlistItem && (
+          <ConsoleModalControls
+            onClose={() => {
+              setSelectedWishlistId(null);
+              setConfirmRemoveWishlist(false);
+            }}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={selectedWishlistItem.title}
+              className="fixed inset-0 z-[80] flex items-center justify-center bg-canvas/85 p-8 backdrop-blur-md"
+            >
+              <div className="w-full max-w-2xl overflow-hidden rounded-3xl border border-subtle-border bg-surface text-ink-primary shadow-2xl">
+                {(selectedWishlistItem.steam_appid ||
+                  customWishlistArt[selectedWishlistItem.id]) && (
+                  <div className="relative h-44 w-full overflow-hidden bg-black">
+                    <WishlistArt
+                      key={`${selectedWishlistItem.id}:${customWishlistArt[selectedWishlistItem.id] ?? ''}`}
+                      steamAppId={selectedWishlistItem.steam_appid}
+                      customUrl={customWishlistArt[selectedWishlistItem.id]}
+                      alt={selectedWishlistItem.title}
+                      className="h-full w-full object-cover"
+                      iconClassName="h-10 w-10"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-surface via-surface/35 to-transparent" />
+                  </div>
+                )}
+                <div className="p-7">
+                  <div className="flex items-start justify-between gap-4">
+                    <div className="min-w-0">
+                      <span className="inline-flex items-center rounded-full border border-accent/40 bg-accent/15 px-3 py-1 text-xs font-bold text-ink-primary">
+                        Prioridade {selectedWishlistItem.priority}
+                      </span>
+                      <h2
+                        className="mt-3 text-2xl font-extrabold text-white"
+                        style={{ fontFamily: 'var(--font-display)' }}
+                      >
+                        {selectedWishlistItem.title}
+                      </h2>
+                    </div>
+                    <button
+                      type="button"
+                      className="console-button shrink-0"
+                      onClick={() => {
+                        setSelectedWishlistId(null);
+                        setConfirmRemoveWishlist(false);
+                      }}
+                    >
+                      Voltar <ControllerButton button="B" />
+                    </button>
+                  </div>
+
+                  <div className="mt-5 grid gap-3 rounded-2xl border border-subtle-border bg-canvas/60 p-4 text-sm sm:grid-cols-2">
+                    <div>
+                      <p className="text-xs text-ink-secondary">Loja</p>
+                      <p className="font-semibold text-ink-primary">
+                        {selectedWishlistItem.store_name ?? 'Qualquer loja'}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-xs text-ink-secondary">Preço alvo</p>
+                      <p className="font-semibold text-ink-primary">
+                        {selectedWishlistItem.target_price ?? 'Sem meta definida'}
+                      </p>
+                    </div>
+                    {selectedWishlistItem.current_price_cents != null && (
+                      <div>
+                        <p className="text-xs text-ink-secondary">Preço Steam atual</p>
+                        <p className="font-semibold text-ink-primary">
+                          {formatPriceCents(
+                            selectedWishlistItem.current_price_cents,
+                            selectedWishlistItem.currency,
+                          )}
+                          {selectedWishlistItem.discount_percent
+                            ? ` (-${selectedWishlistItem.discount_percent}%)`
+                            : ''}
+                        </p>
+                      </div>
+                    )}
+                    {selectedWishlistItem.best_deal_price_cents != null && (
+                      <div>
+                        <p className="text-xs text-ink-secondary">
+                          Melhor oferta ({selectedWishlistItem.best_deal_store ?? 'ITAD'})
+                        </p>
+                        <p className="font-semibold text-emerald-300">
+                          {formatPriceCents(
+                            selectedWishlistItem.best_deal_price_cents,
+                            selectedWishlistItem.currency,
+                          )}
+                          {selectedWishlistItem.best_deal_discount_percent
+                            ? ` (-${selectedWishlistItem.best_deal_discount_percent}%)`
+                            : ''}
+                        </p>
+                      </div>
+                    )}
+                    {selectedWishlistItem.historical_low_cents != null && (
+                      <div>
+                        <p className="text-xs text-ink-secondary">Menor preço histórico</p>
+                        <p className="font-semibold text-ink-primary">
+                          {formatPriceCents(
+                            selectedWishlistItem.historical_low_cents,
+                            selectedWishlistItem.currency,
+                          )}
+                        </p>
+                      </div>
+                    )}
+                    {selectedWishlistItem.notes && (
+                      <div className="sm:col-span-2">
+                        <p className="text-xs text-ink-secondary">Notas</p>
+                        <p className="mt-1 whitespace-pre-line text-ink-primary">
+                          {selectedWishlistItem.notes}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="mt-6 flex flex-wrap gap-3">
+                    <button
+                      type="button"
+                      className="console-button"
+                      disabled={sgdbWishLoading}
+                      onClick={() => void loadWishlistSgdbArt(selectedWishlistItem.title)}
+                    >
+                      {sgdbWishLoading ? 'Buscando no SteamGridDB…' : 'Escolher arte (SteamGridDB)'}
+                    </button>
+                    {selectedWishlistItem.best_deal_url && (
+                      <button
+                        type="button"
+                        className="console-button"
+                        onClick={() =>
+                          void nexusApi
+                            .openExternalUrl(selectedWishlistItem.best_deal_url ?? '')
+                            .catch((err) => setToast(String(err)))
+                        }
+                      >
+                        Abrir melhor oferta ({selectedWishlistItem.best_deal_store ?? 'ITAD'})
+                      </button>
+                    )}
+                    {selectedWishlistItem.store_url && (
+                      <button
+                        type="button"
+                        className="console-button"
+                        onClick={() =>
+                          void nexusApi
+                            .openExternalUrl(selectedWishlistItem.store_url ?? '')
+                            .catch((err) => setToast(String(err)))
+                        }
+                      >
+                        Abrir na loja
+                      </button>
+                    )}
+                    {!confirmRemoveWishlist ? (
+                      <button
+                        type="button"
+                        className="console-button"
+                        onClick={() => setConfirmRemoveWishlist(true)}
+                      >
+                        Remover da Wishlist
+                      </button>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          className="console-button border-status-danger text-status-danger"
+                          disabled={removeWishlistMutation.isPending}
+                          onClick={() => removeWishlistMutation.mutate(selectedWishlistItem.id)}
+                        >
+                          {removeWishlistMutation.isPending ? 'Removendo…' : 'Confirmar remoção'}
+                        </button>
+                        <button
+                          type="button"
+                          className="console-button"
+                          onClick={() => setConfirmRemoveWishlist(false)}
+                        >
+                          Cancelar
+                        </button>
+                      </>
+                    )}
+                  </div>
+                  {sgdbWishOpen && (
+                    <div className="mt-5 border-t border-subtle-border pt-4">
+                      <div className="mb-3 flex gap-2">
+                        <input
+                          type="text"
+                          aria-label="Buscar jogo no SteamGridDB"
+                          value={sgdbWishQuery}
+                          onChange={(e) => setSgdbWishQuery(e.target.value)}
+                          placeholder="Editar nome para buscar…"
+                          className="flex-1 rounded-xl border border-subtle-border bg-canvas px-3 py-2 text-xs text-ink-primary"
+                        />
+                        <button
+                          type="button"
+                          className="console-button text-xs"
+                          disabled={sgdbWishLoading || !sgdbWishQuery.trim()}
+                          onClick={() => void loadWishlistSgdbArt(sgdbWishQuery)}
+                        >
+                          Buscar
+                        </button>
+                      </div>
+                      <p className="mb-3 text-xs font-semibold text-ink-secondary">
+                        Selecione uma arte do SteamGridDB:
+                      </p>
+                      {sgdbWishLoading ? (
+                        <p className="text-xs text-ink-secondary">Carregando artes…</p>
+                      ) : (
+                        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                          {sgdbWishAssets.map((asset) => (
+                            <button
+                              key={asset.id}
+                              type="button"
+                              onClick={() =>
+                                saveWishlistCustomArt(selectedWishlistItem.id, asset.url)
+                              }
+                              className="overflow-hidden rounded-xl border border-subtle-border bg-canvas transition hover:border-accent"
+                            >
+                              <img
+                                src={asset.thumb}
+                                alt=""
+                                className="aspect-video w-full object-cover"
+                              />
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </ConsoleModalControls>
+        )}
+        {apiSettingsOpen && (
+          <ConsoleModalControls onClose={() => setApiSettingsOpen(false)}>
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="APIs e credenciais de provedores"
+              className="fixed inset-0 z-[80] flex flex-col bg-canvas p-8 text-ink-primary"
+            >
+              <button
+                type="button"
+                className="console-button mb-4 self-end"
+                onClick={() => setApiSettingsOpen(false)}
+              >
+                Voltar <ControllerButton button="B" />
+              </button>
+              <div className="min-h-0 flex-1 overflow-y-auto p-2">
+                <DescriptionApiSettings />
+              </div>
+            </div>
+          </ConsoleModalControls>
+        )}
+        {retroToolsOpen && <ConsoleRetroDiscovery onClose={() => setRetroToolsOpen(false)} />}
+        {addRecompOpen && <ConsoleAddRecompModal onClose={() => setAddRecompOpen(false)} />}
+        {/* Crisp Panoramic Hero Backdrop in native ~16:6 ratio, fading smoothly to dark canvas below */}
+        {backdropState && (
+          <div className="pointer-events-none absolute inset-0 z-0 overflow-hidden bg-canvas">
+            <div className="relative aspect-[16/6] max-h-[66vh] min-h-[380px] w-full overflow-hidden">
+              <div className="h-full w-full opacity-95 transition-opacity duration-300">
+                {backdropState.kind === 'url' ? (
+                  <img
+                    src={backdropState.url}
+                    alt=""
+                    decoding="async"
+                    className="h-full w-full object-cover object-top"
+                  />
+                ) : (
+                  <GameArtwork
+                    gameId={backdropState.game.id}
+                    title={backdropState.game.canonical_title}
+                    providerId={backdropState.game.primary_provider_id}
+                    hasArtwork
+                    artworkPath={
+                      backdropState.game.banner_cache_path ?? backdropState.game.cover_cache_path
+                    }
+                    kind={backdropState.game.banner_cache_path ? 'banner' : 'cover'}
+                    fit="cover"
+                    isHovered
+                    adaptiveBackdrop
+                    className="object-top"
+                  />
+                )}
+              </div>
+              {/* Smooth downward fade into deep dark canvas (zero hard edge) */}
+              <div
+                className="absolute inset-0"
+                style={{
+                  background:
+                    'linear-gradient(to bottom, rgba(0,0,0,0.42) 0%, transparent 22%, rgba(0,0,0,0.32) 58%, rgba(0,0,0,0.82) 84%, var(--color-canvas) 100%)',
+                }}
+              />
+              {/* Left vignette for hero logo/title legibility */}
+              <div className="absolute inset-0 bg-gradient-to-r from-canvas/85 via-canvas/25 to-transparent" />
+            </div>
           </div>
-          <div className="absolute inset-0 bg-gradient-to-t from-[#06080D] via-[#06080D]/80 to-[#06080D]/50" />
-        </div>
-      )}
+        )}
 
-      {/* Top Console Navigation Bar (LB / RB) */}
-      <header className="relative z-10 flex flex-wrap items-center justify-between gap-3 border-b border-white/10 bg-[#090B10]/85 px-8 py-3.5 backdrop-blur-xl">
-        <div className="flex items-center gap-2">
-          <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-extrabold text-[#CFE0FF]">
-            LB
-          </span>
-          <nav className="flex flex-wrap items-center gap-1" aria-label="Seções do Modo Console">
-            {CONSOLE_TABS.map((tab) => {
-              const Icon = tab.icon;
-              const active = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => {
-                    setActiveTab(tab.id);
-                    setGridIdx(0);
-                    setExpandedFranchise(null);
-                  }}
-                  className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition ${
-                    active
-                      ? 'bg-[#4C82FF] text-white shadow-md shadow-[#4C82FF]/30'
-                      : 'text-[#94A0B8] hover:bg-white/5 hover:text-white'
-                  }`}
-                >
-                  <Icon className="h-3.5 w-3.5" />
-                  {tab.label}
-                </button>
-              );
-            })}
+        <header className="nexus-topbar relative z-10">
+          <b className="nexus-brand">N.o.e.L</b>
+          <nav aria-label="Seções do Modo Console">
+            {CONSOLE_TABS.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                aria-current={activeTab === tab.id ? 'page' : undefined}
+                onClick={() => selectTab(tab.id)}
+              >
+                {tab.label}
+              </button>
+            ))}
           </nav>
-          <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-extrabold text-[#CFE0FF]">
-            RB
-          </span>
-        </div>
-
-        <div className="flex items-center gap-2.5">
-          <button
-            type="button"
-            onClick={pickRandomInstalled}
-            className="inline-flex items-center gap-1.5 rounded-full border border-[#232B3D] bg-[#11151E]/90 px-3 py-1.5 text-xs font-semibold text-[#CFE0FF] hover:border-[#4C82FF]"
-          >
-            <Dices className="h-3.5 w-3.5 text-[#4C82FF]" />
-            Sortear (Start)
-          </button>
-
-          <span
-            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium ${
-              gamepadName
-                ? 'border-[#2FD187]/50 bg-[#10241A]/85 text-[#7BE9B5]'
-                : 'border-[#232B3D] bg-[#11151E]/85 text-[#94A0B8]'
-            }`}
-          >
-            <Gamepad2 className="h-3.5 w-3.5" />
-            {gamepadName ? 'Controle OK' : 'Teclado / Controle'}
-          </span>
-
-          <span className="rounded-full border border-[#232B3D] bg-[#11151E]/85 px-3 py-1.5 text-xs font-bold tabular-nums text-[#EEF2FA]">
+          <span className="ml-auto flex items-center gap-3">
+            <Gamepad2 aria-label={gamepadName ?? 'Teclado'} size={17} />
             {clockText}
           </span>
-
-          <button
-            type="button"
-            onClick={() => navigate('/')}
-            className="inline-flex items-center gap-1 rounded-full border border-[#232B3D] bg-[#11151E]/85 px-3 py-1.5 text-xs font-semibold text-[#CBD5E8] hover:border-[#4C82FF] hover:text-white"
-          >
-            <LogOut className="h-3.5 w-3.5" />
-            PC
-          </button>
-        </div>
-      </header>
-
-      {/* Main Content Area */}
-      <main className="relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden">
-        {/* ================= HOME TAB ================= */}
-        {activeTab === 'home' && (
-          <div className="flex min-h-0 flex-1 flex-col justify-between">
-            {/* Hero Spotlight */}
-            <div className="flex flex-1 flex-col justify-end px-10 pb-4">
-              {focusedHomeFranchise ? (
-                <div className="max-w-3xl">
-                  <span className="inline-flex items-center gap-1.5 rounded-md border border-[#4C82FF]/40 bg-[#4C82FF]/20 px-2.5 py-0.5 text-xs font-bold text-[#CFE0FF]">
-                    <Layers className="h-3.5 w-3.5" />
-                    Franquia · {focusedHomeFranchise.games_count} jogos
-                  </span>
-                  <h1
-                    className="mt-2 text-4xl font-extrabold text-white md:text-5xl"
-                    style={{ fontFamily: 'var(--font-display)' }}
-                  >
-                    {focusedHomeFranchise.name}
-                  </h1>
-                  {focusedHomeFranchise.sub_series.length > 0 && (
-                    <div className="mt-2.5 flex flex-wrap gap-2">
-                      {focusedHomeFranchise.sub_series.map((sub) => (
-                        <span
-                          key={sub.name}
-                          className="rounded-lg border border-white/15 bg-[#11151E]/85 px-3 py-1 text-xs font-semibold text-[#CBD5E8]"
-                        >
-                          {sub.name} · {sub.games.length}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                  <div className="mt-4">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setExpandedFranchise(focusedHomeFranchise);
-                        setExpandedSubIdx(0);
-                        setHomeRowIdx(0);
-                        setHomeColIdx(0);
-                      }}
-                      className="inline-flex items-center gap-2 rounded-xl bg-[#4C82FF] px-6 py-2.5 text-sm font-extrabold text-white shadow-lg"
-                    >
-                      <Layers className="h-4 w-4" />
-                      Abrir Saga em Ordem Cronológica (A)
-                    </button>
-                  </div>
-                </div>
-              ) : focusedHomeGame ? (
-                <div className="max-w-3xl">
-                  <div className="flex flex-wrap items-center gap-2 text-xs">
-                    <span className="rounded-md border border-[#4C82FF]/40 bg-[#4C82FF]/20 px-2.5 py-0.5 font-semibold text-[#CFE0FF]">
-                      {providerDisplayName(focusedHomeGame.primary_provider_id)}
-                    </span>
-                    {focusedHomeGame.release_year && (
-                      <span className="rounded-md border border-white/15 bg-[#11151E]/85 px-2.5 py-0.5 font-bold tabular-nums text-white">
-                        {focusedHomeGame.release_year}
-                      </span>
-                    )}
-                    {focusedHomeGame.is_installed && (
-                      <span className="inline-flex items-center gap-1 rounded-md border border-[#2FD187]/40 bg-[#10241A]/85 px-2.5 py-0.5 font-semibold text-[#7BE9B5]">
-                        <HardDrive className="h-3 w-3" />
-                        Instalado{' '}
-                        {focusedHomeGame.volume_root
-                          ? `(${focusedHomeGame.volume_root.replace(/\\+$/, '')})`
-                          : ''}
-                      </span>
-                    )}
-                    {focusedHomeGame.total_playtime_seconds > 0 && (
-                      <span className="inline-flex items-center gap-1 rounded-md border border-[#232B3D] bg-[#0D1017]/80 px-2.5 py-0.5 tabular-nums text-[#CBD5E8]">
-                        <Clock className="h-3 w-3 text-[#4C82FF]" />
-                        {formatPlaytime(focusedHomeGame.total_playtime_seconds)}
-                      </span>
-                    )}
-                  </div>
-                  <h1
-                    className="mt-2 text-4xl font-extrabold text-white md:text-5xl"
-                    style={{ fontFamily: 'var(--font-display)' }}
-                  >
-                    {focusedHomeGame.canonical_title}
-                  </h1>
-                  <div className="mt-4 flex flex-wrap items-center gap-3">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        focusedHomeGame.is_installed
-                          ? launchMutation.mutate(focusedHomeGame.id)
-                          : setDetailGameId(focusedHomeGame.id)
-                      }
-                      className="inline-flex items-center gap-2 rounded-xl bg-[#2FD187] px-6 py-2.5 text-sm font-extrabold text-[#07130D] shadow-lg"
-                    >
-                      <Play className="h-4 w-4 fill-current" />
-                      {focusedHomeGame.is_installed ? 'JOGAR AGORA (A)' : 'ABRIR JOGO (A)'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setDetailGameId(focusedHomeGame.id)}
-                      className="inline-flex items-center gap-2 rounded-xl border border-white/20 bg-[#11151E]/85 px-5 py-2.5 text-sm font-semibold text-white"
-                    >
-                      <Info className="h-4 w-4" />
-                      Detalhes (Y)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        toggleFavMutation.mutate({
-                          id: focusedHomeGame.id,
-                          next: !focusedHomeGame.is_favorite,
-                        })
-                      }
-                      className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-[#11151E]/85 px-4 py-2.5 text-sm font-semibold text-[#CBD5E8]"
-                    >
-                      <Heart
-                        className={`h-4 w-4 ${focusedHomeGame.is_favorite ? 'fill-[#F05D6C] text-[#F05D6C]' : ''}`}
-                      />
-                      Favorito (X)
-                    </button>
-                  </div>
-                </div>
-              ) : null}
-            </div>
-
-            {/* Bottom Carousel Area with Clear UP / DOWN Vertical Indicators & Slide Animation */}
-            <div className="border-t border-white/10 bg-[#090B10]/90 px-10 pb-3 pt-2.5 backdrop-blur-xl">
-              {/* Top Vertical Indicator (▲ Acima) */}
-              <div className="flex min-h-6 items-center justify-between">
-                {prevHomeRow ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setHomeRowDir('up');
-                      setHomeRowIdx(safeHomeRowIdx - 1);
-                      setHomeColIdx(0);
-                    }}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-3 py-0.5 text-[11px] font-semibold text-[#94A0B8] transition hover:border-[#4C82FF] hover:text-white"
-                  >
-                    <ChevronUp className="h-3.5 w-3.5 text-[#4C82FF]" />
-                    Acima (↑): {prevHomeRow.label}
-                  </button>
-                ) : (
-                  <span />
-                )}
-                <span className="text-[11px] tabular-nums text-[#6E7C99]">
-                  {expandedFranchise
-                    ? `${safeHomeColIdx + 1} / ${activeHomeLen}`
-                    : `Fileira ${safeHomeRowIdx + 1} de ${homeRows.length} · Item ${safeHomeColIdx + 1} / ${activeHomeLen}`}
-                </span>
-              </div>
-
-              {/* Active Row Header */}
-              <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
-                {expandedFranchise ? (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setExpandedFranchise(null);
-                        setHomeRowIdx(0);
-                        setHomeColIdx(0);
-                      }}
-                      className="rounded-lg border border-[#232B3D] bg-[#11151E] px-3 py-1 text-xs font-bold text-[#CBD5E8]"
-                    >
-                      ← Voltar às Franquias (B)
-                    </button>
-                    <span className="text-sm font-extrabold text-white">
-                      {expandedFranchise.name}
-                    </span>
-                    {expandedFranchise.sub_series.length >= 2 && (
-                      <TriggerBar
-                        items={[
-                          { id: 'all', label: 'Todos' },
-                          ...expandedFranchise.sub_series.map((s) => ({
-                            id: s.name,
-                            label: `${s.name} (${s.games.length})`,
-                          })),
-                        ]}
-                        activeIdx={expandedSubIdx}
-                        onSelect={(idx) => {
-                          setExpandedSubIdx(idx);
-                          setHomeColIdx(0);
-                        }}
-                      />
-                    )}
-                  </div>
-                ) : (
-                  <div className="flex items-center gap-2">
-                    <span className="h-2.5 w-2.5 rounded-full bg-[#4C82FF]" />
-                    <h2
-                      className="text-base font-extrabold text-white"
-                      style={{ fontFamily: 'var(--font-display)' }}
-                    >
-                      {activeHomeRow?.label}
-                    </h2>
-                  </div>
-                )}
-              </div>
-
-              {/* Animated Active Carousel */}
-              {activeHomeRow && (
-                <div
-                  key={activeHomeRow.id}
-                  className={`-mx-2 flex gap-5 overflow-x-auto px-2 pb-3 pt-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${
-                    homeRowDir === 'down' ? 'animate-console-row-down' : 'animate-console-row-up'
-                  }`}
+        </header>
+        {sectionsOpen && (
+          <ConsoleModalControls onClose={() => setSectionsOpen(false)}>
+            <section
+              role="dialog"
+              aria-modal="true"
+              aria-label="Seções do NEXUS"
+              className="nexus-sections"
+            >
+              <h2>Seções do NEXUS</h2>
+              {CONSOLE_TABS.map((t) => (
+                <button
+                  type="button"
+                  key={t.id}
+                  onClick={() => {
+                    selectTab(t.id);
+                    setSectionsOpen(false);
+                  }}
                 >
-                  {activeHomeRow.kind === 'franchises'
-                    ? activeHomeRow.shelves.map((shelf, idx) => {
-                        const focused = idx === safeHomeColIdx;
-                        return (
-                          <ConsoleFranchiseMosaicCard
-                            key={shelf.id}
-                            shelf={shelf}
-                            focused={focused}
-                            buttonRef={(el) => {
-                              itemRefs.current[`home:${safeHomeRowIdx}:${idx}`] = el;
-                            }}
-                            onSelect={() => {
-                              if (focused) {
-                                setExpandedFranchise(shelf);
-                                setExpandedSubIdx(0);
-                                setHomeRowIdx(0);
-                                setHomeColIdx(0);
-                              } else {
-                                setHomeColIdx(idx);
-                              }
-                            }}
-                          />
-                        );
-                      })
-                    : activeHomeRow.games.map((game, idx) => {
-                        const focused = idx === safeHomeColIdx;
-                        return (
-                          <ConsoleGamePosterCard
-                            key={game.id}
-                            game={game}
-                            focused={focused}
-                            compact
-                            buttonRef={(el) => {
-                              itemRefs.current[`home:${safeHomeRowIdx}:${idx}`] = el;
-                            }}
-                            onSelect={() => {
-                              if (focused) {
-                                if (game.is_installed) launchMutation.mutate(game.id);
-                                else setDetailGameId(game.id);
-                              } else {
-                                setHomeColIdx(idx);
-                              }
-                            }}
-                          />
-                        );
-                      })}
-                </div>
-              )}
-
-              {/* Bottom Vertical Indicator (▼ Abaixo) */}
-              <div className="flex min-h-6 items-center justify-center">
-                {nextHomeRow && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setHomeRowDir('down');
-                      setHomeRowIdx(safeHomeRowIdx + 1);
-                      setHomeColIdx(0);
-                    }}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-[#4C82FF]/35 bg-[#4C82FF]/10 px-4 py-0.5 text-[11px] font-bold text-[#CFE0FF] transition hover:bg-[#4C82FF]/20"
-                  >
-                    <ChevronDown className="h-3.5 w-3.5 animate-bounce text-[#4C82FF]" />
-                    Abaixo (↓): {nextHomeRow.label}
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* ================= LIBRARY TAB (LT / RT filters + PC-grade Full-Bleed Poster Grid) ================= */}
-        {activeTab === 'library' && (
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-10 py-5">
-            <div className="flex flex-wrap items-center justify-between gap-3 pb-3">
-              <TriggerBar
-                items={LIBRARY_FILTERS}
-                activeIdx={libFilterIdx}
-                onSelect={(idx) => {
-                  setLibFilterIdx(idx);
-                  setGridIdx(0);
-                }}
-              />
-              <span className="text-xs font-semibold tabular-nums text-[#94A0B8]">
-                {libraryGames.length} jogos · <strong className="text-white">A</strong> Jogar ·{' '}
-                <strong className="text-white">Y</strong> Detalhes ·{' '}
-                <strong className="text-white">X</strong> Favoritar
-              </span>
-            </div>
-
-            <div className="-mx-2 grid flex-1 auto-rows-max content-start grid-cols-2 gap-5 overflow-y-auto px-2 pb-10 pt-3 sm:grid-cols-3 md:grid-cols-5">
-              {libraryGames.map((game, idx) => {
-                const focused = idx === safeGridIdx;
-                return (
-                  <ConsoleGamePosterCard
-                    key={game.id}
-                    game={game}
-                    focused={focused}
-                    buttonRef={(el) => {
-                      itemRefs.current[`library:${idx}`] = el;
-                    }}
-                    onSelect={() => {
-                      if (focused) {
-                        if (game.is_installed) launchMutation.mutate(game.id);
-                        else setDetailGameId(game.id);
-                      } else {
-                        setGridIdx(idx);
-                      }
-                    }}
-                  />
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {/* ================= ACHIEVEMENTS TAB (LT / RT filters) ================= */}
-        {activeTab === 'achievements' && (
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-10 py-5">
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-              <TriggerBar
-                items={ACH_FILTERS}
-                activeIdx={achFilterIdx}
-                onSelect={(idx) => {
-                  setAchFilterIdx(idx);
-                  setGridIdx(0);
-                }}
-              />
-              {achOverviewQuery.data && (
-                <div className="flex items-center gap-4 text-xs">
-                  <span className="font-bold tabular-nums text-[#F5B749]">
-                    {achOverviewQuery.data.unlocked_achievements.toLocaleString('pt-BR')}{' '}
-                    desbloqueadas
-                  </span>
-                  <span className="font-bold tabular-nums text-[#2FD187]">
-                    {achOverviewQuery.data.perfect_games_count} platinados 100%
-                  </span>
-                  <span className="tabular-nums text-[#94A0B8]">
-                    {achOverviewQuery.data.games_with_achievements} jogos
-                  </span>
-                </div>
-              )}
-            </div>
-
-            <div className="-mx-2 grid flex-1 auto-rows-max content-start grid-cols-2 gap-5 overflow-y-auto px-2 pb-10 pt-3 sm:grid-cols-3 md:grid-cols-5">
-              {achGames.map((g, idx) => {
-                const focused = idx === safeGridIdx;
-                const pct =
-                  g.total_count > 0 ? Math.round((g.unlocked_count / g.total_count) * 100) : 0;
-                return (
-                  <button
-                    key={g.game_id}
-                    ref={(el) => {
-                      itemRefs.current[`achievements:${idx}`] = el;
-                    }}
-                    type="button"
-                    onClick={() => setDetailGameId(g.game_id)}
-                    className={`flex flex-col justify-between overflow-hidden rounded-2xl border p-4 text-left transition-all duration-200 ${
-                      focused
-                        ? '-translate-y-1.5 scale-[1.04] border-[#F5B749] bg-gradient-to-b from-[#231D12] to-[#13151E] ring-2 ring-[#F5B749]/85 shadow-[0_12px_36px_rgba(245,183,73,0.3)] z-10'
-                        : 'border-[#232B3D] bg-[#11151E] opacity-85 hover:opacity-100'
-                    }`}
-                  >
-                    <div>
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-[#F5B749]/35 bg-[#F5B749]/15 text-[#F5B749]">
-                          <Trophy className="h-4 w-4" />
-                        </span>
-                        <span
-                          className={`rounded-md px-2 py-0.5 text-xs font-extrabold tabular-nums ${
-                            pct >= 100
-                              ? 'bg-[#2FD187]/20 text-[#2FD187]'
-                              : 'bg-[#F5B749]/15 text-[#FDE68A]'
-                          }`}
-                        >
-                          {pct}%
-                        </span>
-                      </div>
-                      <p className="mt-3 line-clamp-2 text-xs font-bold leading-snug text-white">
-                        {g.canonical_title}
-                      </p>
-                      <p className="mt-1 text-[11px] font-semibold tabular-nums text-[#94A0B8]">
-                        {g.unlocked_count} de {g.total_count} conquistas
-                      </p>
-                    </div>
-                    <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-[#1C2436]">
-                      <div
-                        className={`h-full rounded-full ${
-                          pct >= 100
-                            ? 'bg-[#2FD187]'
-                            : 'bg-gradient-to-r from-[#F5B749] to-[#FDE68A]'
-                        }`}
-                        style={{ width: `${pct}%` }}
-                      />
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {/* ================= STATISTICS & REPLAY TAB (4 Complete Sub-Views via LT / RT) ================= */}
-        {activeTab === 'statistics' && statsQuery.data && (
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-10 py-5">
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-              <TriggerBar
-                items={STATS_SUBTABS}
-                activeIdx={statsSubIdx}
-                onSelect={(idx) => {
-                  setStatsSubIdx(idx);
-                  setGridIdx(0);
-                }}
-              />
-            </div>
-
-            {statsSubTab === 'overview' && (
-              <div className="flex-1 space-y-5 overflow-y-auto pb-8">
-                {/* 4 Big KPIs */}
-                <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
-                  <div className="rounded-2xl border border-[#232B3D] bg-[#11151E] p-5">
-                    <Clock className="h-5 w-5 text-[#4C82FF]" />
-                    <p className="mt-3 text-2xl font-extrabold tabular-nums text-white">
-                      {formatPlaytime(statsQuery.data.total_playtime_seconds)}
-                    </p>
-                    <p className="mt-0.5 text-xs text-[#94A0B8]">
-                      Tempo total ({statsQuery.data.total_sessions_count} sessões)
-                    </p>
-                  </div>
-                  <div className="rounded-2xl border border-[#2FD187]/35 bg-[#0E1C16] p-5">
-                    <Flame className="h-5 w-5 text-[#2FD187]" />
-                    <p className="mt-3 text-2xl font-extrabold tabular-nums text-[#7BE9B5]">
-                      {formatPlaytime(statsQuery.data.weekly_total_seconds ?? 0)}
-                    </p>
-                    <p className="mt-0.5 text-xs text-[#94A0B8]">
-                      Últimos 7 dias ({statsQuery.data.weekly_sessions_count ?? 0} sessões)
-                    </p>
-                  </div>
-                  <div className="rounded-2xl border border-[#232B3D] bg-[#11151E] p-5">
-                    <Gamepad2 className="h-5 w-5 text-[#4C82FF]" />
-                    <p className="mt-3 text-2xl font-extrabold tabular-nums text-white">
-                      {statsQuery.data.total_owned_games.toLocaleString('pt-BR')}
-                    </p>
-                    <p className="mt-0.5 text-xs text-[#94A0B8]">
-                      Jogos ({statsQuery.data.installed_games} instalados ·{' '}
-                      {statsQuery.data.played_games_count} jogados)
-                    </p>
-                  </div>
-                  <div className="rounded-2xl border border-[#F5B749]/35 bg-[#1B1710] p-5">
-                    <Trophy className="h-5 w-5 text-[#F5B749]" />
-                    <p className="mt-3 text-2xl font-extrabold tabular-nums text-[#FDE68A]">
-                      {statsQuery.data.unlocked_achievements.toLocaleString('pt-BR')}
-                    </p>
-                    <p className="mt-0.5 text-xs text-[#94A0B8]">
-                      Conquistas ({statsQuery.data.perfect_games_count} jogos 100%)
-                    </p>
-                  </div>
-                </div>
-
-                {/* Weekly Top Games + Backlog Breakdown */}
-                <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-                  <div className="rounded-2xl border border-[#232B3D] bg-[#11151E] p-5">
-                    <h3 className="flex items-center gap-2 text-sm font-bold text-white">
-                      <Flame className="h-4 w-4 text-[#2FD187]" />
-                      Mais jogados da semana (Últimos 7 dias)
-                    </h3>
-                    {(statsQuery.data.weekly_top_games ?? []).length === 0 ? (
-                      <p className="mt-4 text-xs text-[#94A0B8]">
-                        Nenhuma sessão registrada nos últimos 7 dias.
-                      </p>
-                    ) : (
-                      <div className="mt-4 space-y-2.5">
-                        {(statsQuery.data.weekly_top_games ?? []).slice(0, 5).map((g, idx) => (
-                          <div
-                            key={g.game_id}
-                            className="flex items-center justify-between rounded-xl border border-[#232B3D] bg-[#0D1017] px-4 py-2.5"
-                          >
-                            <span className="truncate text-xs font-bold text-white">
-                              <span className="mr-2 text-[#2FD187]">#{idx + 1}</span>
-                              {g.canonical_title}
-                            </span>
-                            <span className="shrink-0 text-xs font-extrabold tabular-nums text-[#CFE0FF]">
-                              {formatPlaytime(g.weekly_playtime_seconds)}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="rounded-2xl border border-[#232B3D] bg-[#11151E] p-5">
-                    <h3 className="flex items-center gap-2 text-sm font-bold text-white">
-                      <Award className="h-4 w-4 text-[#4C82FF]" />
-                      Distribuição do Backlog
-                    </h3>
-                    <div className="mt-4 grid grid-cols-2 gap-3">
-                      {statsQuery.data.backlog_breakdown.map((b) => {
-                        const meta = BACKLOG_DISPLAY[b.status] ?? {
-                          label: b.status,
-                          color: '#94A0B8',
-                        };
-                        return (
-                          <div
-                            key={b.status}
-                            className="flex items-center justify-between rounded-xl border border-[#232B3D] bg-[#0D1017] px-4 py-3"
-                          >
-                            <span className="flex items-center gap-2 text-xs font-semibold text-[#CBD5E8]">
-                              <span
-                                className="h-2.5 w-2.5 rounded-full"
-                                style={{ backgroundColor: meta.color }}
-                              />
-                              {meta.label}
-                            </span>
-                            <span className="text-sm font-extrabold tabular-nums text-white">
-                              {b.count}
-                            </span>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {statsSubTab === 'hall' && (
-              <div className="-mx-2 grid flex-1 auto-rows-max content-start grid-cols-2 gap-5 overflow-y-auto px-2 pb-10 pt-3 sm:grid-cols-3 md:grid-cols-5">
-                {hallGames.map((g, idx) => {
-                  const focused = idx === safeGridIdx;
-                  const syntheticCard: GameCardSummary = {
-                    id: g.game_id,
-                    canonical_title: g.canonical_title,
-                    sort_title: g.canonical_title.toLowerCase(),
-                    game_kind: 'launcher_dependent',
-                    backlog_status: 'playing',
-                    is_favorite: false,
-                    is_pinned: false,
-                    is_hidden: false,
-                    primary_provider_id: g.primary_provider_id,
-                    provider_ids: g.primary_provider_id ? [g.primary_provider_id] : [],
-                    is_installed: false,
-                    install_state: 'uninstalled',
-                    size_bytes: null,
-                    volume_root: null,
-                    cover_cache_path: g.cover_cache_path,
-                    banner_cache_path: null,
-                    logo_cache_path: null,
-                    icon_cache_path: null,
-                    total_playtime_seconds: g.total_playtime_seconds,
-                    last_played_at: null,
-                  };
-                  return (
-                    <ConsoleGamePosterCard
-                      key={g.game_id}
-                      game={syntheticCard}
-                      focused={focused}
-                      rankBadge={idx + 1}
-                      accentColor={idx < 3 ? 'gold' : 'blue'}
-                      buttonRef={(el) => {
-                        itemRefs.current[`statistics:${idx}`] = el;
-                      }}
-                      onSelect={() => setDetailGameId(g.game_id)}
-                    />
-                  );
-                })}
-              </div>
-            )}
-
-            {statsSubTab === 'platforms' && (
-              <div className="grid flex-1 grid-cols-1 gap-5 overflow-y-auto pb-8 lg:grid-cols-2">
-                <div className="rounded-2xl border border-[#232B3D] bg-[#11151E] p-5">
-                  <h3 className="text-sm font-bold text-white">Horas e Jogos por Plataforma</h3>
-                  <div className="mt-4 space-y-3">
-                    {statsQuery.data.platform_breakdown.slice(0, 8).map((p) => {
-                      const maxSec = Math.max(
-                        1,
-                        ...statsQuery.data.platform_breakdown.map((x) => x.playtime_seconds),
-                      );
-                      const pct = Math.max(6, Math.round((p.playtime_seconds / maxSec) * 100));
-                      return (
-                        <div key={p.provider_id}>
-                          <div className="flex items-center justify-between text-xs">
-                            <span className="font-bold text-white">
-                              {providerDisplayName(p.provider_id)}
-                            </span>
-                            <span className="tabular-nums text-[#94A0B8]">
-                              {formatPlaytime(p.playtime_seconds)} · {p.games_count} jogos
-                            </span>
-                          </div>
-                          <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-[#1C2436]">
-                            <div
-                              className="h-full rounded-full"
-                              style={{
-                                width: `${pct}%`,
-                                backgroundColor: PROVIDER_BAR_COLORS[p.provider_id] ?? '#4C82FF',
-                              }}
-                            />
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div className="rounded-2xl border border-[#232B3D] bg-[#11151E] p-5">
-                  <h3 className="text-sm font-bold text-white">Sessões Recentes</h3>
-                  {statsQuery.data.recent_sessions.length === 0 ? (
-                    <p className="mt-4 text-xs text-[#94A0B8]">
-                      Nenhuma sessão recente registrada ainda.
-                    </p>
-                  ) : (
-                    <div className="mt-4 space-y-2.5">
-                      {statsQuery.data.recent_sessions.slice(0, 8).map((s) => (
-                        <div
-                          key={s.id}
-                          className="flex items-center justify-between gap-3 rounded-xl border border-[#232B3D] bg-[#0D1017] px-4 py-2.5"
-                        >
-                          <div className="min-w-0">
-                            <p className="truncate text-xs font-bold text-white">{s.game_title}</p>
-                            <p className="text-[10px] text-[#94A0B8]">
-                              {formatDateTimePtBr(s.started_at)}
-                            </p>
-                          </div>
-                          <span className="shrink-0 text-xs font-bold tabular-nums text-[#7AA2FF]">
-                            {formatPlaytime(s.duration_seconds)}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {statsSubTab === 'replay' && (
-              <div className="mx-auto my-auto w-full max-w-3xl rounded-3xl border border-[#4C82FF]/50 bg-gradient-to-br from-[#141E35] via-[#0E1320] to-[#0B1714] p-8 shadow-2xl">
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-[#4C82FF]/20 px-3 py-1 text-xs font-bold text-[#CFE0FF]">
-                  <Sparkles className="h-3.5 w-3.5" />
-                  NEXUS Replay {new Date().getFullYear()}
-                </span>
-                <h2
-                  className="mt-3 text-3xl font-extrabold text-white"
-                  style={{ fontFamily: 'var(--font-display)' }}
-                >
-                  {statsQuery.data.perfect_games_count >= 15
-                    ? 'Caçador de Platinas'
-                    : 'Colecionador Multiplataforma'}
-                </h2>
-                <p className="mt-1 text-sm text-[#CBD5E8]">
-                  {formatPlaytime(statsQuery.data.total_playtime_seconds)} jogadas em{' '}
-                  {statsQuery.data.platform_breakdown.length} ecossistemas com{' '}
-                  {statsQuery.data.unlocked_achievements.toLocaleString('pt-BR')} conquistas
-                  desbloqueadas.
-                </p>
-                {hallGames[0] && (
-                  <div className="mt-6 flex items-center justify-between rounded-2xl border border-white/10 bg-black/35 px-5 py-4">
-                    <div>
-                      <p className="text-[11px] font-bold uppercase text-[#F5B749]">Seu Jogo #1</p>
-                      <p className="text-lg font-extrabold text-white">
-                        {hallGames[0].canonical_title}
-                      </p>
-                    </div>
-                    <span className="text-xl font-extrabold tabular-nums text-[#CFE0FF]">
-                      {formatPlaytime(hallGames[0].total_playtime_seconds)}
-                    </span>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* ================= STORAGE TAB (Steam Segmented Space Bar + LT/RT Disks) ================= */}
-        {activeTab === 'storage' && storageQuery.data && (
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-10 py-5">
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-              <TriggerBar
-                items={storageFilterItems}
-                activeIdx={safeStorageVolIdx}
-                onSelect={(idx) => {
-                  setStorageVolIdx(idx);
-                  setGridIdx(0);
-                }}
-              />
-              <span className="text-xs font-bold tabular-nums text-[#CFE0FF]">
-                Total em jogos: {formatBytes(storageQuery.data.total_size_bytes)} (
-                {storageQuery.data.total_installed_games} instalados)
-              </span>
-            </div>
-
-            {/* Segmented Steam-Style Bar per Volume */}
-            <div className="mb-5 grid grid-cols-1 gap-4 md:grid-cols-3">
-              {visibleVolumes.map((vol) => {
-                const byProv = new Map<string, number>();
-                for (const g of vol.games) {
-                  byProv.set(g.provider_id, (byProv.get(g.provider_id) ?? 0) + (g.size_bytes ?? 0));
-                }
-                const segments = Array.from(byProv.entries())
-                  .filter(([, bytes]) => bytes > 0)
-                  .sort((a, b) => b[1] - a[1]);
-                const totalBytes = Math.max(1, vol.total_size_bytes);
-
-                return (
-                  <div
-                    key={vol.volume_root}
-                    className="rounded-2xl border border-[#232B3D] bg-[#11151E] p-4"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="flex items-center gap-2 text-sm font-extrabold text-white">
-                        <HardDrive className="h-4 w-4 text-[#4C82FF]" />
-                        Unidade {vol.volume_root.replace(/\\+$/, '')}
-                      </span>
-                      <span className="text-sm font-extrabold tabular-nums text-[#4C82FF]">
-                        {formatBytes(vol.total_size_bytes)}
-                      </span>
-                    </div>
-                    <p className="mt-0.5 text-xs text-[#94A0B8]">
-                      {vol.installed_count} jogos instalados
-                    </p>
-
-                    {/* Segmented Color Bar */}
-                    <div className="mt-3 flex h-3 w-full overflow-hidden rounded-full bg-[#1C2436]">
-                      {segments.map(([prov, bytes]) => (
-                        <div
-                          key={prov}
-                          title={`${providerDisplayName(prov)}: ${formatBytes(bytes)}`}
-                          style={{
-                            width: `${Math.max(3, (bytes / totalBytes) * 100)}%`,
-                            backgroundColor: PROVIDER_BAR_COLORS[prov] ?? '#64748B',
-                          }}
-                        />
-                      ))}
-                    </div>
-
-                    {/* Legend */}
-                    <div className="mt-2.5 flex flex-wrap gap-2">
-                      {segments.slice(0, 4).map(([prov, bytes]) => (
-                        <span
-                          key={prov}
-                          className="inline-flex items-center gap-1 text-[10px] text-[#CBD5E8]"
-                        >
-                          <span
-                            className="h-2 w-2 rounded-full"
-                            style={{ backgroundColor: PROVIDER_BAR_COLORS[prov] ?? '#64748B' }}
-                          />
-                          {providerDisplayName(prov)} ({formatBytes(bytes)})
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* Focusable Games by Size */}
-            <div className="flex-1 space-y-2.5 overflow-y-auto pb-8">
-              {storageGames.map((g, idx) => {
-                const focused = idx === safeGridIdx;
-                const maxGameBytes = Math.max(1, storageGames[0]?.size_bytes ?? 1);
-                const pct = Math.max(4, Math.round(((g.size_bytes ?? 0) / maxGameBytes) * 100));
-                return (
-                  <button
-                    key={`${g.game_id}-${g.install_path}`}
-                    ref={(el) => {
-                      itemRefs.current[`storage:${idx}`] = el;
-                    }}
-                    type="button"
-                    onClick={() => setDetailGameId(g.game_id)}
-                    className={`block w-full rounded-2xl border px-5 py-3.5 text-left transition-all ${
-                      focused
-                        ? 'scale-[1.01] border-[#4C82FF] bg-[#181E2B] ring-2 ring-[#4C82FF] shadow-xl'
-                        : 'border-[#232B3D] bg-[#11151E]'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-4">
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-bold text-white">{g.canonical_title}</p>
-                        <p className="mt-0.5 truncate text-xs text-[#94A0B8]">
-                          {providerDisplayName(g.provider_id)} · {g.install_path}
-                        </p>
-                      </div>
-                      <span className="shrink-0 text-sm font-extrabold tabular-nums text-[#2FD187]">
-                        {g.size_bytes ? formatBytes(g.size_bytes) : '—'}
-                      </span>
-                    </div>
-                    <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[#1C2436]">
-                      <div
-                        className="h-full rounded-full"
-                        style={{
-                          width: `${pct}%`,
-                          backgroundColor: PROVIDER_BAR_COLORS[g.provider_id] ?? '#4C82FF',
-                        }}
-                      />
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {/* ================= WISHLIST TAB ================= */}
-        {activeTab === 'wishlist' && (
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-10 py-5">
-            <h2 className="mb-4 text-base font-bold text-white">
-              Wishlist Local ({wishlistItems.length} itens)
-            </h2>
-            {wishlistItems.length === 0 ? (
-              <p className="text-sm text-[#94A0B8]">
-                Sua Wishlist está vazia. Adicione jogos na aba Wishlist do modo desktop.
-              </p>
-            ) : (
-              <div className="flex-1 space-y-2.5 overflow-y-auto pb-8">
-                {wishlistItems.map((item, idx) => {
-                  const focused = idx === safeGridIdx;
-                  return (
-                    <div
-                      key={item.id}
-                      ref={(el) => {
-                        itemRefs.current[`wishlist:${idx}`] = el;
-                      }}
-                      className={`flex items-center justify-between rounded-2xl border px-5 py-4 transition ${
-                        focused
-                          ? 'border-[#4C82FF] bg-[#181E2B] ring-2 ring-[#4C82FF]'
-                          : 'border-[#232B3D] bg-[#11151E]'
-                      }`}
-                    >
-                      <div>
-                        <p className="text-sm font-bold text-white">{item.title}</p>
-                        <p className="text-xs text-[#94A0B8]">
-                          {item.store_name ?? 'Qualquer loja'}
-                          {item.target_price ? ` · Meta: ${item.target_price}` : ''}
-                          {item.notes ? ` · ${item.notes}` : ''}
-                        </p>
-                      </div>
-                      <span className="rounded-lg border border-[#232B3D] bg-[#0D1017] px-3 py-1 text-xs font-bold text-[#CFE0FF]">
-                        Prioridade {item.priority}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* ================= RETRO (EMULATORS & RECOMPS — TV-Grade Full Posters + LT/RT) ================= */}
-        {activeTab === 'retro' && (
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-10 py-5">
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-              <TriggerBar
-                items={RETRO_FILTERS}
-                activeIdx={retroFilterIdx}
-                onSelect={(idx) => {
-                  setRetroFilterIdx(idx);
-                  setGridIdx(0);
-                }}
-              />
-              {focusedRetroGame && (
-                <div className="flex items-center gap-3 rounded-xl border border-[#2FD187]/35 bg-[#10241A]/85 px-4 py-1.5 text-xs">
-                  <span className="font-extrabold text-white">
-                    {focusedRetroGame.canonical_title}
-                  </span>
-                  <span className="text-[#7BE9B5]">
-                    {focusedRetroGame.system_name ??
-                      providerDisplayName(focusedRetroGame.primary_provider_id)}
-                  </span>
-                  <span className="rounded bg-[#2FD187] px-2 py-0.5 text-[10px] font-extrabold text-[#07130D]">
-                    A · Jogar
-                  </span>
-                </div>
-              )}
-            </div>
-
-            <div className="-mx-2 grid flex-1 auto-rows-max content-start grid-cols-2 gap-5 overflow-y-auto px-2 pb-10 pt-3 sm:grid-cols-3 md:grid-cols-5">
-              {retroGames.map((game, idx) => {
-                const focused = idx === safeGridIdx;
-                return (
-                  <ConsoleGamePosterCard
-                    key={game.id}
-                    game={game}
-                    focused={focused}
-                    accentColor="emerald"
-                    buttonRef={(el) => {
-                      itemRefs.current[`retro:${idx}`] = el;
-                    }}
-                    onSelect={() => {
-                      if (focused) launchMutation.mutate(game.id);
-                      else setGridIdx(idx);
-                    }}
-                  />
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {/* ================= SETTINGS TAB (Sleek 2-Column SteamOS / PS5 Redesign) ================= */}
-        {activeTab === 'settings' && (
-          <div className="grid min-h-0 flex-1 grid-cols-1 gap-8 overflow-hidden px-10 py-7 lg:grid-cols-12">
-            {/* Left: Focusable Settings List */}
-            <div className="flex flex-col space-y-3 overflow-y-auto pb-8 pr-2 lg:col-span-7">
-              <h2
-                className="mb-1 text-xl font-extrabold text-white"
-                style={{ fontFamily: 'var(--font-display)' }}
-              >
-                Configurações do Console
-              </h2>
-              {settingsActions.map((act, idx) => {
-                const Icon = act.icon;
-                const focused = idx === settingsIdx;
-                return (
-                  <button
-                    key={act.id}
-                    ref={(el) => {
-                      itemRefs.current[`settings:${idx}`] = el;
-                    }}
-                    type="button"
-                    onClick={() => {
-                      setSettingsIdx(idx);
-                      act.run();
-                    }}
-                    className={`flex w-full items-center justify-between gap-4 rounded-2xl border px-5 py-4 text-left transition-all duration-150 ${
-                      focused
-                        ? 'translate-x-1 border-[#4C82FF] bg-gradient-to-r from-[#19243D] to-[#131927] ring-2 ring-[#4C82FF]/80 shadow-xl'
-                        : 'border-[#232B3D] bg-[#11151E]/90 opacity-85 hover:opacity-100'
-                    }`}
-                  >
-                    <div className="flex items-center gap-4">
-                      <span
-                        className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border ${
-                          focused
-                            ? 'border-[#4C82FF]/60 bg-[#4C82FF]/20 text-[#CFE0FF]'
-                            : 'border-[#232B3D] bg-[#0D1017] text-[#94A0B8]'
-                        }`}
-                      >
-                        <Icon className="h-5 w-5" />
-                      </span>
-                      <div>
-                        <p className="text-sm font-bold text-white">{act.title}</p>
-                        <p className="mt-0.5 text-xs text-[#94A0B8]">{act.subtitle}</p>
-                      </div>
-                    </div>
-
-                    {act.toggle !== null ? (
-                      <span
-                        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
-                          act.toggle ? 'bg-[#2FD187]' : 'bg-[#2B354C]'
-                        }`}
-                      >
-                        <span
-                          className={`inline-block h-4 w-4 rounded-full bg-[#090B10] transition-transform ${
-                            act.toggle ? 'translate-x-6' : 'translate-x-1'
-                          }`}
-                        />
-                      </span>
-                    ) : (
-                      <span className="shrink-0 rounded-lg border border-[#4C82FF]/40 bg-[#4C82FF]/15 px-3 py-1 text-xs font-bold text-[#CFE0FF]">
-                        {act.badge}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Right: Live Visual Preview Panel */}
-            <div className="hidden flex-col justify-between rounded-3xl border border-white/10 bg-gradient-to-b from-[#131927] to-[#0B0F17] p-7 lg:col-span-5 lg:flex">
-              <div>
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-[#4C82FF]/40 bg-[#4C82FF]/15 px-3 py-1 text-[11px] font-bold text-[#CFE0FF]">
-                  Pré-visualização
-                </span>
-                <h3
-                  className="mt-4 text-2xl font-extrabold text-white"
-                  style={{ fontFamily: 'var(--font-display)' }}
-                >
-                  {focusedSetting.title}
-                </h3>
-                <p className="mt-2 text-sm leading-relaxed text-[#94A0B8]">
-                  {focusedSetting.subtitle}
-                </p>
-
-                {focusedSetting.id === 'theme' && (
-                  <div className="mt-6 space-y-2.5">
-                    {THEME_PALETTES.map((t) => {
-                      const active = t.id === themePalette;
-                      return (
-                        <div
-                          key={t.id}
-                          className={`flex items-center justify-between rounded-xl border px-4 py-2.5 ${
-                            active
-                              ? 'border-[#4C82FF] bg-[#1B263F]'
-                              : 'border-[#232B3D] bg-[#0D1017]/80 opacity-70'
-                          }`}
-                        >
-                          <div className="flex items-center gap-3">
-                            <div className="flex items-center gap-1">
-                              <span
-                                className="h-4 w-4 rounded-full border border-white/20"
-                                style={{ backgroundColor: t.canvas }}
-                              />
-                              <span
-                                className="h-4 w-4 rounded-full border border-white/20"
-                                style={{ backgroundColor: t.surface }}
-                              />
-                              <span
-                                className="h-4 w-4 rounded-full border border-white/25"
-                                style={{ backgroundColor: t.accent }}
-                              />
-                            </div>
-                            <span className="text-xs font-bold text-white">{t.name}</span>
-                          </div>
-                          {active && <CheckCircle2 className="h-4 w-4 text-[#2FD187]" />}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-
-              <div className="rounded-2xl border border-white/10 bg-[#090B10]/75 p-4 text-xs text-[#94A0B8]">
-                Pressione <strong className="text-white">A / Enter</strong> para aplicar ou alternar
-                a opção selecionada. Todas as preferências são salvas automaticamente no SQLite.
-              </div>
-            </div>
-          </div>
-        )}
-      </main>
-
-      {/* Bottom Controller Legend Bar */}
-      <footer className="relative z-10 flex items-center justify-between border-t border-white/10 bg-[#090B10]/90 px-10 py-2.5 text-[11px] text-[#94A0B8] backdrop-blur-xl">
-        <div className="flex flex-wrap items-center gap-5">
-          <span>
-            <strong className="text-white">LB / RB</strong>: Abas
-          </span>
-          <span>
-            <strong className="text-[#CFE0FF]">LT / RT</strong>: Filtros / Sub-abas
-          </span>
-          <span>
-            <strong className="text-white">D-Pad / Analógico</strong>: Navegar
-          </span>
-          <span>
-            <strong className="text-[#2FD187]">A</strong>: Jogar / Confirmar
-          </span>
-          <span>
-            <strong className="text-[#4C82FF]">Y</strong>: Detalhes
-          </span>
-          <span>
-            <strong className="text-[#F5B749]">X</strong>: Favoritar
-          </span>
-          <span>
-            <strong className="text-[#F05D6C]">B</strong>: Voltar
-          </span>
-        </div>
-
-        {toast && (
-          <span className="rounded-lg border border-[#4C82FF]/50 bg-[#141E35] px-3 py-1 font-semibold text-[#CFE0FF]">
-            {toast}
-          </span>
-        )}
-      </footer>
-
-      {/* Console Randomizer Overlay (Start) */}
-      {randomizerGame && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/80 p-6 backdrop-blur-md">
-          <div className="w-full max-w-lg rounded-3xl border border-[#4C82FF]/60 bg-[#11151E] p-7 text-center shadow-2xl">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#4C82FF]/20 px-3 py-1 text-xs font-bold text-[#CFE0FF]">
-              <Dices className="h-3.5 w-3.5" />O que jogar agora?
-            </span>
-            <div className="mx-auto mt-5 aspect-[2/3] w-44 overflow-hidden rounded-xl border border-white/15 bg-[#090B10]">
-              <GameArtwork
-                gameId={randomizerGame.id}
-                title={randomizerGame.canonical_title}
-                providerId={randomizerGame.primary_provider_id}
-                hasArtwork={Boolean(randomizerGame.cover_cache_path)}
-                artworkPath={randomizerGame.cover_cache_path}
-                kind="cover"
-                fit="cover"
-              />
-            </div>
-            <h3 className="mt-4 text-xl font-extrabold text-white">
-              {randomizerGame.canonical_title}
-            </h3>
-            <p className="mt-1 text-xs text-[#94A0B8]">
-              {providerDisplayName(randomizerGame.primary_provider_id)}
-              {randomizerGame.total_playtime_seconds > 0
-                ? ` · ${formatPlaytime(randomizerGame.total_playtime_seconds)}`
-                : ' · Ainda não jogado'}
-            </p>
-            <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+                  <t.icon size={20} />
+                  {t.label}
+                </button>
+              ))}
               <button
                 type="button"
                 onClick={() => {
-                  launchMutation.mutate(randomizerGame.id);
-                  setRandomizerGame(null);
+                  setSectionsOpen(false);
+                  setSuggestionOpen(true);
                 }}
-                className="rounded-xl bg-[#2FD187] px-5 py-2.5 text-xs font-extrabold text-[#07130D]"
               >
-                Jogar Agora (A)
+                <Dices />
+                Sortear jogo
               </button>
-              <button
-                type="button"
-                onClick={pickRandomInstalled}
-                className="rounded-xl border border-[#4C82FF] bg-[#4C82FF]/20 px-4 py-2.5 text-xs font-bold text-white"
-              >
-                Sortear Outro (X)
+              <button type="button" onClick={() => navigate('/')}>
+                <LogOut />
+                Modo PC
               </button>
-              <button
-                type="button"
-                onClick={() => setRandomizerGame(null)}
-                className="rounded-xl border border-[#232B3D] bg-[#0D1017] px-4 py-2.5 text-xs font-semibold text-[#94A0B8]"
-              >
-                Fechar (B)
+              <button type="button" onClick={() => setSectionsOpen(false)}>
+                Voltar
               </button>
-            </div>
-          </div>
-        </div>
-      )}
+            </section>
+          </ConsoleModalControls>
+        )}
+        {/* Main Content Area */}
+        <main
+          data-section={activeTab}
+          className="nexus-page relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden"
+        >
+          {activeTab !== 'home' && (
+            <h1 className="nexus-section-title">
+              {CONSOLE_TABS.find((t) => t.id === activeTab)?.label}
+            </h1>
+          )}
+          {/* ================= HOME TAB ================= */}
+          {activeTab === 'home' && (
+            <div className="flex min-h-0 flex-1 flex-col">
+              <div className="console-home-hero">
+                <p className="text-sm font-medium text-ink-secondary">
+                  {focusedHomeFranchise
+                    ? `${focusedHomeFranchise.games_count} jogos na coleção`
+                    : focusedHomeGame
+                      ? `${providerDisplayName(focusedHomeGame.primary_provider_id)}${focusedHomeGame.is_installed ? ' · Pronto para jogar' : ''}`
+                      : 'Sua biblioteca'}
+                </p>
+                <h1
+                  className="console-title-art"
+                  aria-label={focusedHomeFranchise?.name ?? focusedHomeGame?.canonical_title}
+                >
+                  {focusedHomeFranchise?.name ??
+                    (focusedHomeGame ? (
+                      <GameArtwork
+                        key={focusedHomeGame.id}
+                        gameId={focusedHomeGame.id}
+                        title={focusedHomeGame.canonical_title}
+                        providerId={focusedHomeGame.primary_provider_id}
+                        kind="logo"
+                        hasArtwork={Boolean(focusedHomeGame.logo_cache_path)}
+                        artworkPath={focusedHomeGame.logo_cache_path}
+                        fallbackTitle
+                        isHovered
+                      />
+                    ) : (
+                      (expandedFranchise?.name ?? 'Escolha sua próxima aventura')
+                    ))}
+                </h1>
+              </div>
 
-      {/* Full-Screen Console Game Detail Overlay (Y) */}
-      {detailGameId && (
-        <ConsoleGameDetailOverlay
-          gameId={detailGameId}
-          onClose={() => setDetailGameId(null)}
-          onNotify={(msg) => setToast(msg)}
-        />
-      )}
-    </div>
+              {expandedFranchise && (
+                <div className="flex items-center gap-4 px-10 py-2">
+                  <button
+                    type="button"
+                    className="console-button"
+                    onClick={() => {
+                      setExpandedFranchise(null);
+                      setHomeRowIdx(homeReturnRow.current);
+                    }}
+                  >
+                    ← {expandedFranchise.id.startsWith('collection:') ? 'Coleções' : 'Franquias'}{' '}
+                    <ControllerButton button="B" />
+                  </button>
+                  <button
+                    type="button"
+                    className="console-button text-xs"
+                    onClick={() => setFranchiseBgModalShelf(expandedFranchise)}
+                  >
+                    Fundo da franquia
+                  </button>
+                  {expandedFranchise.sub_series.length >= 2 && (
+                    <TriggerBar
+                      items={[
+                        { id: 'all', label: 'Todos' },
+                        ...expandedFranchise.sub_series.map((sub) => ({
+                          id: sub.name,
+                          label: sub.name,
+                        })),
+                      ]}
+                      activeIdx={expandedSubIdx}
+                      onSelect={setExpandedSubIdx}
+                    />
+                  )}
+                </div>
+              )}
+              {personalIndex >= 0 && !collectionGames?.length && (
+                <p role="status" className="px-10 text-ink-secondary">
+                  {personalGames[personalIndex]?.isError
+                    ? 'Falha ao carregar os jogos da coleção.'
+                    : collectionGames
+                      ? 'Esta coleção ainda não tem jogos.'
+                      : 'Carregando coleção…'}
+                </p>
+              )}
+              <ConsoleHomeRows
+                rows={homeRows}
+                activeRow={safeHomeRowIdx}
+                columns={homeColumns}
+                onFocus={(row, col) => {
+                  setHomeRowIdx(row);
+                  setHomeColumns((prev) => ({ ...prev, [homeRows[row].id]: col }));
+                }}
+                onOpenGame={setDetailGameId}
+                onOpenFranchise={(shelf) => {
+                  homeReturnRow.current = safeHomeRowIdx;
+                  setExpandedFranchise(shelf);
+                  setExpandedSubIdx(0);
+                  setHomeRowIdx(0);
+                }}
+              />
+            </div>
+          )}
+
+          {/* ================= LIBRARY TAB (LT / RT filters + PC-grade Full-Bleed Poster Grid) ================= */}
+          {(activeTab === 'library' || browsingRetro) && (
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-10 py-5">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                <TriggerBar
+                  items={browsingRetro ? RETRO_FILTERS : LIBRARY_FILTERS}
+                  activeIdx={browsingRetro ? retroFilterIdx : libFilterIdx}
+                  onSelect={browsingRetro ? setRetroFilterIdx : setLibFilterIdx}
+                />
+                {browsingRetro && (
+                  <div className="flex gap-3">
+                    <button
+                      type="button"
+                      className="console-button"
+                      onClick={() => setAddRecompOpen(true)}
+                    >
+                      <ControllerButton button="X" /> Adicionar Recomp
+                    </button>
+                    <button
+                      type="button"
+                      className="console-button"
+                      onClick={() => setRetroToolsOpen(true)}
+                    >
+                      <ControllerButton button="Y" /> Descobrir jogos
+                    </button>
+                  </div>
+                )}
+                {catalogQuery.isSuccess && (
+                  <span className="text-sm tabular-nums text-ink-secondary">
+                    {catalogGames.length} {catalogFilter === 'software' ? 'aplicativos' : 'jogos'}
+                  </span>
+                )}
+              </div>
+              {browsingRetro && selectedSystem && (
+                <RetroSystemShelf
+                  systems={systems}
+                  selected={selectedSystem.key}
+                  focused={systemShelfFocused}
+                  onSelect={(key) => {
+                    setSystemKey(key);
+                    setSystemShelfFocused(true);
+                  }}
+                />
+              )}
+              {catalogQuery.isPending ? (
+                <p role="status">Carregando biblioteca…</p>
+              ) : catalogQuery.isError ? (
+                <button
+                  type="button"
+                  className="console-button self-start"
+                  onClick={() => void catalogQuery.refetch()}
+                >
+                  Falha ao carregar · Tentar novamente <ControllerButton button="A" />
+                </button>
+              ) : !catalogGames.length ? (
+                <p>
+                  {browsingRetro
+                    ? 'Nenhum jogo neste filtro. Use Descobrir jogos para procurar títulos locais.'
+                    : 'Nenhum item neste filtro.'}
+                </p>
+              ) : (
+                <ConsoleLibraryGrid
+                  games={catalogGames}
+                  selected={catalogIndex}
+                  filter={catalogFilter}
+                  retro={browsingRetro}
+                  platformIdentity={
+                    browsingRetro && selectedSystem && systemShelfFocused ? (
+                      <>
+                        <div className="h-[clamp(64px,22vh,240px)]">
+                          <RetroSystemArt system={selectedSystem.key} kind="hero" />
+                        </div>
+                        <h2>{selectedSystem.name}</h2>
+                      </>
+                    ) : undefined
+                  }
+                  onColumns={setLibraryColumns}
+                  onOpen={openCatalogGame}
+                />
+              )}
+            </div>
+          )}
+
+          {/* ================= ACHIEVEMENTS TAB (LT / RT filters) ================= */}
+          {activeTab === 'achievements' && (
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-10 py-5">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                <TriggerBar
+                  items={ACH_FILTERS}
+                  activeIdx={achFilterIdx}
+                  onSelect={(idx) => {
+                    setAchFilterIdx(idx);
+                    setGridIdx(0);
+                  }}
+                />
+                {achOverviewQuery.data && (
+                  <div className="flex items-center gap-4 text-xs">
+                    <span className="font-bold tabular-nums text-[#F5B749]">
+                      {achOverviewQuery.data.unlocked_achievements.toLocaleString('pt-BR')}{' '}
+                      desbloqueadas
+                    </span>
+                    <span className="font-bold tabular-nums text-[#2FD187]">
+                      {achOverviewQuery.data.perfect_games_count} platinados 100%
+                    </span>
+                    <span className="tabular-nums text-ink-secondary">
+                      {achOverviewQuery.data.games_with_achievements} jogos
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {achOverviewQuery.isPending ? (
+                <p role="status">Carregando conquistas…</p>
+              ) : achOverviewQuery.isError ? (
+                <button
+                  type="button"
+                  className="console-button self-start"
+                  onClick={() => void achOverviewQuery.refetch()}
+                >
+                  Falha ao carregar · Tentar novamente <ControllerButton button="A" />
+                </button>
+              ) : !achGames.length ? (
+                <p>
+                  {achOverviewQuery.data.by_game.length
+                    ? 'Nenhum jogo neste filtro.'
+                    : 'Sua biblioteca ainda não tem conquistas registradas.'}
+                </p>
+              ) : (
+                <ConsoleAchievementGallery
+                  games={achGames}
+                  selected={achievementIndex}
+                  onColumns={setAchievementColumns}
+                  onOpen={(game) => {
+                    selectAchievementGame(game.game_id);
+                    setDetailGameId(game.game_id);
+                  }}
+                />
+              )}
+            </div>
+          )}
+
+          {activeTab === 'statistics' && (
+            <ConsoleStatistics
+              data={statsQuery.data}
+              dashboard={dashQuery.data}
+              loading={statsQuery.isLoading}
+              error={statsQuery.isError}
+              onRetry={() => void statsQuery.refetch()}
+              section={statsSubIdx}
+              onSection={setStatsSubIdx}
+              onPrevTab={() => switchTab(-1)}
+              onNextTab={() => switchTab(1)}
+              onMenu={() => setSectionsOpen(true)}
+              disabled={sectionsOpen || suggestionOpen || Boolean(detailGameId)}
+              onBack={() => setActiveTab('home')}
+              onOpenGame={setDetailGameId}
+            />
+          )}
+
+          {activeTab === 'storage' && (
+            <ConsoleStorage
+              data={storageQuery.data}
+              loading={storageQuery.isPending}
+              error={storageQuery.isError}
+              onRetry={() => void storageQuery.refetch()}
+              root={storageRoot}
+              onRoot={setStorageRoot}
+              onOpenGame={setDetailGameId}
+              onPrevTab={() => switchTab(-1)}
+              onNextTab={() => switchTab(1)}
+              onMenu={() => setSectionsOpen(true)}
+              onBack={() => setActiveTab('home')}
+              disabled={sectionsOpen || suggestionOpen || Boolean(detailGameId)}
+            />
+          )}
+
+          {/* ================= WISHLIST TAB ================= */}
+          {activeTab === 'wishlist' && (
+            <div className="grid min-h-0 flex-1 grid-cols-1 gap-8 overflow-hidden px-10 py-7 lg:grid-cols-12">
+              <div className="flex flex-col space-y-3 overflow-y-auto p-3 pb-8 [scroll-padding:1rem] lg:col-span-7">
+                <div className="mb-1 flex flex-wrap items-center justify-between gap-3">
+                  <h2
+                    className="text-xl font-extrabold text-white"
+                    style={{ fontFamily: 'var(--font-display)' }}
+                  >
+                    Wishlist ({wishlistItems.length} {wishlistItems.length === 1 ? 'item' : 'itens'}
+                    )
+                  </h2>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      className="console-button text-xs"
+                      onClick={() => setAddWishlistOpen(true)}
+                    >
+                      Adicionar manual <ControllerButton button="X" />
+                    </button>
+                    <button
+                      type="button"
+                      className="console-button text-xs"
+                      disabled={syncWishlistMutation.isPending}
+                      onClick={() => syncWishlistMutation.mutate()}
+                    >
+                      {syncWishlistMutation.isPending
+                        ? 'Sincronizando…'
+                        : 'Sincronizar Steam & Ofertas'}{' '}
+                      <ControllerButton button="Y" />
+                    </button>
+                  </div>
+                </div>
+                {wishlistItems.length === 0 ? (
+                  <p className="rounded-2xl border border-subtle-border bg-surface p-6 text-sm text-ink-secondary">
+                    Sua Wishlist está vazia. Adicione jogos na aba Wishlist do modo desktop.
+                  </p>
+                ) : (
+                  wishlistItems.map((item, idx) => {
+                    const focused = idx === safeWishlistIdx;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        ref={(el) => {
+                          itemRefs.current[`wishlist:${idx}`] = el;
+                        }}
+                        onClick={() => {
+                          setWishlistIdx(idx);
+                          setConfirmRemoveWishlist(false);
+                          setSelectedWishlistId(item.id);
+                        }}
+                        className={`flex w-full items-center justify-between gap-4 rounded-2xl border p-3 pr-5 text-left transition-all duration-150 ${
+                          focused
+                            ? 'translate-x-1 border-accent bg-gradient-to-r from-elevated to-surface ring-2 ring-accent/80 shadow-xl'
+                            : 'border-subtle-border bg-surface/90 opacity-85 hover:opacity-100'
+                        }`}
+                      >
+                        <div className="flex min-w-0 items-center gap-4">
+                          <div className="relative h-16 w-28 shrink-0 overflow-hidden rounded-xl border border-subtle-border bg-canvas">
+                            <WishlistArt
+                              key={`${item.id}:${customWishlistArt[item.id] ?? ''}`}
+                              steamAppId={item.steam_appid}
+                              customUrl={customWishlistArt[item.id]}
+                              alt=""
+                              className="h-full w-full object-cover"
+                            />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <p className="truncate text-sm font-bold text-white">{item.title}</p>
+                              <span className="shrink-0 rounded border border-subtle-border bg-canvas/80 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-ink-secondary">
+                                {item.source === 'steam' ? 'Steam' : 'Manual'}
+                              </span>
+                            </div>
+                            <p className="mt-0.5 truncate text-xs text-ink-secondary">
+                              {item.store_name ?? 'Qualquer loja'}
+                              {item.current_price_cents != null
+                                ? ` · ${formatPriceCents(item.current_price_cents, item.currency)}`
+                                : ''}
+                              {item.best_deal_price_cents != null && item.best_deal_store
+                                ? ` · Melhor: ${item.best_deal_store} ${formatPriceCents(item.best_deal_price_cents, item.currency)}`
+                                : ''}
+                              {item.target_price ? ` · Meta: ${item.target_price}` : ''}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-2">
+                          {item.best_deal_discount_percent || item.discount_percent ? (
+                            <span className="rounded-lg border border-emerald-400/40 bg-emerald-500/20 px-2.5 py-1 text-xs font-extrabold text-emerald-300">
+                              -
+                              {Math.max(
+                                item.best_deal_discount_percent ?? 0,
+                                item.discount_percent ?? 0,
+                              )}
+                              %
+                            </span>
+                          ) : null}
+                          <span className="rounded-lg border border-accent/40 bg-accent/15 px-3 py-1 text-xs font-bold text-ink-primary">
+                            P{item.priority}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+
+              <div className="hidden flex-col justify-between overflow-hidden rounded-3xl border border-subtle-border bg-gradient-to-b from-surface to-canvas lg:col-span-5 lg:flex">
+                {focusedWishlistItem ? (
+                  <>
+                    <div>
+                      <div className="relative aspect-video w-full overflow-hidden bg-black/70">
+                        <WishlistArt
+                          key={`${focusedWishlistItem.id}:${customWishlistArt[focusedWishlistItem.id] ?? ''}`}
+                          steamAppId={focusedWishlistItem.steam_appid}
+                          customUrl={customWishlistArt[focusedWishlistItem.id]}
+                          alt={focusedWishlistItem.title}
+                          className="h-full w-full object-cover"
+                          iconClassName="h-12 w-12"
+                        />
+                        <div className="absolute inset-0 bg-gradient-to-t from-surface via-surface/20 to-transparent" />
+                        {focusedWishlistItem.best_deal_discount_percent ||
+                        focusedWishlistItem.discount_percent ? (
+                          <span className="absolute top-4 right-4 rounded-xl border border-emerald-400/40 bg-emerald-500/90 px-3 py-1 text-sm font-extrabold text-black shadow-lg">
+                            -
+                            {Math.max(
+                              focusedWishlistItem.best_deal_discount_percent ?? 0,
+                              focusedWishlistItem.discount_percent ?? 0,
+                            )}
+                            %
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="p-6">
+                        <div className="flex items-center gap-2">
+                          <span className="inline-flex items-center rounded-full border border-accent/40 bg-accent/15 px-3 py-1 text-[11px] font-bold text-ink-primary">
+                            Prioridade {focusedWishlistItem.priority}
+                          </span>
+                          <span className="inline-flex items-center rounded-full border border-subtle-border bg-canvas/80 px-2.5 py-1 text-[11px] font-semibold text-ink-secondary">
+                            {focusedWishlistItem.source === 'steam' ? 'Steam' : 'Manual'}
+                          </span>
+                        </div>
+                        <h3
+                          className="mt-3 text-2xl font-extrabold text-white"
+                          style={{ fontFamily: 'var(--font-display)' }}
+                        >
+                          {focusedWishlistItem.title}
+                        </h3>
+                        <div className="mt-4 grid grid-cols-2 gap-3">
+                          <div className="rounded-xl border border-subtle-border bg-canvas/70 p-3">
+                            <p className="text-[11px] text-ink-secondary">Steam atual</p>
+                            <p className="mt-0.5 text-sm font-bold text-white">
+                              {formatPriceCents(
+                                focusedWishlistItem.current_price_cents,
+                                focusedWishlistItem.currency,
+                              ) ?? '—'}
+                            </p>
+                          </div>
+                          <div className="rounded-xl border border-subtle-border bg-canvas/70 p-3">
+                            <p className="text-[11px] text-ink-secondary">
+                              {focusedWishlistItem.best_deal_store
+                                ? `Melhor (${focusedWishlistItem.best_deal_store})`
+                                : 'Menor histórico'}
+                            </p>
+                            <p className="mt-0.5 text-sm font-bold text-emerald-300">
+                              {formatPriceCents(
+                                focusedWishlistItem.best_deal_price_cents ??
+                                  focusedWishlistItem.historical_low_cents,
+                                focusedWishlistItem.currency,
+                              ) ?? '—'}
+                            </p>
+                          </div>
+                        </div>
+                        {focusedWishlistItem.notes && (
+                          <p className="mt-3 line-clamp-3 rounded-xl border border-subtle-border bg-canvas/70 p-3 text-xs leading-relaxed text-ink-secondary">
+                            {focusedWishlistItem.notes}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                    <div className="mx-6 mb-6 rounded-2xl border border-subtle-border bg-canvas/75 p-4 text-xs text-ink-secondary">
+                      Pressione{' '}
+                      <strong className="text-white">
+                        <ControllerButton button="A" /> / Enter
+                      </strong>{' '}
+                      para abrir detalhes e ofertas ·{' '}
+                      <strong className="text-white">
+                        <ControllerButton button="Y" />
+                      </strong>{' '}
+                      sincronizar ·{' '}
+                      <strong className="text-white">
+                        <ControllerButton button="X" />
+                      </strong>{' '}
+                      adicionar manual.
+                    </div>
+                  </>
+                ) : (
+                  <p className="p-7 text-sm text-ink-secondary">
+                    Nenhum item selecionado na Wishlist.
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* ================= SETTINGS TAB (Sleek 2-Column SteamOS / PS5 Redesign) ================= */}
+          {activeTab === 'settings' && (
+            <div className="grid min-h-0 flex-1 grid-cols-1 gap-8 overflow-hidden px-10 py-7 lg:grid-cols-12">
+              {/* Left: Focusable Settings List */}
+              <div className="flex flex-col space-y-3 overflow-y-auto p-3 pb-8 [scroll-padding:1rem] lg:col-span-7">
+                <h2
+                  className="mb-1 text-xl font-extrabold text-white"
+                  style={{ fontFamily: 'var(--font-display)' }}
+                >
+                  Configurações do Console
+                </h2>
+                {settingsActions.map((act, idx) => {
+                  const Icon = act.icon;
+                  const focused = idx === settingsIdx;
+                  return (
+                    <button
+                      key={act.id}
+                      ref={(el) => {
+                        itemRefs.current[`settings:${idx}`] = el;
+                      }}
+                      type="button"
+                      onClick={() => {
+                        setSettingsIdx(idx);
+                        act.run();
+                      }}
+                      className={`flex w-full items-center justify-between gap-4 rounded-2xl border px-5 py-4 text-left transition-all duration-150 ${
+                        focused
+                          ? 'translate-x-1 border-accent bg-gradient-to-r from-elevated to-surface ring-2 ring-accent/80 shadow-xl'
+                          : 'border-subtle-border bg-surface/90 opacity-85 hover:opacity-100'
+                      }`}
+                    >
+                      <div className="flex items-center gap-4">
+                        <span
+                          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border ${
+                            focused
+                              ? 'border-accent/60 bg-accent/20 text-ink-primary'
+                              : 'border-subtle-border bg-canvas text-ink-secondary'
+                          }`}
+                        >
+                          <Icon className="h-5 w-5" />
+                        </span>
+                        <div>
+                          <p className="text-sm font-bold text-white">{act.title}</p>
+                          <p className="mt-0.5 text-xs text-ink-secondary">{act.subtitle}</p>
+                        </div>
+                      </div>
+
+                      {act.toggle !== null ? (
+                        <span
+                          className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
+                            act.toggle
+                              ? 'border-accent bg-accent'
+                              : 'border-subtle-border bg-elevated'
+                          }`}
+                        >
+                          <span
+                            className={`inline-block h-4 w-4 rounded-full bg-canvas transition-transform ${
+                              act.toggle ? 'translate-x-6' : 'translate-x-1'
+                            }`}
+                          />
+                        </span>
+                      ) : (
+                        <span className="shrink-0 rounded-lg border border-accent/40 bg-accent/15 px-3 py-1 text-xs font-bold text-ink-primary">
+                          {act.badge}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Right: Live Visual Preview Panel */}
+              <div className="hidden flex-col justify-between rounded-3xl border border-white/10 bg-gradient-to-b from-surface to-canvas p-7 lg:col-span-5 lg:flex">
+                <div>
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-accent/40 bg-accent/15 px-3 py-1 text-[11px] font-bold text-ink-primary">
+                    Pré-visualização
+                  </span>
+                  <h3
+                    className="mt-4 text-2xl font-extrabold text-white"
+                    style={{ fontFamily: 'var(--font-display)' }}
+                  >
+                    {focusedSetting.title}
+                  </h3>
+                  <p className="mt-2 text-sm leading-relaxed text-ink-secondary">
+                    {focusedSetting.subtitle}
+                  </p>
+
+                  {focusedSetting.id === 'navigation-sounds' && (
+                    <div className="mt-6 space-y-3 rounded-2xl border border-subtle-border bg-canvas/80 p-4">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-semibold text-ink-secondary">Volume atual</span>
+                        <span className="font-bold text-ink-primary">
+                          {CONSOLE_SOUND_LABELS[soundLevel]}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-4 gap-2">
+                        {CONSOLE_SOUND_LEVELS.map((lvl) => {
+                          const active = lvl === soundLevel;
+                          return (
+                            <button
+                              key={lvl}
+                              type="button"
+                              onClick={() => {
+                                setSoundLevel(lvl);
+                                setConsoleSoundLevel(lvl);
+                                if (lvl !== 'off') playConsoleSound('confirm');
+                              }}
+                              className={`rounded-xl border px-2 py-2 text-xs font-bold transition ${
+                                active
+                                  ? 'border-accent bg-accent/20 text-ink-primary'
+                                  : 'border-subtle-border bg-surface/70 text-ink-secondary hover:text-ink-primary'
+                              }`}
+                            >
+                              {CONSOLE_SOUND_LABELS[lvl]}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <p className="text-[11px] text-ink-secondary">
+                        Use ← → para ajustar o volume e ouvir a prévia imediatamente.
+                      </p>
+                    </div>
+                  )}
+                  {focusedSetting.id === 'theme' && (
+                    <div className="mt-6 max-h-[32vh] space-y-2.5 overflow-y-auto p-1">
+                      {THEME_PALETTES.map((t) => {
+                        const active = t.id === themePalette;
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setThemePalette(t.id);
+                              if (isTauriRuntime())
+                                void nexusApi.setPreference('theme_palette', JSON.stringify(t.id));
+                            }}
+                            key={t.id}
+                            ref={(node) => {
+                              if (active && node) node.scrollIntoView({ block: 'nearest' });
+                            }}
+                            className={`flex w-full items-center justify-between rounded-xl border px-4 py-2.5 ${
+                              active
+                                ? 'border-accent bg-elevated'
+                                : 'border-subtle-border bg-canvas/80 opacity-70'
+                            }`}
+                          >
+                            <div className="flex items-center gap-3">
+                              <div className="flex items-center gap-1">
+                                <span
+                                  className="h-4 w-4 rounded-full border border-white/20"
+                                  style={{ backgroundColor: t.canvas }}
+                                />
+                                <span
+                                  className="h-4 w-4 rounded-full border border-white/20"
+                                  style={{ backgroundColor: t.surface }}
+                                />
+                                <span
+                                  className="h-4 w-4 rounded-full border border-white/25"
+                                  style={{ backgroundColor: t.accent }}
+                                />
+                              </div>
+                              <span className="text-xs font-bold text-white">{t.name}</span>
+                            </div>
+                            {active && <CheckCircle2 className="h-4 w-4 text-accent" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                  {focusedSetting.id === 'theme' && (
+                    <div className="mt-4 rounded-2xl border border-subtle-border bg-canvas/80 p-3.5">
+                      <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-ink-secondary">
+                        Superfícies, foco e teclado virtual
+                      </p>
+                      <div className="flex items-center gap-2">
+                        <span className="rounded-lg border border-subtle-border bg-elevated px-2.5 py-1 text-xs font-semibold text-ink-primary">
+                          Q
+                        </span>
+                        <span className="rounded-lg border border-accent bg-accent px-2.5 py-1 text-xs font-bold text-canvas outline-2 outline-offset-1 outline-accent">
+                          W
+                        </span>
+                        <span className="rounded-lg border border-subtle-border bg-elevated px-2.5 py-1 text-xs font-semibold text-ink-primary">
+                          E
+                        </span>
+                        <span className="ml-auto text-[11px] text-ink-secondary">
+                          ← → alternar tema
+                        </span>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div className="rounded-2xl border border-white/10 bg-canvas/75 p-4 text-xs text-ink-secondary">
+                  Pressione{' '}
+                  <strong className="text-white">
+                    <ControllerButton button="A" /> / Enter
+                  </strong>{' '}
+                  para aplicar ou alternar a opção selecionada. Todas as preferências são salvas
+                  automaticamente no SQLite.
+                </div>
+              </div>
+            </div>
+          )}
+        </main>
+
+        {/* Bottom Controller Legend Bar */}
+        <footer className="relative z-10 flex items-center justify-between border-t border-white/10 bg-canvas/90 px-10 py-2.5 text-[11px] text-ink-secondary backdrop-blur-xl">
+          <div className="flex flex-wrap items-center gap-6 text-sm">
+            <span>
+              <b>
+                <ControllerButton button="A" />
+              </b>{' '}
+              {activeTab === 'home' && !focusedHomeFranchise ? 'Abrir jogo' : 'Selecionar'}
+            </span>
+            {activeTab === 'home' && focusedHomeFranchise && (
+              <button
+                type="button"
+                className="console-button"
+                onClick={() => setFranchiseBgModalShelf(focusedHomeFranchise)}
+              >
+                <ControllerButton button="X" /> Fundo da franquia
+              </button>
+            )}
+            {activeTab === 'home' && !focusedHomeFranchise && focusedHomeGame?.is_installed && (
+              <span>
+                <b>
+                  <ControllerButton button="Y" />
+                </b>{' '}
+                Jogar
+              </span>
+            )}
+            {activeTab === 'home' && (
+              <button
+                type="button"
+                className="console-button"
+                onClick={() => setSuggestionOpen(true)}
+              >
+                <Dices size={16} />
+                <ControllerButton button="LS" /> Sugerir jogo
+              </button>
+            )}
+            <button type="button" onClick={() => setSectionsOpen(true)}>
+              <ControllerButton button="Menu" /> Seções
+            </button>
+            <span>
+              <ControllerButton button="LB" /> / <ControllerButton button="RB" /> · Abas
+            </span>
+            {activeTab !== 'home' && (
+              <span>
+                <ControllerButton button="LT" /> / <ControllerButton button="RT" /> · Filtros
+              </span>
+            )}
+          </div>
+          {toast && (
+            <span className="rounded-lg border border-accent/50 bg-surface px-3 py-1 font-semibold text-ink-primary">
+              {toast}
+            </span>
+          )}
+        </footer>
+
+        {franchiseBgModalShelf && (
+          <ConsoleFranchiseBgModal
+            shelf={franchiseBgModalShelf}
+            currentChoice={franchiseBgMap[franchiseBgModalShelf.id]}
+            onSelect={(choice) => {
+              setFranchiseBgMap((prev) => {
+                const next = { ...prev };
+                if (choice === null) delete next[franchiseBgModalShelf.id];
+                else next[franchiseBgModalShelf.id] = choice;
+                return next;
+              });
+              setToast(
+                choice === null
+                  ? `Fundo de ${franchiseBgModalShelf.name} restaurado.`
+                  : `Fundo de ${franchiseBgModalShelf.name} atualizado!`,
+              );
+            }}
+            onClose={() => setFranchiseBgModalShelf(null)}
+          />
+        )}
+        {suggestionOpen && (
+          <ConsoleGameSuggestion
+            onClose={() => setSuggestionOpen(false)}
+            onDetails={(id) => {
+              setSuggestionOpen(false);
+              setDetailGameId(id);
+            }}
+            onPlay={(id) => {
+              setSuggestionOpen(false);
+              launchMutation.mutate(id);
+            }}
+          />
+        )}
+
+        {/* Full-Screen Console Game Detail Overlay (Y) */}
+        {detailGameId && (
+          <ConsoleGameDetailOverlay
+            key={detailGameId}
+            gameId={detailGameId}
+            achievementStore={
+              activeTab === 'achievements' && detailGameId === focusedAchievementGame?.game_id
+                ? focusedAchievementGame.provider_id
+                : undefined
+            }
+            initialTab={activeTab === 'achievements' ? 1 : 0}
+            onClose={() => setDetailGameId(null)}
+            onNotify={(msg) => setToast(msg)}
+          />
+        )}
+      </div>
+    </ControllerContext.Provider>
   );
 }

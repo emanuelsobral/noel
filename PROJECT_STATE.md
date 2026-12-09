@@ -1,7 +1,43 @@
 # PROJECT_STATE.md — Estado Vivo do Projeto
 
-**Última atualização:** `2026-12-02`  
+## Big Picture (9/9 etapas) + Modo PC (9/9 etapas) + Otimização · 09/12/2026
+
+- **Big Picture concluído (Etapas 1–9):** Galeria Cinema 16:9 + Filmstrip centralizado + Lightbox tela cheia (`92vw × 88vh`), configurações do jogo com carrosséis de plataformas/consoles (GameCube/Wii separados, PS5, Switch 2, Xbox One / Series X|S) e status com ícones, Etapa 7 (Wishlist sincronizada com Steam `IWishlistService` + Steam Store BRL + IsThereAnyDeal API v2 + capas SteamGridDB editáveis + itens manuais) e Etapa 9 (Configurações com credenciais unificadas no cofre do Windows e preview ao vivo de temas).
+- **Modo PC redesenhado (Etapas 1–9):** AppShell, Home (Hero ampliado, capas 2:3 `w-56`, estojos de sagas e fileira Minhas coleções em leque), Página do jogo (Hero, Galeria Cinema 16:9, DLCs da Steam, cards de status e plataforma/console), Biblioteca (barra enxuta + filtros recolhíveis + capas `224px`), Conquistas (galeria 2:3 + visualizador modal ao vivo), Estatísticas & Replay (4 seções + largura `1920px`), Armazenamento (disco selecionado em largura total + barra segmentada), Wishlist visual, Clássicos/Recomps (barra e destaque visual do console selecionado) e Configurações/Integrações.
+- **Otimização e limpeza:** code splitting com `React.lazy` por rota + `manualChunks` no Vite, `content-visibility: auto` e `decoding="async"` em listas grandes, remoção de ícones em cache (`purge_cached_icons`) e correção dos 4 avisos de `clippy` em `game_media.rs`.
+
+## Big Picture · etapa 6 · 05/12/2026
+
+Resumo por unidade em largura total, distribuição do tamanho medido por plataforma e lista completa de instalações por tamanho. Troca de disco, abertura de detalhes e retorno à instalação verificados com controle simulado em 720p e 1080p. Revisão com controle físico pendente. [Roteiro e capturas](docs/big-picture/PALACIO_DE_MEMORIAS.md).
+
+## Big Picture · etapa 5 · 05/12/2026
+
+Semana e ranking revisados, entrada direta no Replay e seleção individual nos destaques. TypeScript, build de produção e 37 testes do frontend passaram. Fluxo conferido com controle e IPC simulados em 720p e 1080p. Validação no executável com controle físico pendente. [Prévia e roteiro](docs/big-picture/PALACIO_DE_MEMORIAS.md).
+
+## Big Picture · etapa 4 · 05/12/2026
+
+A grade de Conquistas usa o catálogo completo, lembra o jogo por filtro e abre o detalhe da fonte exibida. Build, TypeScript e 36 testes de frontend passaram. Navegação validada em prévia de navegador com controle simulado em 720p e 1080p. Revisão no executável com controle físico pendente. [Roteiro e capturas](docs/big-picture/PALACIO_DE_MEMORIAS.md).
+
+## Big Picture · etapa 8 · 05/12/2026
+
+Emuladores e Recomps recebeu a grade responsiva com memória por filtro, cadastro e acesso à descoberta de ROMs e de ports GameWave. Build Vite, TypeScript e 32 testes passaram. [Atalhos e capturas no palácio de memórias](docs/big-picture/PALACIO_DE_MEMORIAS.md).
+
+## Biblioteca do Big Picture · etapa 3 · 05/12/2026
+
+Grade responsiva com catálogo completo, foco por filtro e retorno ao mesmo jogo. TypeScript, build de produção e 27 testes passaram. Prévia com 157 itens em 720p e 1080p; validação nativa com controle físico pendente. [Roteiro e capturas](docs/big-picture/PALACIO_DE_MEMORIAS.md).
+
+## Big Picture · etapa 2 da página do jogo · 04/12/2026
+
+Home aprovada. Página do jogo implementada e em revisão, com ação principal junto ao logo e acesso direto à galeria pelo direcional. O roteiro por aba, o método de trabalho, as validações e os exemplos visuais estão no [Palácio de memórias do Big Picture](docs/big-picture/PALACIO_DE_MEMORIAS.md).
+
+**Última atualização:** `2026-12-05`
 **Fase atual:** **FASE 6 — Experiência Premium (CONCLUÍDA!)**
+
+## Home do Big Picture · revisão dos estojos (04/12/2026)
+
+As 167 sagas reconhecidas no inventário desta revisão têm cor e emblema cadastrados por ID. O estojo compõe a estampa e até três capas a partir dos jogos da saga. A Home mantém o ranking de 24 sagas do dashboard. Sagas futuras recebem o estojo padrão. A fileira **Minhas coleções** abre coleções pessoais pelo controle e exibe o mesmo leque de capas soltas.
+
+Validação do frontend com TypeScript, build de produção e 23 testes aprovados. A prévia no Chrome verificou a abertura das duas fileiras e o retorno à coleção selecionada.
 
 ---
 
@@ -44,12 +80,24 @@
 
 ## 3. Pendências / Bloqueios Conhecidos
 
+### Revisão Big Picture — 2026-12-03
+- Home usa as fileiras reais completas em `ConsoleHomeRows`, com seleção e rolagem horizontal independentes por fileira; voltar de franquias preserva o ponto anterior. Transição vertical contínua por transform, sem remontar fileiras, respeitando movimento reduzido.
+- Página do jogo com banner, capa, lojas, ação explícita de jogar/instalar, favoritos, visão geral, sessões e gerenciamento de status/loja padrão. Instalação reutiliza `request_install_game` nas lojas já suportadas, sem novos comandos IPC.
+- Conquistas do Console priorizam dados Steam e mantêm uma fonte alternativa por jogo quando Steam está indisponível; detalhes usam somente a loja escolhida para conquistas (Steam prioritária), ícones, descrição/raridade e filtros Todas/Desbloqueadas/Pendentes. Banco real inspecionado por cópia temporária: Batman Arkham Knight tem 113 Steam (90 desbloqueadas) e 113 Xbox (cache Galaxy); a UI não soma mais as duas fontes.
+- Sincronização Steam solicita `l=brazilian` para estado e schema; pt-BR depende da tradução disponibilizada pelo jogo e requer nova sincronização explícita. Não foram alterados manualmente dados de conquistas nem executada sincronização remota nesta sessão.
+- Estatísticas separadas em semana, ranking, plataformas/sessões e Replay de quatro capítulos (protagonista, Top 5, sagas, retrato). Replay identifica o período como todo o histórico, sem apresentar totais vitalícios como dados anuais.
+- Disco filtrado ocupa toda a largura superior; barra mantém proporções reais. Temas aplicados por tokens a canvas, superfícies, bordas, foco, navegação e detalhes, inclusive transparências; paletas também selecionáveis diretamente.
+- Validação: TypeScript, Biome (55 arquivos), 11 testes Vitest, `cargo fmt --all -- --check`, 35 testes `cargo test -p nexus-core --lib --offline`, `cargo clippy -p nexus-core --lib --offline -- -D warnings` e Vite build aprovados. Build mantém aviso conhecido de chunk >500 kB. Conferência Playwright com fixtures exclusivas de teste em 1440×900 e 1280×720: posição horizontal preservada, transição intermediária real, movimento reduzido, contagem 90/113, instalação disponível sem execução, disco em largura total, mudança efetiva de tema e nenhum erro JS.
+- Limites: controle físico, execução real de instalação e tradução retornada ao vivo pela Steam não foram testados. Alterações pré-existentes em `Cargo.lock` e `GameGrid.tsx` foram preservadas.
+
+
+
 - **Auditoria Cargo (`cargo-audit`):** ainda não instalado globalmente; opcional via `cargo install cargo-audit`.
 - **Limitações honestas de APIs externas:** Battle.net (`CachedData.db` não armazena biblioteca não instalada) e Rockstar (`titles.dat` cifrado) não possuem catálogo local em texto claro nem API pública oficial de biblioteca completa.
 
 ---
 
-## 4. Últimos Resultados de Testes (2026-12-02)
+## 4. Histórico de Testes (2026-12-02; validação atual de 2026-12-03 na seção 3)
 
 - `cargo fmt --all -- --check`: **PASSOU** (0 diffs)
 - `cargo clippy -p nexus-domain -p nexus-database --all-targets -- -D warnings`: **PASSOU** (0 warnings, 0 erros)
@@ -66,3 +114,53 @@
 1. **Build Release Windows (`.exe` / instalador NSIS/MSI)** via `pnpm tauri build`.
 2. **Curadoria da Biblioteca Real (Lotes 2 a 7):** revisão opcional dos jogos pausados/zerados com conquistas altas.
 3. **Auditoria de dependências (`cargo-audit`)** e otimização de bundle frontend (code-splitting por rota).
+
+### Ajustes após revisão dos prints — 2026-12-03
+
+- Home do Big Picture reformulada com destaque no jogo, capas sem metadados repetidos, fileiras reais e transição vertical; posições horizontais preservadas. Franquias com altura natural e mosaico maior, sem esticamento.
+- Página do jogo usa seleção explícita e navegação espacial pelo controle, independente do foco nativo da WebView; ações continuam usando os comandos existentes.
+- Conquistas priorizam Steam quando há dados; sem dados Steam, mostram uma loja disponível identificada, sem somar contagens entre lojas. Nenhuma nova integração ou alteração de banco nesta revisão.
+- Validação desta revisão: TypeScript, Biome (55 arquivos), 11 testes Vitest e build Vite; Playwright com fixtures em 1440×900/1280×720, incluindo D-pad/A/B via Gamepad API, foco nativo removido e preservação de rolagem. Controle físico não validado. Nenhum jogo ou instalação real executado. Aviso de bundle >500 kB permanece.
+
+### Navegação, descrições e gerenciamento no Big Picture — 2026-12-03
+
+- Conquistas: movimento horizontal permanece na mesma linha; prioriza o card vizinho em vez dos filtros superiores. Ranking: cima/baixo navega para a linha anterior/seguinte, preservando a coluna conforme a geometria real da grade.
+- Detalhes > Gerenciar: seletor de artes reutilizado do PC com suporte ao controle. Alterações de capa atualizam biblioteca, Home, conquistas e estatísticas. Recomps/GameWave podem ser removidos com confirmação e opção de preservar histórico; nenhum arquivo de jogo é apagado.
+- Emuladores & Recomps: botão Adicionar Recomp e atalho X; cadastro de título, plataforma e executável/script validado pelo backend existente. Texto e seletor de arquivos ainda usam teclado/seletor nativo.
+- Descrições vazias: `fill_missing_game_description` recebe apenas UUID canônico; consulta Steam e fallback GOG por IDs/aliases existentes, sem adivinhar por título. Preserva descrições já preenchidas, limita timeout/resposta, converte HTML em texto e guarda no SQLite para uso offline. Outras lojas continuam usando os dados importados disponíveis. Corrigido preenchimento de descrições vazias na descoberta.
+- Validação: TypeScript, Biome (57 arquivos), 12 testes frontend, 39 testes core, 18 testes database (1 teste real ignorado), rustfmt, Clippy core e build Vite aprovados. Playwright validou os cinco fluxos com Gamepad API e mutações simuladas; respostas reais públicas Steam (208650) e GOG (1207658924) conferidas sem alterar a biblioteca real.
+- Pendente: `cargo check -p nexus-desktop` falhou no windres por espaços no caminho. Tentativa de alias temporário bloqueada pelo ambiente; revisão automática da escalada não pôde concluir por limite de uso (não foi uma decisão de insegurança). Novo IPC de descrição requer recompilar/reiniciar o backend. Controle físico e operações reais de cadastro/remoção não executados. Aviso do bundle >500 kB permanece.
+
+- Regressão adicional corrigida: ao reativar uma camada após fechar um modal, o controle amostra os botões antes de aceitar novos comandos, impedindo que o mesmo B feche também a página por trás. Teste unitário cobre pressão ocorrida entre as amostragens; fluxos Playwright repetidos após a correção.
+
+### Descrições complementares, teclado virtual e 10 temas — 2026-12-03
+
+- PC e Big Picture: página do jogo > Visão geral/Sobre > **Buscar ou editar descrição**. Busca ScreenScraper, Wikipedia em português e IGDB, priorizando resultados em português. Associação ao jogo original/edição é confirmada pelo usuário; nenhum resultado por título é aplicado automaticamente. Steam/GOG continuam preenchendo descrições vazias por IDs conhecidos.
+- Configurar fontes: credenciais de API exclusivamente no Windows Credential Manager; Wikipedia dispensa chave. ScreenScraper exige credenciais de desenvolvedor aprovadas; IGDB usa app Twitch. DeepL API Free traduz para pt-BR somente por ação explícita, com chave própria e identificação da tradução. Português das fontes não é necessariamente pt-BR.
+- Fonte, idioma, créditos e edição manual aparecem junto à descrição. Cache SQLite e proteção de texto existente; migration aditiva `0008_description_sources.sql` testada em banco temporário, não aplicada ao banco real nesta sessão. Candidatos expiram em 24 h e só podem ser aplicados ao jogo da consulta. Sem segredos no SQLite.
+- Teclado virtual do Console: A em campos de texto abre letras/acento/símbolos; direcional navega, A digita, X apaga, Y insere espaço, LB/RB move cursor, LT alterna maiúsculas, RT símbolos, Start conclui e B cancela. Herda todas as cores do tema e bloqueia comandos da camada inferior. Seletor de arquivos do Windows continua nativo.
+- Cinco temas novos: Amethyst Night, Amber Arcade, Arctic Teal, Sakura Dusk e Copper Studio; total 10 no PC/Console. Alteram fundo, superfícies, bordas e destaque; escolha usa a persistência existente.
+- Validação: 14 testes frontend; TypeScript/Biome; build Vite; 41 testes core + 18 database (1 real ignorado); rustfmt e Clippy core. Playwright em 1280×720 com Gamepad API simulada confirmou teclado/isolamento/tema e busca/seleção/aplicação/créditos com IPC simulado. Wikipedia consultada de verdade (Majora's Mask, 2.535 caracteres), sem alterar biblioteca. ScreenScraper/IGDB/DeepL ainda não validados com credenciais reais; controle físico não testado.
+- Pendente: recompilar backend Tauri para novos comandos/migration. Check nativo segue bloqueado por windres com caminhos contendo espaços; tentativa anterior de alias temporário não autorizada pelo ambiente, e revisão automática da escalada não concluiu por limite de uso. Bundle Vite continua acima de 500 kB. Não há novo executável gerado nem encerramento de fase.
+
+### APIs em Configurações, softwares e galeria — 2026-12-03
+
+- Configurações PC: `APIs de descrições` junto às seções Steam/SteamGridDB. Big Picture: Configurações > APIs de descrições, com navegação e teclado virtual. Mesmos nomes de credenciais no cofre, sem migração/recadastro; IGDB primeiro, ScreenScraper/DeepL opcionais. Editor do jogo agora só busca/edita/vincula referências.
+- Seletor de artes do Console: margem interna de rolagem e foco desenhado dentro do card, incluindo borda sobre a imagem; não cresce para fora do viewport. Validado com 25 artes simuladas em 1280×720.
+- Softwares Steam: classificação oficial `IStoreService/GetAppList` com `include_games=false`/`include_software=true`, usando a chave Steam já configurada. Executa na sincronização Steam ou botão `Separar softwares da Steam` em Configurações. AppIDs ficam em cache para novas descobertas. Sem heurística por título e sem exclusão de jogos/arquivos/histórico.
+- Biblioteca PC/Console possui filtro Softwares; jogos são a visão padrão. Softwares saem da Home, recomendações, conquistas agregadas, totais/horas/rankings/plataformas/backlog/sessões semanais e NEXUS Replay. Permanecem no armazenamento, histórico individual e exportação/backup.
+- Detalhes PC/Console > Imagens e avaliações: até seis screenshots locais, ampliação inline e cache offline. Jogos vinculados Steam consultam appdetails; ISOs/Recomps/qualquer item podem selecionar o jogo original no editor IGDB e usar `Vincular imagens e avaliações`, sem sobrescrever a descrição.
+- Notas identificadas: Metacritic PC quando fornecido pela Steam; crítica agregada IGDB separada e com contagem. Nunca converte a nota IGDB em Metacritic nem inventa zero quando indisponível. Referência original e data visíveis; nem todas as edições possuem nota. Referência IGDB persistida por ID e atualizada explicitamente, sem adivinhação por título.
+- Segurança/cache: migration aditiva 0009 `game_media`; screenshots JPEG até 4 MiB, até seis por jogo, hosts exatos autorizados, HTTPS sem redirects, protocolo local por UUID/índice apenas. Chaves nunca em SQLite ou logs. Biblioteca real não alterada nesta rodada.
+- Evidências: TypeScript/Biome (63 arquivos)/14 testes frontend/build Vite; 43 testes core + 19 database (1 real ignorado), rustfmt/Clippy core. Regressão cobre exclusão de softwares de estatísticas sem apagar sessões/armazenamento, fontes/limites de notas/cache/UUID. Playwright validou Configurações, teclado/salvar API, ação de classificação, galeria/notas e foco de artes com IPC simulado. Consultas públicas reais: Portal 2 retornou Metacritic 95; Batman Arkham Knight retornou screenshots sem Metacritic.
+- Limites: classificação autenticada Steam e consulta IGDB com credenciais do usuário não executadas nesta rodada. Controle físico não validado. Novo check nativo ainda falhou em windres por espaços no caminho do cache deste ambiente; frontend/core aprovados, shell novo não validado em executável. Usuário informou ter recompilado a versão anterior; estas mudanças requerem nova recompilação. Bundle ~888 kB, aviso >500 kB permanece.
+
+### Galerias automáticas — 2026-12-04
+
+A galeria inicia em segundo plano com prioridade para instalados. Passaram 47 testes do core, 19 do banco e 16 da interface, além do fluxo Big Picture com IPC simulado. O build da interface passou. O check nativo parou no windres com o caminho contendo espaços.
+
+### Home e logos — 2026-12-04
+
+Home da Etapa 1 verificada com controle simulado em 1280×720 e 1920×1080. TypeScript, Vite, 49 testes do core e 19 do banco aprovados (1 teste de máquina ignorado). Busca de logos implementada, validação autenticada no executável pendente.
+
+Big Picture · 05/12/2026. Emuladores & Recomps ganhou seleção horizontal por sistema, pixel art do console e ícones da plataforma. TypeScript, build e 34 testes de frontend passaram. Biome aprovou os arquivos alterados. A verificação global ainda aponta a formatação de RecompsPage.tsx e avisos de CSS.

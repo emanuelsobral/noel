@@ -20,8 +20,8 @@ use nexus_domain::{
     StorageOverview, StorageVolumeGroup, SyncProviderResult, SyncRunStatus, SyncRunView, TagView,
     TopPlayedGameItem, UpdateGameUserData, UpdateLocalLaunchInput, UpsertAccountRecord,
     UpsertAchievementRecord, UpsertGameDiscInput, ValidationStatus, VolumeStorageSummary,
-    WeeklyPlayedGameItem, WishlistItemView, extract_volume_root, normalize_dedup_title,
-    normalize_sort_title, normalize_windows_path, title_token_similarity,
+    WeeklyPlayedGameItem, WishlistDealsPatch, WishlistItemView, extract_volume_root,
+    normalize_dedup_title, normalize_sort_title, normalize_windows_path, title_token_similarity,
 };
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 use sqlx::{QueryBuilder, Row, Sqlite, SqlitePool};
@@ -97,7 +97,10 @@ impl NexusDatabase {
             .journal_mode(SqliteJournalMode::Wal)
             .synchronous(SqliteSynchronous::Normal)
             .foreign_keys(true)
-            .busy_timeout(std::time::Duration::from_secs(10));
+            .busy_timeout(std::time::Duration::from_secs(10))
+            .pragma("cache_size", "-32000")
+            .pragma("temp_store", "MEMORY")
+            .pragma("mmap_size", "134217728");
 
         let pool = SqlitePoolOptions::new()
             .max_connections(8)
@@ -661,6 +664,8 @@ impl NexusDatabase {
             .await?;
         }
 
+        sqlx::query("UPDATE games SET game_kind='software' WHERE id=?1 AND EXISTS (SELECT 1 FROM provider_games pg JOIN json_each(COALESCE((SELECT value_json FROM user_preferences WHERE key='steam_software_appids'),'[]')) ids ON CAST(ids.value AS TEXT)=pg.external_id WHERE pg.game_id=games.id AND pg.provider_id='steam')")
+            .bind(game_id.to_string()).execute(&mut *tx).await?;
         tx.commit().await?;
         Ok(game_id)
     }
@@ -693,7 +698,7 @@ impl NexusDatabase {
             UPDATE games
             SET canonical_title = CASE WHEN ?1 THEN canonical_title ELSE ?2 END,
                 sort_title = CASE WHEN ?1 THEN sort_title ELSE ?3 END,
-                description = COALESCE(description, ?4),
+                description = COALESCE(NULLIF(trim(description), ''), ?4),
                 developer = COALESCE(developer, ?5),
                 publisher = COALESCE(publisher, ?6),
                 release_date = COALESCE(release_date, ?7),
@@ -1963,6 +1968,13 @@ impl NexusDatabase {
             "#,
         );
 
+        qb.push(if filter.software_only {
+            " AND g.game_kind = 'software'"
+        } else if !filter.include_software {
+            " AND g.game_kind != 'software'"
+        } else {
+            ""
+        });
         if !filter.include_hidden {
             qb.push(" AND g.is_hidden = 0");
             if self.is_hide_mac_only_steam_apps_enabled().await? {
@@ -2369,7 +2381,7 @@ impl NexusDatabase {
             FROM games g
             LEFT JOIN provider_games pg ON pg.game_id = g.id
             LEFT JOIN installations i ON i.provider_game_id = pg.id
-            WHERE g.is_hidden = 0
+            WHERE g.is_hidden = 0 AND g.game_kind != 'software'
               AND g.is_removed_from_launcher = 0
               AND EXISTS (
                 SELECT 1 FROM provider_games pgown
@@ -2399,7 +2411,7 @@ impl NexusDatabase {
             self.compute_personalized_home_shelves(&all_visible).await?;
 
         let release_rows = sqlx::query(
-            "SELECT id, release_date FROM games WHERE is_hidden = 0 AND COALESCE(is_removed_from_launcher, 0) = 0 AND release_date IS NOT NULL",
+            "SELECT id, release_date FROM games WHERE is_hidden = 0 AND game_kind != 'software' AND COALESCE(is_removed_from_launcher, 0) = 0 AND release_date IS NOT NULL",
         )
         .fetch_all(&self.pool)
         .await?;
@@ -2447,7 +2459,7 @@ impl NexusDatabase {
                 COUNT(DISTINCT pg.game_id) AS total,
                 COUNT(DISTINCT CASE WHEN i.install_state = 'installed' THEN pg.game_id END) AS installed
             FROM provider_games pg
-            JOIN games g ON g.id = pg.game_id AND g.is_hidden = 0 AND g.is_removed_from_launcher = 0
+            JOIN games g ON g.id = pg.game_id AND g.is_hidden = 0 AND g.game_kind != 'software' AND g.is_removed_from_launcher = 0
             LEFT JOIN installations i ON i.provider_game_id = pg.id
             WHERE pg.entitlement_type != 'former_subscription'
             GROUP BY pg.provider_id
@@ -2514,6 +2526,26 @@ impl NexusDatabase {
             volume_stats,
             pending_conflicts_count,
         })
+    }
+
+    /// Lightweight single-column primary-key lookup for the `nexusart://` protocol handler.
+    /// Avoids the 7-query full `get_game_detail` load on every cover/banner render.
+    pub async fn get_game_artwork_path(
+        &self,
+        game_id: Uuid,
+        kind: ArtworkKind,
+    ) -> Result<Option<String>, DatabaseError> {
+        let query = match kind {
+            ArtworkKind::Cover => "SELECT cover_cache_path FROM games WHERE id = ?1",
+            ArtworkKind::Banner => "SELECT banner_cache_path FROM games WHERE id = ?1",
+            ArtworkKind::Logo => "SELECT logo_cache_path FROM games WHERE id = ?1",
+            ArtworkKind::Icon => "SELECT icon_cache_path FROM games WHERE id = ?1",
+        };
+        let row: Option<(Option<String>,)> = sqlx::query_as(query)
+            .bind(game_id.to_string())
+            .fetch_optional(&self.pool)
+            .await?;
+        Ok(row.and_then(|(path,)| path))
     }
 
     pub async fn get_game_detail(&self, game_id: Uuid) -> Result<GameDetail, DatabaseError> {
@@ -2909,6 +2941,55 @@ impl NexusDatabase {
             .bind(&id_str)
             .execute(&self.pool)
             .await?;
+        }
+        if let Some(ref sys_opt) = patch.system_name {
+            let cleaned = sys_opt
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let pg_rows = sqlx::query(
+                "SELECT id, source_metadata_json FROM provider_games WHERE game_id = ?1",
+            )
+            .bind(&id_str)
+            .fetch_all(&self.pool)
+            .await?;
+            for pg in pg_rows {
+                let pg_id: String = pg.try_get("id")?;
+                let raw_meta: String = pg
+                    .try_get::<Option<String>, _>("source_metadata_json")
+                    .ok()
+                    .flatten()
+                    .unwrap_or_else(|| "{}".to_string());
+                let mut map = serde_json::from_str::<serde_json::Value>(&raw_meta)
+                    .ok()
+                    .and_then(|v| v.as_object().cloned())
+                    .unwrap_or_default();
+                if let Some(ref sys) = cleaned {
+                    map.insert(
+                        "system_name".to_string(),
+                        serde_json::Value::String(sys.clone()),
+                    );
+                    map.insert(
+                        "source_platform".to_string(),
+                        serde_json::Value::String(sys.clone()),
+                    );
+                } else {
+                    map.remove("system_name");
+                    map.remove("source_platform");
+                }
+                let updated_meta = serde_json::to_string(&serde_json::Value::Object(map))
+                    .unwrap_or_else(|_| "{}".into());
+                sqlx::query(
+                    "UPDATE provider_games SET commercial_origin = ?1, source_metadata_json = ?2, updated_at = ?3 WHERE id = ?4",
+                )
+                .bind(cleaned.as_deref())
+                .bind(&updated_meta)
+                .bind(&now)
+                .bind(&pg_id)
+                .execute(&self.pool)
+                .await?;
+            }
         }
 
         self.get_game_detail(game_id).await
@@ -4000,7 +4081,7 @@ impl NexusDatabase {
                     g.total_playtime_seconds
                 FROM achievements a
                 JOIN games g ON g.id = a.game_id
-                WHERE g.is_hidden = 0 AND g.is_removed_from_launcher = 0 AND a.provider_id = ?1
+                WHERE g.is_hidden = 0 AND g.game_kind != 'software' AND g.is_removed_from_launcher = 0 AND a.provider_id = ?1
                 GROUP BY a.game_id, a.provider_id
                 ORDER BY
                     (CAST(SUM(a.is_unlocked) AS REAL) / COUNT(*)) DESC,
@@ -4026,7 +4107,7 @@ impl NexusDatabase {
                     g.total_playtime_seconds
                 FROM achievements a
                 JOIN games g ON g.id = a.game_id
-                WHERE g.is_hidden = 0 AND g.is_removed_from_launcher = 0
+                WHERE g.is_hidden = 0 AND g.game_kind != 'software' AND g.is_removed_from_launcher = 0
                 GROUP BY a.game_id, a.provider_id
                 ORDER BY
                     (CAST(SUM(a.is_unlocked) AS REAL) / COUNT(*)) DESC,
@@ -4094,7 +4175,7 @@ impl NexusDatabase {
                 SELECT COUNT(*)
                 FROM achievements a
                 JOIN games g ON g.id = a.game_id
-                WHERE g.is_hidden = 0
+                WHERE g.is_hidden = 0 AND g.game_kind != 'software'
                   AND g.is_removed_from_launcher = 0
                   AND a.provider_id = ?1
                   AND a.is_unlocked = 1
@@ -4112,7 +4193,7 @@ impl NexusDatabase {
                 SELECT COUNT(*)
                 FROM achievements a
                 JOIN games g ON g.id = a.game_id
-                WHERE g.is_hidden = 0
+                WHERE g.is_hidden = 0 AND g.game_kind != 'software'
                   AND g.is_removed_from_launcher = 0
                   AND a.is_unlocked = 1
                   AND a.rarity_percent IS NOT NULL
@@ -4130,7 +4211,7 @@ impl NexusDatabase {
                 SELECT a.*, g.canonical_title AS game_title, g.cover_cache_path
                 FROM achievements a
                 JOIN games g ON g.id = a.game_id
-                WHERE g.is_hidden = 0 AND g.is_removed_from_launcher = 0 AND a.is_unlocked = 1 AND a.provider_id = ?1
+                WHERE g.is_hidden = 0 AND g.game_kind != 'software' AND g.is_removed_from_launcher = 0 AND a.is_unlocked = 1 AND a.provider_id = ?1
                 ORDER BY
                     CASE WHEN a.unlocked_at IS NULL THEN 1 ELSE 0 END ASC,
                     a.unlocked_at DESC,
@@ -4147,7 +4228,7 @@ impl NexusDatabase {
                 SELECT a.*, g.canonical_title AS game_title, g.cover_cache_path
                 FROM achievements a
                 JOIN games g ON g.id = a.game_id
-                WHERE g.is_hidden = 0 AND g.is_removed_from_launcher = 0 AND a.is_unlocked = 1
+                WHERE g.is_hidden = 0 AND g.game_kind != 'software' AND g.is_removed_from_launcher = 0 AND a.is_unlocked = 1
                 ORDER BY
                     CASE WHEN a.unlocked_at IS NULL THEN 1 ELSE 0 END ASC,
                     a.unlocked_at DESC,
@@ -4467,6 +4548,7 @@ impl NexusDatabase {
             SELECT ps.*, g.canonical_title AS game_title
             FROM play_sessions ps
             JOIN games g ON g.id = ps.game_id
+            WHERE g.game_kind != 'software'
             ORDER BY ps.started_at DESC
             LIMIT ?1
             "#,
@@ -4525,7 +4607,7 @@ impl NexusDatabase {
                 SUM(CASE WHEN g.backlog_status IN ('completed', 'completed_100') THEN 1 ELSE 0 END) AS completed_games_count,
                 COALESCE(SUM(g.total_playtime_seconds), 0) AS total_playtime_seconds
             FROM games g
-            WHERE g.is_hidden = 0
+            WHERE g.is_hidden = 0 AND g.game_kind != 'software'
               AND EXISTS (
                   SELECT 1 FROM provider_games pg
                   WHERE pg.game_id = g.id AND pg.entitlement_type != 'former_subscription'
@@ -4536,7 +4618,7 @@ impl NexusDatabase {
         .await?;
 
         let sess_row = sqlx::query(
-            "SELECT COUNT(*) AS total_sessions_count, COALESCE(SUM(duration_seconds), 0) AS nexus_tracked_seconds FROM play_sessions",
+            "SELECT COUNT(*) AS total_sessions_count, COALESCE(SUM(duration_seconds), 0) AS nexus_tracked_seconds FROM play_sessions WHERE game_id IN (SELECT id FROM games WHERE game_kind != 'software')",
         )
         .fetch_one(&self.pool)
         .await?;
@@ -4548,7 +4630,7 @@ impl NexusDatabase {
                 COALESCE(SUM(a.is_unlocked), 0) AS unlocked_achievements
             FROM achievements a
             JOIN games g ON g.id = a.game_id
-            WHERE g.is_hidden = 0
+            WHERE g.is_hidden = 0 AND g.game_kind != 'software'
             "#,
         )
         .fetch_one(&self.pool)
@@ -4561,7 +4643,7 @@ impl NexusDatabase {
                 SELECT a.game_id
                 FROM achievements a
                 JOIN games g ON g.id = a.game_id
-                WHERE g.is_hidden = 0
+                WHERE g.is_hidden = 0 AND g.game_kind != 'software'
                 GROUP BY a.game_id, a.provider_id
                 HAVING COUNT(*) > 0 AND SUM(a.is_unlocked) = COUNT(*)
             )
@@ -4591,7 +4673,7 @@ impl NexusDatabase {
                 ), 0) AS official_playtime_seconds,
                 g.cover_cache_path
             FROM games g
-            WHERE g.is_hidden = 0
+            WHERE g.is_hidden = 0 AND g.game_kind != 'software'
               AND g.total_playtime_seconds > 0
               AND EXISTS (
                   SELECT 1 FROM provider_games pg
@@ -4638,7 +4720,7 @@ impl NexusDatabase {
                 ), 0)), 0) AS playtime_seconds
             FROM provider_games pg
             JOIN games g ON g.id = pg.game_id
-            WHERE g.is_hidden = 0 AND pg.entitlement_type != 'former_subscription'
+            WHERE g.is_hidden = 0 AND g.game_kind != 'software' AND pg.entitlement_type != 'former_subscription'
             GROUP BY pg.provider_id
             ORDER BY games_count DESC, pg.provider_id ASC
             "#,
@@ -4660,7 +4742,7 @@ impl NexusDatabase {
             r#"
             SELECT g.backlog_status, COUNT(*) AS count
             FROM games g
-            WHERE g.is_hidden = 0
+            WHERE g.is_hidden = 0 AND g.game_kind != 'software'
               AND EXISTS (
                   SELECT 1 FROM provider_games pg
                   WHERE pg.game_id = g.id AND pg.entitlement_type != 'former_subscription'
@@ -4681,7 +4763,14 @@ impl NexusDatabase {
         }
 
         let recent_sessions = self.list_recent_play_sessions(25).await?;
-        let active_session = self.get_active_play_session().await?;
+        let active_session = match self.get_active_play_session().await? {
+            Some(session)
+                if self.get_game_detail(session.game_id).await?.game_kind != GameKind::Software =>
+            {
+                Some(session)
+            }
+            _ => None,
+        };
 
         let week_cutoff = (Utc::now() - chrono::Duration::days(7)).to_rfc3339();
         let weekly_agg_row = sqlx::query(
@@ -4690,7 +4779,7 @@ impl NexusDatabase {
                 COUNT(*) AS weekly_sessions_count,
                 COALESCE(SUM(duration_seconds), 0) AS weekly_total_seconds
             FROM play_sessions
-            WHERE started_at >= ?1
+            WHERE started_at >= ?1 AND game_id IN (SELECT id FROM games WHERE game_kind != 'software')
             "#,
         )
         .bind(&week_cutoff)
@@ -4720,7 +4809,7 @@ impl NexusDatabase {
                 g.last_played_at,
                 g.cover_cache_path
             FROM games g
-            WHERE g.is_hidden = 0
+            WHERE g.is_hidden = 0 AND g.game_kind != 'software'
               AND COALESCE(g.is_removed_from_launcher, 0) = 0
               AND EXISTS (
                   SELECT 1 FROM provider_games pg
@@ -6609,6 +6698,12 @@ impl NexusDatabase {
             let updated_at = DateTime::parse_from_rfc3339(&r.try_get::<String, _>("updated_at")?)
                 .map(|dt| dt.with_timezone(&Utc))
                 .unwrap_or_else(|_| Utc::now());
+            let deals_updated_at = r
+                .try_get::<Option<String>, _>("deals_updated_at")
+                .ok()
+                .flatten()
+                .and_then(|raw| DateTime::parse_from_rfc3339(&raw).ok())
+                .map(|dt| dt.with_timezone(&Utc));
             list.push(WishlistItemView {
                 id: Uuid::parse_str(&r.try_get::<String, _>("id")?)?,
                 title: r.try_get("title")?,
@@ -6617,6 +6712,22 @@ impl NexusDatabase {
                 target_price: r.try_get("target_price")?,
                 priority: r.try_get("priority")?,
                 notes: r.try_get("notes")?,
+                source: r
+                    .try_get::<Option<String>, _>("source")
+                    .ok()
+                    .flatten()
+                    .unwrap_or_else(|| "manual".to_string()),
+                steam_appid: r.try_get("steam_appid").ok().flatten(),
+                current_price_cents: r.try_get("current_price_cents").ok().flatten(),
+                original_price_cents: r.try_get("original_price_cents").ok().flatten(),
+                discount_percent: r.try_get("discount_percent").ok().flatten(),
+                currency: r.try_get("currency").ok().flatten(),
+                best_deal_store: r.try_get("best_deal_store").ok().flatten(),
+                best_deal_price_cents: r.try_get("best_deal_price_cents").ok().flatten(),
+                best_deal_discount_percent: r.try_get("best_deal_discount_percent").ok().flatten(),
+                best_deal_url: r.try_get("best_deal_url").ok().flatten(),
+                historical_low_cents: r.try_get("historical_low_cents").ok().flatten(),
+                deals_updated_at,
                 created_at,
                 updated_at,
             });
@@ -6686,9 +6797,115 @@ impl NexusDatabase {
             target_price,
             priority,
             notes,
+            source: "manual".to_string(),
+            steam_appid: None,
+            current_price_cents: None,
+            original_price_cents: None,
+            discount_percent: None,
+            currency: None,
+            best_deal_store: None,
+            best_deal_price_cents: None,
+            best_deal_discount_percent: None,
+            best_deal_url: None,
+            historical_low_cents: None,
+            deals_updated_at: None,
             created_at: now_dt,
             updated_at: now_dt,
         })
+    }
+
+    pub async fn upsert_steam_wishlist_item(
+        &self,
+        steam_appid: i64,
+        title: &str,
+        priority: i32,
+    ) -> Result<Uuid, DatabaseError> {
+        let _write_guard = self.write_lock.lock().await;
+        let now = Utc::now().to_rfc3339();
+        let store_url = format!("https://store.steampowered.com/app/{steam_appid}/");
+        let existing: Option<String> =
+            sqlx::query_scalar("SELECT id FROM wishlist_items WHERE steam_appid = ?1 LIMIT 1")
+                .bind(steam_appid)
+                .fetch_optional(&self.pool)
+                .await?;
+
+        if let Some(id_str) = existing {
+            sqlx::query(
+                r#"
+                UPDATE wishlist_items
+                SET title = ?1, store_name = 'Steam', store_url = ?2, priority = ?3, source = 'steam', updated_at = ?4
+                WHERE id = ?5
+                "#,
+            )
+            .bind(title)
+            .bind(&store_url)
+            .bind(priority.clamp(1, 3))
+            .bind(&now)
+            .bind(&id_str)
+            .execute(&self.pool)
+            .await?;
+            return Ok(Uuid::parse_str(&id_str)?);
+        }
+
+        let id = Uuid::new_v4();
+        sqlx::query(
+            r#"
+            INSERT INTO wishlist_items (
+                id, title, store_name, store_url, priority, source, steam_appid, created_at, updated_at
+            )
+            VALUES (?1, ?2, 'Steam', ?3, ?4, 'steam', ?5, ?6, ?6)
+            "#,
+        )
+        .bind(id.to_string())
+        .bind(title)
+        .bind(&store_url)
+        .bind(priority.clamp(1, 3))
+        .bind(steam_appid)
+        .bind(&now)
+        .execute(&self.pool)
+        .await?;
+        Ok(id)
+    }
+
+    pub async fn update_wishlist_deals(
+        &self,
+        item_id: Uuid,
+        patch: &WishlistDealsPatch,
+    ) -> Result<(), DatabaseError> {
+        let _write_guard = self.write_lock.lock().await;
+        let now = Utc::now().to_rfc3339();
+        sqlx::query(
+            r#"
+            UPDATE wishlist_items
+            SET
+                current_price_cents = COALESCE(?1, current_price_cents),
+                original_price_cents = COALESCE(?2, original_price_cents),
+                discount_percent = COALESCE(?3, discount_percent),
+                currency = COALESCE(?4, currency),
+                best_deal_store = COALESCE(?5, best_deal_store),
+                best_deal_price_cents = COALESCE(?6, best_deal_price_cents),
+                best_deal_discount_percent = COALESCE(?7, best_deal_discount_percent),
+                best_deal_url = COALESCE(?8, best_deal_url),
+                historical_low_cents = COALESCE(?9, historical_low_cents),
+                deals_updated_at = ?10,
+                updated_at = ?10
+            WHERE id = ?11
+            "#,
+        )
+        .bind(patch.current_price_cents)
+        .bind(patch.original_price_cents)
+        .bind(patch.discount_percent)
+        .bind(&patch.currency)
+        .bind(&patch.best_deal_store)
+        .bind(patch.best_deal_price_cents)
+        .bind(patch.best_deal_discount_percent)
+        .bind(&patch.best_deal_url)
+        .bind(patch.historical_low_cents)
+        .bind(&now)
+        .bind(item_id.to_string())
+        .execute(&self.pool)
+        .await?;
+        Ok(())
     }
 
     pub async fn delete_wishlist_item(&self, item_id: Uuid) -> Result<(), DatabaseError> {
@@ -6698,6 +6915,16 @@ impl NexusDatabase {
             .execute(&self.pool)
             .await?;
         Ok(())
+    }
+
+    pub async fn clear_all_game_icons(&self) -> Result<u64, DatabaseError> {
+        let _write_guard = self.write_lock.lock().await;
+        let res = sqlx::query(
+            "UPDATE games SET icon_cache_path = NULL WHERE icon_cache_path IS NOT NULL",
+        )
+        .execute(&self.pool)
+        .await?;
+        Ok(res.rows_affected())
     }
 
     pub async fn list_game_play_sessions(
@@ -7056,6 +7283,80 @@ mod tests {
             },
             source_metadata_json: "{}".into(),
         }
+    }
+
+    #[tokio::test]
+    async fn software_is_separate_and_excluded_from_all_game_statistics()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let db = NexusDatabase::connect_in_memory().await?;
+        db.upsert_provider_descriptor(&sample_descriptor("steam", "Steam"))
+            .await?;
+        db.set_preference("steam_software_appids", "[431960]")
+            .await?;
+        let mut software = sample_installation("steam", "431960", "Wallpaper Engine");
+        software.playtime_seconds = Some(10000);
+        let sid = db.upsert_discovered_installation(&software).await?;
+        let mut game = sample_installation("steam", "620", "Portal 2");
+        game.playtime_seconds = Some(3600);
+        let gid = db.upsert_discovered_installation(&game).await?;
+        let session = db
+            .start_play_session(sid, None, "steam", Some("wallpaper.exe"), Some(123))
+            .await?;
+        db.checkpoint_play_session(session, 600).await?;
+        assert_eq!(db.get_game_detail(sid).await?.game_kind, GameKind::Software);
+        assert_eq!(db.list_games(&LibraryFilter::default()).await?[0].id, gid);
+        assert_eq!(
+            db.list_games(&LibraryFilter {
+                software_only: true,
+                ..Default::default()
+            })
+            .await?[0]
+                .id,
+            sid
+        );
+        db.upsert_achievements_batch(&[UpsertAchievementRecord {
+            game_id: sid,
+            provider_id: "steam".into(),
+            external_game_id: "431960".into(),
+            api_key: "SAMPLE".into(),
+            name: "Software achievement".into(),
+            description: None,
+            icon_unlocked_url: None,
+            icon_locked_url: None,
+            is_hidden: false,
+            is_unlocked: true,
+            unlocked_at: Some(Utc::now()),
+            rarity_percent: Some(1.0),
+            source: AchievementSource::OfficialSteam,
+        }])
+        .await?;
+        let stats = db.get_gamer_statistics_overview().await?;
+        assert_eq!(stats.total_owned_games, 1);
+        assert_eq!(stats.total_playtime_seconds, 3600);
+        assert_eq!(stats.total_sessions_count, 0);
+        assert_eq!(stats.nexus_tracked_seconds, 0);
+        assert_eq!(stats.weekly_sessions_count, 0);
+        assert_eq!(stats.weekly_total_seconds, 0);
+        assert_eq!(stats.total_achievements, 0);
+        assert_eq!(stats.perfect_games_count, 0);
+        assert!(stats.active_session.is_none());
+        assert!(stats.recent_sessions.is_empty());
+        assert!(stats.top_played_games.iter().all(|g| g.game_id != sid));
+        assert!(stats.weekly_top_games.iter().all(|g| g.game_id != sid));
+        assert_eq!(stats.platform_breakdown[0].games_count, 1);
+        assert_eq!(
+            db.get_achievements_overview(None).await?.total_achievements,
+            0
+        );
+        let dashboard = db.get_dashboard_summary().await?;
+        assert_eq!(dashboard.total_games, 1);
+        assert_eq!(dashboard.total_playtime_seconds, 3600);
+        assert!(dashboard.recently_added.iter().all(|g| g.id != sid));
+        assert_eq!(db.get_storage_overview().await?.total_installed_games, 2);
+        db.upsert_discovered_installation(&software).await?;
+        assert_eq!(db.get_game_detail(sid).await?.game_kind, GameKind::Software);
+        assert_eq!(db.list_game_play_sessions(sid, 100).await?.len(), 1);
+        Ok(())
     }
 
     #[tokio::test]

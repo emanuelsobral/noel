@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { playConsoleSound } from '../lib/consoleAudio';
+import { useConsoleKeyboard } from '../store/consoleKeyboardStore';
 
 export interface ConsoleInputHandlers {
   onLeft: () => void;
@@ -13,6 +15,7 @@ export interface ConsoleInputHandlers {
   onNextTab?: () => void; // RB / R1 / E
   onPrevSubTab?: () => void; // LT / L2 / [
   onNextSubTab?: () => void; // RT / R2 / ]
+  onLeftStickPress?: () => void; // L3 / S
   onMenu?: () => void; // Start / Options / R
 }
 
@@ -22,12 +25,56 @@ const STICK_DEADZONE = 0.58;
 const INITIAL_REPEAT_DELAY_MS = 340;
 const CONTINUOUS_REPEAT_MS = 135;
 
+// Resolve the visible layer first so a dialog at its scroll limit never moves the page behind it.
+function scrollConsolePage(delta: number): boolean {
+  const root = document.querySelector<HTMLElement>('.console-mode');
+  if (!root) return false;
+  const dialogs = [...document.querySelectorAll<HTMLElement>('[role="dialog"]')].filter(
+    (node) => node.getClientRects().length > 0,
+  );
+  const layer = dialogs.at(-1) ?? root;
+  const scrollable = (node: HTMLElement) =>
+    node.clientHeight > 0 &&
+    node.scrollHeight > node.clientHeight + 1 &&
+    /^(auto|scroll)$/.test(getComputedStyle(node).overflowY);
+  const focused =
+    layer.querySelector<HTMLElement>('[data-console-focused="true"]') ?? document.activeElement;
+  const targets: HTMLElement[] = [];
+  for (
+    let node = focused;
+    node instanceof HTMLElement && layer.contains(node);
+    node = node.parentElement
+  ) {
+    if (scrollable(node)) targets.push(node);
+    if (node === layer) break;
+  }
+  if (!targets.length) {
+    const areas = [
+      layer,
+      ...layer.querySelectorAll<HTMLElement>('[class*="overflow"], main'),
+    ].filter(scrollable);
+    areas.sort((a, b) => b.clientHeight * b.clientWidth - a.clientHeight * a.clientWidth);
+    if (areas[0]) targets.push(areas[0]);
+  }
+  const target = targets.find((el) =>
+    delta < 0 ? el.scrollTop > 0 : el.scrollTop + el.clientHeight < el.scrollHeight - 1,
+  );
+  target?.scrollBy({ top: delta, behavior: 'instant' });
+  return targets.length > 0 || layer !== root || !root.querySelector('.console-home-viewport');
+}
+
 /**
  * Console-grade Gamepad (XInput / Xbox / DualSense / Standard) + Keyboard input hook.
  * Uses a ref for handlers so the requestAnimationFrame loop mounts ONCE and never resets
  * repeat timers on React re-renders (fixing multi-item skipping).
  */
-export function useConsoleGamepad(handlers: ConsoleInputHandlers, disabled = false) {
+export function useConsoleGamepad(
+  handlers: ConsoleInputHandlers,
+  disabled = false,
+  keyboardOwner = false,
+) {
+  const keyboardOpen = useConsoleKeyboard((s) => Boolean(s.target));
+  disabled = disabled || (keyboardOpen && !keyboardOwner);
   const handlersRef = useRef<ConsoleInputHandlers>(handlers);
   handlersRef.current = handlers;
 
@@ -40,6 +87,10 @@ export function useConsoleGamepad(handlers: ConsoleInputHandlers, disabled = fal
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (disabledRef.current) return;
+      if (e.repeat && (e.key === 'Enter' || e.key === ' ')) {
+        e.preventDefault();
+        return;
+      }
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -56,66 +107,101 @@ export function useConsoleGamepad(handlers: ConsoleInputHandlers, disabled = fal
       switch (e.key) {
         case 'ArrowLeft':
           e.preventDefault();
+          playConsoleSound('move');
           h.onLeft();
           break;
         case 'ArrowRight':
           e.preventDefault();
+          playConsoleSound('move');
           h.onRight();
           break;
         case 'ArrowUp':
           e.preventDefault();
+          playConsoleSound('moveVertical');
           h.onUp();
           break;
         case 'ArrowDown':
           e.preventDefault();
+          playConsoleSound('moveVertical');
           h.onDown();
           break;
         case 'Enter':
         case ' ':
           e.preventDefault();
+          playConsoleSound('confirm');
           h.onConfirm();
           break;
         case 'Escape':
         case 'Backspace':
           e.preventDefault();
+          playConsoleSound('back');
           h.onBack();
           break;
         case 'q':
         case 'Q':
           e.preventDefault();
-          h.onPrevTab?.();
+          if (h.onPrevTab) {
+            playConsoleSound('tab');
+            h.onPrevTab();
+          }
           break;
         case 'e':
         case 'E':
           e.preventDefault();
-          h.onNextTab?.();
+          if (h.onNextTab) {
+            playConsoleSound('tab');
+            h.onNextTab();
+          }
           break;
         case '[':
           e.preventDefault();
-          h.onPrevSubTab?.();
+          if (h.onPrevSubTab) {
+            playConsoleSound('subtab');
+            h.onPrevSubTab();
+          }
           break;
         case ']':
           e.preventDefault();
-          h.onNextSubTab?.();
+          if (h.onNextSubTab) {
+            playConsoleSound('subtab');
+            h.onNextSubTab();
+          }
           break;
         case 'f':
         case 'F':
         case 'x':
         case 'X':
           e.preventDefault();
-          h.onActionX?.();
+          if (h.onActionX) {
+            playConsoleSound('action');
+            h.onActionX();
+          }
           break;
         case 'i':
         case 'I':
         case 'y':
         case 'Y':
           e.preventDefault();
-          h.onActionY?.();
+          if (h.onActionY) {
+            playConsoleSound('action');
+            h.onActionY();
+          }
+          break;
+        case 's':
+        case 'S':
+          if (h.onLeftStickPress && !e.ctrlKey && !e.metaKey && !e.altKey) {
+            e.preventDefault();
+            playConsoleSound('action');
+            h.onLeftStickPress();
+          }
           break;
         case 'r':
         case 'R':
           e.preventDefault();
-          h.onMenu?.();
+          if (h.onMenu) {
+            playConsoleSound('action');
+            h.onMenu();
+          }
           break;
         default:
           break;
@@ -142,21 +228,55 @@ export function useConsoleGamepad(handlers: ConsoleInputHandlers, disabled = fal
     let activeDir: Direction = null;
     let nextRepeatAt = 0;
     const prevButtons: Record<number, boolean> = {};
+    let buttonsInitialized = false;
+    let wasDisabled = disabledRef.current;
 
     const fireDirection = (dir: Exclude<Direction, null>) => {
       const h = handlersRef.current;
+      playConsoleSound(dir === 'left' || dir === 'right' ? 'move' : 'moveVertical');
       if (dir === 'left') h.onLeft();
       else if (dir === 'right') h.onRight();
       else if (dir === 'up') h.onUp();
       else if (dir === 'down') h.onDown();
     };
 
+    let lastFrame = 0;
+    let shelfDirection = 0;
+    let nextShelfAt = 0;
     const poll = (now: number) => {
-      if (!disabledRef.current && navigator.getGamepads) {
+      const elapsed = Math.min(40, Math.max(0, now - lastFrame));
+      lastFrame = now;
+      if (!document.hidden && navigator.getGamepads) {
         const pads = navigator.getGamepads();
         const pad = pads.find((p): p is Gamepad => Boolean(p?.connected));
 
         if (pad) {
+          // A newly opened page must wait for release before accepting held buttons.
+          // Keep sampling while disabled so closing an overlay cannot replay its input.
+          if (!buttonsInitialized || disabledRef.current || wasDisabled) {
+            wasDisabled = disabledRef.current;
+            pad.buttons.forEach((btn, idx) => {
+              prevButtons[idx] = btn.pressed || btn.value > (idx === 6 || idx === 7 ? 0.45 : 0.5);
+            });
+            buttonsInitialized = true;
+            activeDir = null;
+            nextRepeatAt = 0;
+            rafId = window.requestAnimationFrame(poll);
+            return;
+          }
+          const stick = pad.axes[3] ?? 0;
+          if (Math.abs(stick) > 0.2) {
+            const direction = Math.sign(stick);
+            const delta = direction * ((Math.abs(stick) - 0.2) / 0.8) * elapsed * 1.2;
+            if (!scrollConsolePage(delta) && (direction !== shelfDirection || now >= nextShelfAt)) {
+              // Home uses a translated shelf track instead of a native vertical scroll area.
+              playConsoleSound('moveVertical');
+              if (direction < 0) handlersRef.current.onUp();
+              else handlersRef.current.onDown();
+              shelfDirection = direction;
+              nextShelfAt = now + 320;
+            }
+          } else shelfDirection = 0;
           // Determine single dominant direction (prevents accidental diagonal double-jumps)
           const dUp = pad.buttons[12]?.pressed ?? false;
           const dDown = pad.buttons[13]?.pressed ?? false;
@@ -206,15 +326,48 @@ export function useConsoleGamepad(handlers: ConsoleInputHandlers, disabled = fal
           };
 
           const h = handlersRef.current;
-          if (isEdge(0)) h.onConfirm(); // A / Cross
-          if (isEdge(1)) h.onBack(); // B / Circle
-          if (isEdge(2)) h.onActionX?.(); // X / Square
-          if (isEdge(3)) h.onActionY?.(); // Y / Triangle
-          if (isEdge(4)) h.onPrevTab?.(); // LB / L1
-          if (isEdge(5)) h.onNextTab?.(); // RB / R1
-          if (isEdge(6, 0.45)) h.onPrevSubTab?.(); // LT / L2
-          if (isEdge(7, 0.45)) h.onNextSubTab?.(); // RT / R2
-          if (isEdge(9)) h.onMenu?.(); // Start / Options
+          if (isEdge(0)) {
+            playConsoleSound('confirm');
+            h.onConfirm(); // A / Cross
+          }
+          if (isEdge(1)) {
+            playConsoleSound('back');
+            h.onBack(); // B / Circle
+          }
+          if (isEdge(2) && h.onActionX) {
+            playConsoleSound('action');
+            h.onActionX(); // X / Square
+          }
+          if (isEdge(3) && h.onActionY) {
+            playConsoleSound('action');
+            h.onActionY(); // Y / Triangle
+          }
+          if (isEdge(4) && h.onPrevTab) {
+            playConsoleSound('tab');
+            h.onPrevTab(); // LB / L1
+          }
+          if (isEdge(5) && h.onNextTab) {
+            playConsoleSound('tab');
+            h.onNextTab(); // RB / R1
+          }
+          if (isEdge(6, 0.45) && h.onPrevSubTab) {
+            playConsoleSound('subtab');
+            h.onPrevSubTab(); // LT / L2
+          }
+          if (isEdge(7, 0.45) && h.onNextSubTab) {
+            playConsoleSound('subtab');
+            h.onNextSubTab(); // RT / R2
+          }
+          if (isEdge(10) && h.onLeftStickPress) {
+            playConsoleSound('action');
+            h.onLeftStickPress();
+          }
+          if (isEdge(9) && h.onMenu) {
+            playConsoleSound('action');
+            h.onMenu(); // Start / Options
+          }
+        } else {
+          buttonsInitialized = false;
         }
       }
 

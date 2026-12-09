@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+﻿import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Check,
   ExternalLink,
@@ -275,16 +275,16 @@ export function HydraPage() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#232B3D] bg-[#0D1017] px-6 py-4">
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-subtle-border bg-canvas px-6 py-4">
         <div>
           <div className="flex flex-wrap items-center gap-2.5">
             <h1
-              className="text-xl font-semibold tracking-tight text-[#EEF2FA]"
+              className="text-xl font-semibold tracking-tight text-ink-primary"
               style={{ fontFamily: 'var(--font-display)' }}
             >
               Hydra Launcher
             </h1>
-            <span className="rounded border border-[#232B3D] bg-[#11151E] px-2 py-0.5 text-[11px] font-medium text-[#94A0B8]">
+            <span className="rounded border border-subtle-border bg-surface px-2 py-0.5 text-[11px] font-medium text-ink-secondary">
               Organização local (LocalUnmanaged)
             </span>
             {hydraProvider && (
@@ -292,14 +292,14 @@ export function HydraPage() {
                 className={`rounded px-2 py-0.5 text-[11px] font-medium ${
                   hydraProvider.client_detected
                     ? 'bg-[#2FD187]/15 text-[#2FD187]'
-                    : 'bg-[#232B3D] text-[#94A0B8]'
+                    : 'bg-[#232B3D] text-ink-secondary'
                 }`}
               >
                 {hydraProvider.client_detected ? 'Cliente detectado' : 'Não detectado'}
               </span>
             )}
           </div>
-          <p className="mt-1 text-xs text-[#94A0B8]">
+          <p className="mt-1 text-xs text-ink-secondary">
             Aba separada dedicada aos jogos locais registrados no Hydra ({games.length} registros ·{' '}
             {installedCount} com executável no disco). Mantidos isolados das licenças comerciais.
           </p>
@@ -309,7 +309,7 @@ export function HydraPage() {
           <button
             type="button"
             onClick={() => void handleStartBatchFolderScan()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#4C82FF]/40 bg-[#4C82FF]/15 px-3 py-1.5 text-xs font-medium text-[#CFE0FF] hover:bg-[#4C82FF]/25"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-accent/40 bg-accent/15 px-3 py-1.5 text-xs font-medium text-ink-primary hover:bg-accent/25"
           >
             <FolderSearch className="h-3.5 w-3.5" />
             Escanear pasta em lote
@@ -320,7 +320,7 @@ export function HydraPage() {
               type="button"
               disabled={openClientMutation.isPending}
               onClick={() => openClientMutation.mutate()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#232B3D] bg-[#181E2B] px-3 py-1.5 text-xs font-medium text-[#EEF2FA] hover:border-[#3A4868]"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-subtle-border bg-elevated px-3 py-1.5 text-xs font-medium text-ink-primary hover:border-[#3A4868]"
             >
               <ExternalLink className="h-3.5 w-3.5" />
               Abrir Hydra
@@ -330,7 +330,7 @@ export function HydraPage() {
             type="button"
             disabled={rescanMutation.isPending}
             onClick={() => rescanMutation.mutate()}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#4C82FF] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
           >
             <RefreshCw
               className={`h-3.5 w-3.5 ${rescanMutation.isPending ? 'animate-spin' : ''}`}
@@ -343,7 +343,7 @@ export function HydraPage() {
       {feedback && (
         <div
           role="status"
-          className="flex items-center justify-between border-b border-[#4C82FF]/30 bg-[#131C30] px-6 py-2 text-xs text-[#CFE0FF]"
+          className="flex items-center justify-between border-b border-accent/30 bg-elevated px-6 py-2 text-xs text-ink-primary"
         >
           <span>{feedback}</span>
           <button
@@ -359,10 +359,10 @@ export function HydraPage() {
 
       {/* Pinned & Quick Launch Control Strip */}
       {games.length > 0 && (
-        <div className="border-b border-[#232B3D]/70 bg-[#0D111A] px-6 py-2.5">
+        <div className="border-b border-subtle-border/70 bg-surface px-6 py-2.5">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-[#6E7C99]">
-              <Pin className="h-3 w-3 text-[#4C82FF]" />
+            <span className="inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-ink-secondary">
+              <Pin className="h-3 w-3 text-accent" />
               Acesso rápido & Fixados ({pinnedGames.length}):
             </span>
             {games.map((g) => (
@@ -370,8 +370,8 @@ export function HydraPage() {
                 key={g.id}
                 className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs ${
                   g.is_pinned
-                    ? 'border-[#4C82FF]/50 bg-[#4C82FF]/15 text-[#EEF2FA]'
-                    : 'border-[#232B3D] bg-[#11151E] text-[#CBD5E8]'
+                    ? 'border-accent/50 bg-accent/15 text-ink-primary'
+                    : 'border-subtle-border bg-surface text-ink-primary/85'
                 }`}
               >
                 <Link
@@ -392,7 +392,7 @@ export function HydraPage() {
                   type="button"
                   onClick={() => togglePinMutation.mutate(g)}
                   title={g.is_pinned ? 'Desafixar do topo' : 'Fixar no topo'}
-                  className="rounded p-0.5 text-[#94A0B8] hover:text-[#4C82FF]"
+                  className="rounded p-0.5 text-ink-secondary hover:text-accent"
                 >
                   {g.is_pinned ? <PinOff className="h-3 w-3" /> : <Pin className="h-3 w-3" />}
                 </button>
@@ -400,7 +400,7 @@ export function HydraPage() {
                   type="button"
                   onClick={() => void handleOpenQuickEdit(g)}
                   title="Editar executável, argumentos e processo monitorado"
-                  className="rounded p-0.5 text-[#94A0B8] hover:text-[#EEF2FA]"
+                  className="rounded p-0.5 text-ink-secondary hover:text-ink-primary"
                 >
                   <Settings2 className="h-3 w-3" />
                 </button>
@@ -410,29 +410,29 @@ export function HydraPage() {
         </div>
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#232B3D]/70 bg-[#0B0E15] px-6 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-subtle-border/70 bg-[#0B0E15] px-6 py-2.5">
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="relative">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#6E7C99]" />
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-secondary" />
             <input
               type="search"
               value={localSearch}
               onChange={(e) => setLocalSearch(e.target.value)}
               placeholder="Filtrar jogos do Hydra..."
               aria-label="Filtrar jogos do Hydra"
-              className="w-60 rounded-lg border border-[#232B3D] bg-[#090B10] py-1.5 pl-8 pr-3 text-xs text-[#EEF2FA] placeholder:text-[#5B6780] focus:border-[#4C82FF] focus:outline-none"
+              className="w-60 rounded-lg border border-subtle-border bg-canvas py-1.5 pl-8 pr-3 text-xs text-ink-primary placeholder:text-[#5B6780] focus:border-accent focus:outline-none"
             />
           </div>
 
-          <fieldset className="inline-flex rounded-lg border border-[#232B3D] bg-[#11151E] p-0.5">
+          <fieldset className="inline-flex rounded-lg border border-subtle-border bg-surface p-0.5">
             <button
               type="button"
               aria-pressed={!installedOnly}
               onClick={() => setInstalledOnly(false)}
               className={`rounded-md px-2.5 py-1 text-xs font-medium ${
                 !installedOnly
-                  ? 'bg-[#232B3D] text-[#EEF2FA]'
-                  : 'text-[#94A0B8] hover:text-[#EEF2FA]'
+                  ? 'bg-[#232B3D] text-ink-primary'
+                  : 'text-ink-secondary hover:text-ink-primary'
               }`}
             >
               Todos
@@ -443,8 +443,8 @@ export function HydraPage() {
               onClick={() => setInstalledOnly(true)}
               className={`rounded-md px-2.5 py-1 text-xs font-medium ${
                 installedOnly
-                  ? 'bg-[#232B3D] text-[#EEF2FA]'
-                  : 'text-[#94A0B8] hover:text-[#EEF2FA]'
+                  ? 'bg-[#232B3D] text-ink-primary'
+                  : 'text-ink-secondary hover:text-ink-primary'
               }`}
             >
               Apenas instalados
@@ -453,13 +453,13 @@ export function HydraPage() {
         </div>
 
         <div className="flex items-center gap-3">
-          <span className="hidden items-center gap-1.5 text-[11px] text-[#6E7C99] md:inline-flex">
-            <ShieldAlert className="h-3.5 w-3.5 text-[#94A0B8]" />
+          <span className="hidden items-center gap-1.5 text-[11px] text-ink-secondary md:inline-flex">
+            <ShieldAlert className="h-3.5 w-3.5 text-ink-secondary" />
             Leitura somente local — fontes externas e downloads são ignorados
           </span>
 
           <fieldset
-            className="inline-flex rounded-lg border border-[#232B3D] bg-[#11151E] p-0.5"
+            className="inline-flex rounded-lg border border-subtle-border bg-surface p-0.5"
             aria-label="Modo de visualização"
           >
             <button
@@ -469,8 +469,8 @@ export function HydraPage() {
               onClick={() => setViewMode('grid')}
               className={`rounded-md p-1.5 ${
                 viewMode === 'grid'
-                  ? 'bg-[#232B3D] text-[#EEF2FA]'
-                  : 'text-[#94A0B8] hover:text-[#EEF2FA]'
+                  ? 'bg-[#232B3D] text-ink-primary'
+                  : 'text-ink-secondary hover:text-ink-primary'
               }`}
             >
               <LayoutGrid className="h-3.5 w-3.5" />
@@ -482,8 +482,8 @@ export function HydraPage() {
               onClick={() => setViewMode('list')}
               className={`rounded-md p-1.5 ${
                 viewMode === 'list'
-                  ? 'bg-[#232B3D] text-[#EEF2FA]'
-                  : 'text-[#94A0B8] hover:text-[#EEF2FA]'
+                  ? 'bg-[#232B3D] text-ink-primary'
+                  : 'text-ink-secondary hover:text-ink-primary'
               }`}
             >
               <List className="h-3.5 w-3.5" />
@@ -495,15 +495,15 @@ export function HydraPage() {
       {gamesQuery.isLoading ? (
         <div className="grid grid-cols-2 gap-5 p-6 sm:grid-cols-4 lg:grid-cols-6">
           {['h1', 'h2', 'h3', 'h4', 'h5', 'h6'].map((slot) => (
-            <div key={slot} className="aspect-[2/3] animate-pulse rounded-lg bg-[#141925]" />
+            <div key={slot} className="aspect-[2/3] animate-pulse rounded-lg bg-elevated" />
           ))}
         </div>
       ) : games.length === 0 ? (
         <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
-          <p className="text-base font-semibold text-[#EEF2FA]">
+          <p className="text-base font-semibold text-ink-primary">
             Nenhum jogo do Hydra encontrado com os filtros atuais
           </p>
-          <p className="mt-1 max-w-md text-xs text-[#94A0B8]">
+          <p className="mt-1 max-w-md text-xs text-ink-secondary">
             Use <strong>Escanear pasta em lote</strong> acima para importar jogos pré-instalados do
             disco ou clique em <strong>Atualizar Hydra</strong>.
           </p>
@@ -535,20 +535,20 @@ export function HydraPage() {
           role="dialog"
           aria-modal="true"
         >
-          <div className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-xl border border-[#232B3D] bg-[#11151E] shadow-2xl">
-            <div className="flex items-center justify-between border-b border-[#232B3D] px-5 py-4">
+          <div className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-xl border border-subtle-border bg-surface shadow-2xl">
+            <div className="flex items-center justify-between border-b border-subtle-border px-5 py-4">
               <div>
-                <h2 className="text-base font-semibold text-[#EEF2FA]">
+                <h2 className="text-base font-semibold text-ink-primary">
                   Importar jogos locais em lote
                 </h2>
-                <p className="mt-0.5 truncate font-mono text-[11px] text-[#94A0B8]">
+                <p className="mt-0.5 truncate font-mono text-[11px] text-ink-secondary">
                   {batchFolder}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setBatchModalOpen(false)}
-                className="rounded p-1 text-[#94A0B8] hover:bg-[#181E2B] hover:text-[#EEF2FA]"
+                className="rounded p-1 text-ink-secondary hover:bg-elevated hover:text-ink-primary"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -556,11 +556,11 @@ export function HydraPage() {
 
             <div className="flex-1 overflow-y-auto p-5">
               {batchScanning ? (
-                <div className="py-12 text-center text-xs text-[#94A0B8]">
+                <div className="py-12 text-center text-xs text-ink-secondary">
                   Escaneando subpastas e filtrando instaladores/desinstaladores...
                 </div>
               ) : batchCandidates.length === 0 ? (
-                <div className="py-12 text-center text-xs text-[#94A0B8]">
+                <div className="py-12 text-center text-xs text-ink-secondary">
                   Nenhum executável de jogo encontrado nas subpastas diretas de {batchFolder}.
                 </div>
               ) : (
@@ -568,7 +568,7 @@ export function HydraPage() {
                   {batchCandidates.map((cand, idx) => (
                     <div
                       key={cand.executable_path}
-                      className="flex items-start gap-3 rounded-lg border border-[#232B3D] bg-[#0D1017] p-3 text-xs"
+                      className="flex items-start gap-3 rounded-lg border border-subtle-border bg-canvas p-3 text-xs"
                     >
                       <input
                         type="checkbox"
@@ -594,7 +594,7 @@ export function HydraPage() {
                                 ),
                               )
                             }
-                            className="w-full rounded border border-[#232B3D] bg-[#090B10] px-2 py-1 text-xs font-semibold text-[#EEF2FA]"
+                            className="w-full rounded border border-subtle-border bg-canvas px-2 py-1 text-xs font-semibold text-ink-primary"
                           />
                           {cand.already_in_library && (
                             <span className="shrink-0 rounded bg-[#F5B749]/15 px-2 py-0.5 text-[10px] text-[#FDE3AC]">
@@ -602,7 +602,7 @@ export function HydraPage() {
                             </span>
                           )}
                         </div>
-                        <div className="mt-1 truncate font-mono text-[10px] text-[#6E7C99]">
+                        <div className="mt-1 truncate font-mono text-[10px] text-ink-secondary">
                           {cand.executable_path}
                           {cand.size_bytes ? ` · ${formatBytes(cand.size_bytes)}` : ''}
                         </div>
@@ -613,8 +613,8 @@ export function HydraPage() {
               )}
             </div>
 
-            <div className="flex items-center justify-between border-t border-[#232B3D] px-5 py-3.5">
-              <span className="text-xs text-[#94A0B8]">
+            <div className="flex items-center justify-between border-t border-subtle-border px-5 py-3.5">
+              <span className="text-xs text-ink-secondary">
                 {batchCandidates.filter((c) => c.selected).length} selecionado(s) de{' '}
                 {batchCandidates.length}
               </span>
@@ -622,7 +622,7 @@ export function HydraPage() {
                 <button
                   type="button"
                   onClick={() => setBatchModalOpen(false)}
-                  className="rounded-lg border border-[#232B3D] px-3.5 py-2 text-xs text-[#94A0B8] hover:text-[#EEF2FA]"
+                  className="rounded-lg border border-subtle-border px-3.5 py-2 text-xs text-ink-secondary hover:text-ink-primary"
                 >
                   Cancelar
                 </button>
@@ -633,7 +633,7 @@ export function HydraPage() {
                     batchCandidates.filter((c) => c.selected).length === 0
                   }
                   onClick={() => importBatchMutation.mutate()}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#4C82FF] px-4 py-2 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
                 >
                   <Check className="h-3.5 w-3.5" />
                   {importBatchMutation.isPending ? 'Importando...' : 'Importar selecionados'}
@@ -651,15 +651,15 @@ export function HydraPage() {
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-lg rounded-xl border border-[#232B3D] bg-[#11151E] p-6 shadow-2xl">
+          <div className="w-full max-w-lg rounded-xl border border-subtle-border bg-surface p-6 shadow-2xl">
             <div className="flex items-center justify-between">
-              <h2 className="text-base font-semibold text-[#EEF2FA]">
+              <h2 className="text-base font-semibold text-ink-primary">
                 Edição rápida · {quickEditGame.canonical_title}
               </h2>
               <button
                 type="button"
                 onClick={() => setQuickEditGame(null)}
-                className="rounded p-1 text-[#94A0B8] hover:bg-[#181E2B]"
+                className="rounded p-1 text-ink-secondary hover:bg-elevated"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -667,7 +667,7 @@ export function HydraPage() {
 
             <div className="mt-4 space-y-3 text-xs">
               <div>
-                <label htmlFor="qe-exe" className="block text-[#94A0B8]">
+                <label htmlFor="qe-exe" className="block text-ink-secondary">
                   Executável (.exe)
                 </label>
                 <div className="mt-1 flex gap-1.5">
@@ -676,7 +676,7 @@ export function HydraPage() {
                     type="text"
                     value={editExe}
                     onChange={(e) => setEditExe(e.target.value)}
-                    className="min-w-0 flex-1 rounded-lg border border-[#232B3D] bg-[#090B10] px-3 py-2 font-mono text-[#EEF2FA]"
+                    className="min-w-0 flex-1 rounded-lg border border-subtle-border bg-canvas px-3 py-2 font-mono text-ink-primary"
                   />
                   <button
                     type="button"
@@ -684,7 +684,7 @@ export function HydraPage() {
                       const picked = await nexusApi.pickExecutableFile();
                       if (picked) setEditExe(picked);
                     }}
-                    className="rounded-lg border border-[#232B3D] bg-[#181E2B] px-2.5 py-2 text-[#EEF2FA] hover:border-[#4C82FF]"
+                    className="rounded-lg border border-subtle-border bg-elevated px-2.5 py-2 text-ink-primary hover:border-accent"
                   >
                     <FolderOpen className="h-3.5 w-3.5" />
                   </button>
@@ -692,7 +692,7 @@ export function HydraPage() {
               </div>
 
               <div>
-                <label htmlFor="qe-args" className="block text-[#94A0B8]">
+                <label htmlFor="qe-args" className="block text-ink-secondary">
                   Argumentos de lançamento (separados por espaço)
                 </label>
                 <input
@@ -701,12 +701,12 @@ export function HydraPage() {
                   value={editArgs}
                   onChange={(e) => setEditArgs(e.target.value)}
                   placeholder="Ex.: -fullscreen -dx12"
-                  className="mt-1 w-full rounded-lg border border-[#232B3D] bg-[#090B10] px-3 py-2 font-mono text-[#EEF2FA]"
+                  className="mt-1 w-full rounded-lg border border-subtle-border bg-canvas px-3 py-2 font-mono text-ink-primary"
                 />
               </div>
 
               <div>
-                <label htmlFor="qe-wd" className="block text-[#94A0B8]">
+                <label htmlFor="qe-wd" className="block text-ink-secondary">
                   Diretório de trabalho (opcional)
                 </label>
                 <input
@@ -714,12 +714,12 @@ export function HydraPage() {
                   type="text"
                   value={editWorkingDir}
                   onChange={(e) => setEditWorkingDir(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-[#232B3D] bg-[#090B10] px-3 py-2 font-mono text-[#EEF2FA]"
+                  className="mt-1 w-full rounded-lg border border-subtle-border bg-canvas px-3 py-2 font-mono text-ink-primary"
                 />
               </div>
 
               <div>
-                <label htmlFor="qe-proc" className="block text-[#94A0B8]">
+                <label htmlFor="qe-proc" className="block text-ink-secondary">
                   Processo monitorado pelo contador de horas (ex.: Cities2.exe)
                 </label>
                 <input
@@ -727,7 +727,7 @@ export function HydraPage() {
                   type="text"
                   value={editMonitorProc}
                   onChange={(e) => setEditMonitorProc(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-[#232B3D] bg-[#090B10] px-3 py-2 font-mono text-[#EEF2FA]"
+                  className="mt-1 w-full rounded-lg border border-subtle-border bg-canvas px-3 py-2 font-mono text-ink-primary"
                 />
               </div>
             </div>
@@ -736,7 +736,7 @@ export function HydraPage() {
               <button
                 type="button"
                 onClick={() => setQuickEditGame(null)}
-                className="rounded-lg border border-[#232B3D] px-4 py-2 text-xs text-[#94A0B8] hover:text-[#EEF2FA]"
+                className="rounded-lg border border-subtle-border px-4 py-2 text-xs text-ink-secondary hover:text-ink-primary"
               >
                 Cancelar
               </button>
@@ -744,7 +744,7 @@ export function HydraPage() {
                 type="button"
                 disabled={!editExe.trim() || saveQuickEditMutation.isPending}
                 onClick={() => saveQuickEditMutation.mutate()}
-                className="rounded-lg bg-[#4C82FF] px-4 py-2 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
+                className="rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
               >
                 {saveQuickEditMutation.isPending ? 'Salvando...' : 'Salvar alterações'}
               </button>

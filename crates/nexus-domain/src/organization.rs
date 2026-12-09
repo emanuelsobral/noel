@@ -69,8 +69,46 @@ pub struct WishlistItemView {
     pub target_price: Option<String>,
     pub priority: i32,
     pub notes: Option<String>,
+    #[serde(default = "default_wishlist_source")]
+    pub source: String,
+    pub steam_appid: Option<i64>,
+    pub current_price_cents: Option<i64>,
+    pub original_price_cents: Option<i64>,
+    pub discount_percent: Option<i32>,
+    pub currency: Option<String>,
+    pub best_deal_store: Option<String>,
+    pub best_deal_price_cents: Option<i64>,
+    pub best_deal_discount_percent: Option<i32>,
+    pub best_deal_url: Option<String>,
+    pub historical_low_cents: Option<i64>,
+    pub deals_updated_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+}
+
+fn default_wishlist_source() -> String {
+    "manual".to_string()
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct WishlistDealsPatch {
+    pub current_price_cents: Option<i64>,
+    pub original_price_cents: Option<i64>,
+    pub discount_percent: Option<i32>,
+    pub currency: Option<String>,
+    pub best_deal_store: Option<String>,
+    pub best_deal_price_cents: Option<i64>,
+    pub best_deal_discount_percent: Option<i32>,
+    pub best_deal_url: Option<String>,
+    pub historical_low_cents: Option<i64>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct WishlistSyncSummary {
+    pub steam_synced: usize,
+    pub deals_updated: usize,
+    pub itad_configured: bool,
+    pub notices: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

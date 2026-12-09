@@ -20,6 +20,7 @@ export function RandomizerModal({ open, onClose }: RandomizerModalProps) {
 
   const [installedOnly, setInstalledOnly] = useState(true);
   const [unplayedOnly, setUnplayedOnly] = useState(false);
+  const [providerId, setProviderId] = useState('');
   const [maxHours, setMaxHours] = useState('');
   const [collectionId, setCollectionId] = useState('');
   const [tagId, setTagId] = useState('');
@@ -28,6 +29,12 @@ export function RandomizerModal({ open, onClose }: RandomizerModalProps) {
   const [seenIds, setSeenIds] = useState<string[]>([]);
   const [result, setResult] = useState<RandomizerResult | null>(null);
   const didInitRef = useRef(false);
+
+  const providersQuery = useQuery({
+    queryKey: ['providers'],
+    queryFn: nexusApi.listProviders,
+    enabled: open,
+  });
 
   const collectionsQuery = useQuery({
     queryKey: ['collections'],
@@ -53,6 +60,7 @@ export function RandomizerModal({ open, onClose }: RandomizerModalProps) {
       return nexusApi.pickRandomGame({
         installed_only: installedOnly,
         unplayed_only: unplayedOnly,
+        provider_id: providerId || null,
         max_playtime_minutes: maxHours.trim() ? Math.round(Number(maxHours) * 60) : null,
         collection_id: collectionId || null,
         tag_id: tagId || null,
@@ -163,7 +171,24 @@ export function RandomizerModal({ open, onClose }: RandomizerModalProps) {
               </label>
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+              <select
+                aria-label="Filtrar por plataforma"
+                value={providerId}
+                onChange={(e) => setProviderId(e.target.value)}
+                className="rounded-lg border border-[#232B3D] bg-[#11151E] px-2.5 py-1.5 text-xs text-[#EEF2FA]"
+              >
+                <option value="">Qualquer plataforma</option>
+                {(providersQuery.data ?? [])
+                  .filter((p) => p.total_games_count > 0)
+                  .sort((a, b) => b.total_games_count - a.total_games_count)
+                  .map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {providerDisplayName(p.id)} ({p.total_games_count})
+                    </option>
+                  ))}
+              </select>
+
               <select
                 aria-label="Filtrar por coleção"
                 value={collectionId}

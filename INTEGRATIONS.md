@@ -211,3 +211,60 @@ Toda integração (da Fase 1 à Fase 3) só será marcada como concluída após 
 - [ ] Suporte a cancelamento (`CancellationToken`) e timeout.
 - [ ] Logs estruturados sanitizados + testes unitários/parser com fixtures anonimizadas + regressão.
 - [ ] `CAPABILITIES.md` e `INTEGRATIONS.md` atualizados com data e evidência de validação.
+
+
+## Ajuste Steam / Big Picture — 2026-12-03
+
+- Consulta da galeria do Console usa o filtro Steam já existente; detalhes separam as conquistas Steam de caches Xbox/Galaxy. Evidência local somente leitura: Batman Arkham Knight = 113 Steam, 90 desbloqueadas; mais 113 Xbox separadas. Isso não altera a matriz de suporte das demais lojas.
+- `GetPlayerAchievements` e `GetSchemaForGame` agora solicitam `l=brazilian`, conforme [documentação oficial Steamworks](https://partner.steamgames.com/doc/webapi/ISteamUserStats?l=brazilian). Implementado e compilado/testado; tradução ao vivo não validada nesta sessão. Requer chave Steam previamente configurada, perfil acessível e tradução fornecida pelo jogo; atualização pelo botão explícito “Atualizar Steam (pt-BR)”.
+- Instalação no Console reutiliza o fluxo oficial já implementado de Steam/GOG/Epic/Ubisoft/EA/Xbox e exclui direitos `former_subscription`. UI testada com chamadas simuladas; nenhum launcher, download ou instalação real foi acionado nesta sessão.
+
+### Ajustes após revisão dos prints — 2026-12-03
+
+- Home do Big Picture reformulada com destaque no jogo, capas sem metadados repetidos, fileiras reais e transição vertical; posições horizontais preservadas. Franquias com altura natural e mosaico maior, sem esticamento.
+- Página do jogo usa seleção explícita e navegação espacial pelo controle, independente do foco nativo da WebView; ações continuam usando os comandos existentes.
+- Conquistas priorizam Steam quando há dados; sem dados Steam, mostram uma loja disponível identificada, sem somar contagens entre lojas. Nenhuma nova integração ou alteração de banco nesta revisão.
+- Validação desta revisão: TypeScript, Biome (55 arquivos), 11 testes Vitest e build Vite; Playwright com fixtures em 1440×900/1280×720, incluindo D-pad/A/B via Gamepad API, foco nativo removido e preservação de rolagem. Controle físico não validado. Nenhum jogo ou instalação real executado. Aviso de bundle >500 kB permanece.
+
+### Descrições sob demanda — 2026-12-03
+
+Implementado em `nexus-core::descriptions`, exposto por `fill_missing_game_description` com UUID validado. Steam Store `/api/appdetails` (`l=brazilian`, `filters=basic`) e GOG `/products/{id}?expand=description`, exclusivamente IDs ou aliases já associados ao jogo. Não autentica nem conecta contas; não altera os estados de detecção/conexão/sincronização de biblioteca. Textos existentes preservados; respostas limitadas a 2 MiB e 12 s por requisição, sem redirecionamento, saída como texto e cache SQLite. Idioma conforme disponibilidade. Retorno público real de ambos os endpoints conferido; parsers testados. Integração no executável ainda depende do check nativo bloqueado pelo ambiente (PROJECT_STATE.md). Nenhuma nova API para outras lojas.
+
+### Fontes complementares de descrição — 2026-12-03
+
+Metadados independentes dos cinco estados de integração de launchers/contas/bibliotecas. Implementados no core Rust e disponíveis no editor PC/Console. Não criam conta conectada nem sincronizam biblioteca.
+
+| Fonte | Estado implementado / evidência | Configuração / limites |
+|---|---|---|
+| Wikipedia PT | Busca e extrato via Action API; consulta pública real de Majora's Mask conferida; parser testado | Sem chave; português não garante variante brasileira. Seleção explícita e atribuição com link ao artigo. |
+| ScreenScraper | `jeuRecherche.php`, seleção de sinopse pt/en/fr e plataforma; parser com fixture | Credenciais de desenvolvedor e condições de distribuição do provedor. Não validado com credenciais reais. |
+| IGDB | OAuth client credentials Twitch, busca games/summary/storyline/platforms; parser com fixture | Client ID/Secret próprios; geralmente inglês. Não validado com credenciais reais. |
+| DeepL API Free | Tradução explícita do candidato para PT-BR; texto identificado como traduzido | Chave própria, consome cota; nunca automático. Não validado com chave real. |
+
+Chaves no Windows Credential Manager; timeout 15 s e limite 2 MiB por resposta, sem redirecionamentos, mensagens de erro sem URL/segredos. Falha de uma fonte não impede as demais. Candidatos guardados no SQLite por até 24 h para aplicação validada no jogo correto; proveniência persistente e cache offline do texto aplicado. Wikipedia/ScreenScraper podem trazer outras edições: usuário confirma resultado. Não há garantia de cobertura de todos os jogos. Check do shell nativo pendente conforme PROJECT_STATE.md.
+
+Documentação consultada: [ScreenScraper API](https://www.screenscraper.fr/webapi2.php), [IGDB API](https://api-docs.igdb.com/), [MediaWiki TextExtracts](https://www.mediawiki.org/wiki/Extension:TextExtracts), [DeepL tradução](https://developers.deepl.com/api-reference/translate/request-translation).
+
+### Organização de apps e mídia — 2026-12-03
+
+- Credenciais de ScreenScraper/IGDB/DeepL agora em Configurações PC/Console; slots do Windows Credential Manager preservados. Não altera estado de contas/bibliotecas sincronizadas.
+- Steam Software: [IStoreService/GetAppList](https://partner.steamgames.com/doc/webapi/IStoreService), filtro exclusivo `include_software`, paginação limitada e cache de AppIDs. Implementado, testes de aplicação no SQLite aprovados; requisição autenticada real ainda não validada. Reutiliza chave Steam existente; falha mantém classificação anterior e avisa.
+- Imagens Steam: `appdetails` por vínculo conhecido, screenshots cacheadas. Metacritic PC opcional fornecido pela mesma resposta, com URL original; resposta real 620=95, 208650 sem nota. Nenhum scraper direto do Metacritic, sem promessa de cobertura universal.
+- IGDB: busca inclui screenshots, aggregated_rating/count e external_games.url. Referência escolhida explicitamente por usuário, inclusive para ISO/Recomp; atualização futura por ID. Crítica IGDB nunca rotulada Metacritic. Implementado/testado com fixtures; validação autenticada real pendente.
+- Screenshots servidas pelo protocolo local nexusart/UUID/screenshot-N após validação do registro e diretório. HTTPS allowlist, sem redirecionamento, seis JPEGs de até 4 MiB e timeout 15 s por download. Cache SQLite 0009 e arquivos locais; revisão nativa ainda bloqueada conforme PROJECT_STATE.md.
+
+### Galerias automáticas — 2026-12-04
+
+RAWG opcional em Configurações usa a chave do cofre do Windows. Busca o jogo, suas imagens e a nota Metacritic disponível. ISOs e Recomps também podem usar IGDB. A integração foi testada com fixtures e a autenticação real segue pendente.
+
+Na associação de mídia, as origens genéricas de importação de Recomps permitem busca pelo título. A busca reconhece rótulos de launcher, shadPS4/RPCS3/PCSX2 e marcações de disco e idioma em ISOs.
+
+Ao varrer as pastas de ROMs, o NEXUS agenda as galerias dos clássicos em segundo plano. Para ISOs importadas, consulta IGDB com o sistema registrado e usa o título extraído do arquivo como alternativa.
+
+IGDB consulta primeiro o slug normalizado, depois busca títulos e nomes alternativos. Subtítulos exigem plataforma compatível. Recomps podem recuperar uma referência única mesmo com origem legada incorreta.
+
+### Home e logos — 2026-12-04
+
+SteamGridDB: busca automática de logos usando as rotas existentes de resolução, listagem de logos estáticos e download no CDN permitido. Disparada após descoberta inicial e ao salvar a chave. Não requer RAWG/IGDB. A validação de download com conta real permanece pendente.
+
+As artes das plataformas na aba Emuladores & Recomps usam arquivos HTTPS de revisões fixadas de RobZombie9043/pixel-es-de e Zoidburg13/ES-DE-System-Icon-Set. O índice de arquivos acompanha o frontend. O vínculo usa o sistema informado pelo catálogo local e os nomes alternativos reconhecidos. Sem credencial adicional. Verificado o acesso a um PNG de cada fonte.

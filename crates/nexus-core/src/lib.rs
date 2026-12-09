@@ -3,6 +3,7 @@ pub mod artwork;
 pub mod auth;
 pub mod battlenet_import;
 pub mod classics;
+pub mod descriptions;
 pub mod discovery;
 pub mod error;
 pub mod events;
@@ -28,3 +29,7 @@ pub use service::NexusCore;
 pub use sessions::SessionMonitor;
 pub use steam_api::SteamWebApiService;
 pub use sync::SyncManager;
+
+pub mod dlc;
+pub mod game_media;
+pub mod wishlist_sync;

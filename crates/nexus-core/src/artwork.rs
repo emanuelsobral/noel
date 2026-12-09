@@ -276,6 +276,104 @@ impl ArtworkService {
         Ok(results)
     }
 
+    /// Fill empty logo slots in the background, keeping manual choices authoritative even
+    /// when a user changes artwork while the network request is in flight.
+    pub async fn fill_library_logos(&self, changed: impl Fn(Uuid)) -> Result<(), CoreError> {
+        static WORKER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let Ok(_worker) = WORKER.try_lock() else {
+            return Ok(());
+        };
+        if self.load_api_key()?.is_none() {
+            return Ok(());
+        }
+        let mut games = self.db.list_games(&Default::default()).await?;
+        games.sort_by_key(|g| (!g.is_installed, std::cmp::Reverse(g.last_played_at)));
+        let attempts: Vec<String> = sqlx::query_scalar("SELECT game_id FROM logo_lookup_attempts WHERE attempted_at > datetime('now','-1 day')")
+            .fetch_all(self.db.pool()).await.map_err(nexus_database::DatabaseError::from)?;
+        let recent: std::collections::HashSet<_> = attempts.into_iter().collect();
+        for card in games {
+            if card.logo_cache_path.is_some() || recent.contains(&card.id.to_string()) {
+                continue;
+            }
+            let detail = self.db.get_game_detail(card.id).await?;
+            if detail.logo_cache_path.is_some()
+                || detail
+                    .locked_fields
+                    .iter()
+                    .any(|key| key == "logo_cache_path")
+            {
+                continue;
+            }
+            sqlx::query("INSERT OR REPLACE INTO logo_lookup_attempts VALUES(?1,datetime('now'))")
+                .bind(card.id.to_string())
+                .execute(self.db.pool())
+                .await
+                .map_err(nexus_database::DatabaseError::from)?;
+            let result = self
+                .fetch_missing_logo(card.id, &card.canonical_title)
+                .await;
+            if matches!(result, Ok(true)) {
+                changed(card.id);
+            }
+            tokio::time::sleep(Duration::from_millis(800)).await;
+        }
+        Ok(())
+    }
+
+    async fn fetch_missing_logo(&self, id: Uuid, title: &str) -> Result<bool, CoreError> {
+        let candidates = self.resolve_steamgriddb_games_for_game(id).await?;
+        let key = nexus_domain::normalize_dedup_title(title);
+        let mut matches = candidates
+            .iter()
+            .filter(|g| nexus_domain::normalize_dedup_title(&g.name) == key);
+        let Some(game) = matches.next() else {
+            return Ok(false);
+        };
+        if matches.next().is_some() {
+            return Ok(false);
+        }
+        let assets = self
+            .list_steamgriddb_assets(game.id, ArtworkKind::Logo, Some("static"))
+            .await?;
+        let Some(asset) = assets.first() else {
+            return Ok(false);
+        };
+        let url = validate_steamgriddb_asset_url(&asset.url)?;
+        let mut response = self
+            .http
+            .get(url)
+            .send()
+            .await
+            .and_then(reqwest::Response::error_for_status)
+            .map_err(|_| CoreError::Artwork("Logo indisponível".into()))?;
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|_| CoreError::Artwork("Falha ao receber logo".into()))?
+        {
+            if bytes.len() + chunk.len() > 8 * 1024 * 1024 {
+                return Ok(false);
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        let ext = detect_valid_image_extension(&bytes)?;
+        let path = self
+            .paths
+            .logos_dir
+            .join(format!("{id}-auto-{}.{ext}", Uuid::new_v4()));
+        tokio::fs::write(&path, bytes).await?;
+        let write=sqlx::query("UPDATE games SET logo_cache_path=?1 WHERE id=?2 AND logo_cache_path IS NULL AND NOT EXISTS (SELECT 1 FROM json_each(games.locked_fields_json) WHERE value='logo_cache_path')")
+            .bind(path.to_string_lossy().as_ref()).bind(id.to_string()).execute(self.db.pool()).await;
+        if !write.as_ref().is_ok_and(|r| r.rows_affected() == 1) {
+            let _ = tokio::fs::remove_file(path).await;
+        }
+        Ok(write
+            .map_err(nexus_database::DatabaseError::from)?
+            .rows_affected()
+            == 1)
+    }
+
     pub async fn list_steamgriddb_assets(
         &self,
         sgdb_game_id: u64,
@@ -380,6 +478,22 @@ impl ArtworkService {
             ArtworkKind::Logo => &self.paths.logos_dir,
             ArtworkKind::Icon => &self.paths.icons_dir,
         }
+    }
+
+    /// Removes all locally cached game icon files inside NEXUS's own `cache/icons` directory
+    /// and clears `games.icon_cache_path` in SQLite.
+    pub async fn purge_cached_icons(&self) -> Result<usize, CoreError> {
+        let mut removed = 0usize;
+        if let Ok(entries) = std::fs::read_dir(&self.paths.icons_dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_file() && std::fs::remove_file(&path).is_ok() {
+                    removed += 1;
+                }
+            }
+        }
+        let _ = self.db.clear_all_game_icons().await?;
+        Ok(removed)
     }
 
     fn save_validated_bytes(

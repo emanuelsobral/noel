@@ -65,7 +65,7 @@ impl SteamWebApiService {
         })
     }
 
-    fn load_api_key(&self) -> Result<Option<String>, CoreError> {
+    pub(crate) fn load_api_key(&self) -> Result<Option<String>, CoreError> {
         let entry = Self::keyring_entry()?;
         match entry.get_password() {
             Ok(secret) => {
@@ -189,6 +189,73 @@ impl SteamWebApiService {
 
     /// Fetches all owned Steam games (installed and uninstalled) + official playtime via
     /// `IPlayerService/GetOwnedGames/v1` and merges them idempotently into SQLite.
+    /// Official Store classification: never guess whether an application is a game by its name.
+    pub async fn classify_software(&self) -> Result<u64, CoreError> {
+        let key = self.load_api_key()?.ok_or_else(|| {
+            CoreError::Config(
+                "Configure a Steam Web API em Configurações para classificar os softwares.".into(),
+            )
+        })?;
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(20))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|_| CoreError::Config("Falha ao preparar classificação Steam.".into()))?;
+        let mut ids = Vec::new();
+        let mut last = 0u64;
+        let mut complete = false;
+        for _ in 0..20 {
+            let input = serde_json::json!({"include_games":false,"include_dlc":false,"include_software":true,"include_videos":false,"include_hardware":false,"max_results":1000,"last_appid":last});
+            let value = crate::descriptions::fetch_payload(
+                client
+                    .get("https://api.steampowered.com/IStoreService/GetAppList/v1/")
+                    .query(&[
+                        ("key", key.as_str()),
+                        ("input_json", input.to_string().as_str()),
+                    ]),
+            )
+            .await?;
+            let apps = value
+                .pointer("/response/apps")
+                .and_then(serde_json::Value::as_array)
+                .ok_or_else(|| {
+                    CoreError::Config("Resposta Steam sem classificação válida.".into())
+                })?;
+            for app in apps {
+                if let Some(id) = app.get("appid").and_then(serde_json::Value::as_u64) {
+                    ids.push(id);
+                }
+            }
+            if value
+                .pointer("/response/have_more_results")
+                .and_then(serde_json::Value::as_bool)
+                != Some(true)
+            {
+                complete = true;
+                break;
+            }
+            let next = value
+                .pointer("/response/last_appid")
+                .and_then(serde_json::Value::as_u64)
+                .or_else(|| ids.last().copied())
+                .unwrap_or(0);
+            if next <= last {
+                break;
+            }
+            last = next;
+        }
+        if !complete || ids.is_empty() {
+            return Err(CoreError::Config(
+                "Catálogo de softwares incompleto; classificação anterior preservada.".into(),
+            ));
+        }
+        self.db
+            .set_preference("steam_software_appids", &serde_json::to_string(&ids)?)
+            .await?;
+        let result=sqlx::query("UPDATE games SET game_kind='software' WHERE game_kind!='software' AND EXISTS (SELECT 1 FROM provider_games pg JOIN json_each(?1) ids ON CAST(ids.value AS TEXT)=pg.external_id WHERE pg.game_id=games.id AND pg.provider_id='steam')").bind(serde_json::to_string(&ids)?).execute(self.db.pool()).await.map_err(nexus_database::DatabaseError::from)?;
+        Ok(result.rows_affected())
+    }
+
     pub async fn sync_owned_games(&self) -> Result<SteamWebApiSyncSummary, CoreError> {
         let api_key = self.load_api_key()?.ok_or_else(|| {
             CoreError::Config(
@@ -341,6 +408,7 @@ impl SteamWebApiService {
             }
         }
 
+        let classification_warning = self.classify_software().await.err().map(|_| "Biblioteca sincronizada; classificação de softwares indisponível. Tente novamente em Configurações.".to_string());
         let _ = self.db.mark_provider_synced("steam", None).await;
         info!(
             total_owned = games.len(),
@@ -352,7 +420,7 @@ impl SteamWebApiService {
             newly_imported,
             updated,
             playtime_updated,
-            warning: None,
+            warning: classification_warning,
         })
     }
 }

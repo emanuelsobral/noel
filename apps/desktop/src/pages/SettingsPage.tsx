@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { type FormEvent, useEffect, useState } from 'react';
 
+import { DescriptionApiSettings } from '../components/DescriptionApiSettings';
 import { formatBytes, providerDisplayName } from '../lib/format';
 import { isTauriRuntime, nexusApi } from '../lib/ipc';
 import { THEME_PALETTES, type ThemePaletteId } from '../lib/themes';
@@ -302,27 +303,27 @@ export function SettingsPage() {
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden p-6">
-      <div className="border-b border-[#232B3D] pb-4">
+      <div className="border-b border-subtle-border pb-4">
         <h1
-          className="text-xl font-semibold tracking-tight text-[#EEF2FA]"
+          className="text-xl font-semibold tracking-tight text-ink-primary"
           style={{ fontFamily: 'var(--font-display)' }}
         >
           Configurações e diagnóstico local
         </h1>
-        <p className="mt-1 text-xs text-[#94A0B8]">
+        <p className="mt-1 text-xs text-ink-secondary">
           Armazenamento local-first sob Known Folders do Windows, credenciais no Credential Manager
           e zero telemetria.
         </p>
       </div>
 
-      <div className="mt-6 grid max-w-4xl grid-cols-1 gap-4 md:grid-cols-2">
+      <div className="mt-6 grid w-full max-w-[1920px] grid-cols-1 gap-4 md:grid-cols-2">
         {/* Theme Palettes */}
-        <section className="rounded-xl border border-[#232B3D] bg-[#11151E] p-5 md:col-span-2">
-          <div className="flex items-center gap-2 text-sm font-semibold text-[#EEF2FA]">
-            <Palette className="h-4 w-4 text-[#4C82FF]" />
+        <section className="rounded-xl border border-subtle-border bg-surface p-5 md:col-span-2">
+          <div className="flex items-center gap-2 text-sm font-semibold text-ink-primary">
+            <Palette className="h-4 w-4 text-accent" />
             Temas e Paletas de Cor
           </div>
-          <p className="mt-1 text-xs text-[#94A0B8]">
+          <p className="mt-1 text-xs text-ink-secondary">
             Personalize a aparência do NEXUS Gaming Hub instantaneamente. A paleta escolhida é salva
             localmente no banco SQLite.
           </p>
@@ -337,8 +338,8 @@ export function SettingsPage() {
                   aria-pressed={active}
                   className={`flex flex-col items-start rounded-xl border p-3 text-left transition ${
                     active
-                      ? 'border-[#4C82FF] bg-[#181E2B] ring-1 ring-[#4C82FF]/50'
-                      : 'border-[#232B3D] bg-[#0D1017] hover:border-[#3A4868]'
+                      ? 'border-accent bg-elevated ring-1 ring-[#4C82FF]/50'
+                      : 'border-subtle-border bg-canvas hover:border-[#3A4868]'
                   }`}
                 >
                   <div className="flex w-full items-center justify-between gap-2">
@@ -358,33 +359,49 @@ export function SettingsPage() {
                     </div>
                     {active && <CheckCircle2 className="h-3.5 w-3.5 text-[#2FD187]" />}
                   </div>
-                  <p className="mt-2.5 text-xs font-semibold text-[#EEF2FA]">{t.name}</p>
-                  <p className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-[#6E7C99]">
+                  <p className="mt-2.5 text-xs font-semibold text-ink-primary">{t.name}</p>
+                  <p className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-ink-secondary">
                     {t.description}
                   </p>
                 </button>
               );
             })}
           </div>
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-subtle-border bg-canvas/80 px-4 py-3">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-secondary">
+              Pré-visualização ao vivo · superfícies, foco e destaque
+            </span>
+            <div className="flex items-center gap-2">
+              <span className="rounded-lg border border-subtle-border bg-elevated px-3 py-1 text-xs font-semibold text-ink-primary">
+                Superfície
+              </span>
+              <span className="rounded-lg border border-accent bg-accent/15 px-3 py-1 text-xs font-bold text-ink-primary ring-2 ring-accent/50">
+                Item em foco
+              </span>
+              <span className="rounded-lg bg-accent px-3 py-1 text-xs font-bold text-canvas">
+                Ação principal
+              </span>
+            </div>
+          </div>
         </section>
 
         {/* System Tray & Game Mode */}
-        <section className="rounded-xl border border-[#232B3D] bg-[#11151E] p-5 md:col-span-2">
-          <div className="flex items-center gap-2 text-sm font-semibold text-[#EEF2FA]">
-            <MonitorDown className="h-4 w-4 text-[#4C82FF]" />
+        <section className="rounded-xl border border-subtle-border bg-surface p-5 md:col-span-2">
+          <div className="flex items-center gap-2 text-sm font-semibold text-ink-primary">
+            <MonitorDown className="h-4 w-4 text-accent" />
             Bandeja do Windows (System Tray) e Modo Leve
           </div>
-          <p className="mt-1 text-xs text-[#94A0B8]">
+          <p className="mt-1 text-xs text-ink-secondary">
             Mantenha o NEXUS rodando discretamente na bandeja do Windows para rastrear suas sessões
             e consumir o mínimo de memória enquanto você joga.
           </p>
           <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
-            <div className="flex items-center justify-between gap-3 rounded-lg border border-[#232B3D] bg-[#0D1017] p-3.5">
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-subtle-border bg-canvas p-3.5">
               <div>
-                <p className="text-xs font-semibold text-[#EEF2FA]">
+                <p className="text-xs font-semibold text-ink-primary">
                   Minimizar para a bandeja ao fechar
                 </p>
-                <p className="mt-0.5 text-[11px] text-[#6E7C99]">
+                <p className="mt-0.5 text-[11px] text-ink-secondary">
                   Clicar no X oculta o app na bandeja em vez de encerrar. Use o menu da bandeja para
                   sair.
                 </p>
@@ -405,19 +422,19 @@ export function SettingsPage() {
                 }`}
               >
                 <span
-                  className={`inline-block h-3.5 w-3.5 rounded-full bg-[#090B10] transition-transform ${
+                  className={`inline-block h-3.5 w-3.5 rounded-full bg-canvas transition-transform ${
                     minimizeToTrayOnClose ? 'translate-x-4.5' : 'translate-x-1'
                   }`}
                 />
               </button>
             </div>
 
-            <div className="flex items-center justify-between gap-3 rounded-lg border border-[#232B3D] bg-[#0D1017] p-3.5">
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-subtle-border bg-canvas p-3.5">
               <div>
-                <p className="text-xs font-semibold text-[#EEF2FA]">
+                <p className="text-xs font-semibold text-ink-primary">
                   Minimizar para a bandeja ao jogar
                 </p>
-                <p className="mt-0.5 text-[11px] text-[#6E7C99]">
+                <p className="mt-0.5 text-[11px] text-ink-secondary">
                   Oculta a janela automaticamente ao iniciar qualquer jogo para foco total e menor
                   uso de RAM.
                 </p>
@@ -438,7 +455,7 @@ export function SettingsPage() {
                 }`}
               >
                 <span
-                  className={`inline-block h-3.5 w-3.5 rounded-full bg-[#090B10] transition-transform ${
+                  className={`inline-block h-3.5 w-3.5 rounded-full bg-canvas transition-transform ${
                     minimizeToTrayOnLaunch ? 'translate-x-4.5' : 'translate-x-1'
                   }`}
                 />
@@ -448,15 +465,15 @@ export function SettingsPage() {
         </section>
 
         {/* Library Platform Filters */}
-        <section className="rounded-xl border border-[#232B3D] bg-[#11151E] p-5 md:col-span-2">
+        <section className="rounded-xl border border-subtle-border bg-surface p-5 md:col-span-2">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div className="max-w-2xl">
-              <div className="flex items-center gap-2 text-sm font-semibold text-[#EEF2FA]">
-                <Filter className="h-4 w-4 text-[#4C82FF]" />
+              <div className="flex items-center gap-2 text-sm font-semibold text-ink-primary">
+                <Filter className="h-4 w-4 text-accent" />
                 Filtros da biblioteca (Windows)
               </div>
-              <p className="mt-1.5 text-xs leading-relaxed text-[#94A0B8]">
-                <strong className="font-semibold text-[#CBD5E8]">
+              <p className="mt-1.5 text-xs leading-relaxed text-ink-secondary">
+                <strong className="font-semibold text-ink-primary/85">
                   Ocultar AppIDs legados exclusivos de Mac (Steam):
                 </strong>{' '}
                 remove automaticamente duplicatas antigas exclusivas de macOS na Steam (como GTA
@@ -474,7 +491,7 @@ export function SettingsPage() {
               className={`inline-flex shrink-0 items-center gap-2.5 rounded-lg border px-3.5 py-2 text-xs font-semibold transition ${
                 hideMacSteamApps
                   ? 'border-[#2FD187]/50 bg-[#10241A] text-[#7BE9B5] hover:border-[#2FD187]'
-                  : 'border-[#232B3D] bg-[#0D1017] text-[#94A0B8] hover:border-[#4C82FF] hover:text-white'
+                  : 'border-subtle-border bg-canvas text-ink-secondary hover:border-accent hover:text-white'
               } disabled:opacity-50`}
             >
               <span
@@ -483,7 +500,7 @@ export function SettingsPage() {
                 }`}
               >
                 <span
-                  className={`inline-block h-3 w-3 rounded-full bg-[#090B10] transition-transform ${
+                  className={`inline-block h-3 w-3 rounded-full bg-canvas transition-transform ${
                     hideMacSteamApps ? 'translate-x-3.5' : 'translate-x-0.5'
                   }`}
                 />
@@ -492,10 +509,10 @@ export function SettingsPage() {
             </button>
           </div>
         </section>
-        <section className="rounded-xl border border-[#232B3D] bg-[#11151E] p-5 md:col-span-2">
+        <section className="rounded-xl border border-subtle-border bg-surface p-5 md:col-span-2">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2 text-sm font-semibold text-[#EEF2FA]">
-              <CloudDownload className="h-4 w-4 text-[#4C82FF]" />
+            <div className="flex items-center gap-2 text-sm font-semibold text-ink-primary">
+              <CloudDownload className="h-4 w-4 text-accent" />
               Steam Web API — Biblioteca completa (jogos não instalados e horas oficiais)
             </div>
             {steamWeb && (
@@ -503,7 +520,7 @@ export function SettingsPage() {
                 className={`inline-flex items-center gap-1.5 rounded px-2.5 py-0.5 text-[11px] font-medium ${
                   steamWeb.configured
                     ? 'bg-[#2FD187]/15 text-[#2FD187]'
-                    : 'border border-[#232B3D] bg-[#0D1017] text-[#94A0B8]'
+                    : 'border border-subtle-border bg-canvas text-ink-secondary'
                 }`}
               >
                 {steamWeb.configured && <CheckCircle2 className="h-3 w-3" />}
@@ -514,11 +531,11 @@ export function SettingsPage() {
             )}
           </div>
 
-          <p className="mt-2 text-xs leading-relaxed text-[#94A0B8]">
+          <p className="mt-2 text-xs leading-relaxed text-ink-secondary">
             Importa todos os jogos da sua conta Steam — inclusive os que ainda não estão instalados
-            (com botão <strong className="text-[#EEF2FA]">Instalar na Steam</strong>) e o tempo de
+            (com botão <strong className="text-ink-primary">Instalar na Steam</strong>) e o tempo de
             jogo oficial. Gere sua chave gratuita em{' '}
-            <span className="text-[#EEF2FA]">steamcommunity.com/dev/apikey</span> e mantenha
+            <span className="text-ink-primary">steamcommunity.com/dev/apikey</span> e mantenha
             &ldquo;Detalhes de jogos&rdquo; como público no perfil Steam.
           </p>
 
@@ -527,7 +544,7 @@ export function SettingsPage() {
             className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2"
           >
             <div>
-              <label htmlFor="steam-web-key" className="block text-[11px] text-[#94A0B8]">
+              <label htmlFor="steam-web-key" className="block text-[11px] text-ink-secondary">
                 Steam Web API Key
               </label>
               <input
@@ -541,12 +558,12 @@ export function SettingsPage() {
                     : 'Cole sua Steam Web API Key...'
                 }
                 autoComplete="off"
-                className="mt-1 w-full rounded-lg border border-[#232B3D] bg-[#090B10] px-3 py-2 text-xs text-[#EEF2FA] placeholder:text-[#5B6780] focus:border-[#4C82FF] focus:outline-none"
+                className="mt-1 w-full rounded-lg border border-subtle-border bg-canvas px-3 py-2 text-xs text-ink-primary placeholder:text-[#5B6780] focus:border-accent focus:outline-none"
               />
             </div>
 
             <div>
-              <label htmlFor="steam-id64" className="block text-[11px] text-[#94A0B8]">
+              <label htmlFor="steam-id64" className="block text-[11px] text-ink-secondary">
                 SteamID64{' '}
                 {steamWeb?.detected_steam_id ? '(detectado automaticamente da Steam local)' : ''}
               </label>
@@ -556,7 +573,7 @@ export function SettingsPage() {
                 value={steamIdDraft}
                 onChange={(e) => setSteamIdDraft(e.target.value)}
                 placeholder="Ex.: 76561198000000000"
-                className="mt-1 w-full rounded-lg border border-[#232B3D] bg-[#090B10] px-3 py-2 text-xs text-[#EEF2FA] placeholder:text-[#5B6780] focus:border-[#4C82FF] focus:outline-none"
+                className="mt-1 w-full rounded-lg border border-subtle-border bg-canvas px-3 py-2 text-xs text-ink-primary placeholder:text-[#5B6780] focus:border-accent focus:outline-none"
               />
             </div>
 
@@ -567,7 +584,7 @@ export function SettingsPage() {
                   saveSteamApiMutation.isPending ||
                   (!steamApiKeyDraft.trim() && !steamIdDraft.trim())
                 }
-                className="rounded-lg bg-[#181E2B] border border-[#232B3D] px-4 py-2 text-xs font-semibold text-[#EEF2FA] hover:border-[#3A4868] disabled:opacity-50"
+                className="rounded-lg bg-elevated border border-subtle-border px-4 py-2 text-xs font-semibold text-ink-primary hover:border-[#3A4868] disabled:opacity-50"
               >
                 {saveSteamApiMutation.isPending ? 'Salvando...' : 'Salvar configuração'}
               </button>
@@ -578,7 +595,7 @@ export function SettingsPage() {
                     type="button"
                     disabled={syncSteamOwnedMutation.isPending}
                     onClick={() => syncSteamOwnedMutation.mutate()}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#4C82FF] px-4 py-2 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
                   >
                     <CloudDownload className="h-3.5 w-3.5" />
                     {syncSteamOwnedMutation.isPending
@@ -612,10 +629,10 @@ export function SettingsPage() {
           )}
         </section>
 
-        <section className="rounded-xl border border-[#232B3D] bg-[#11151E] p-5 md:col-span-2">
+        <section className="rounded-xl border border-subtle-border bg-surface p-5 md:col-span-2">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2 text-sm font-semibold text-[#EEF2FA]">
-              <KeyRound className="h-4 w-4 text-[#4C82FF]" />
+            <div className="flex items-center gap-2 text-sm font-semibold text-ink-primary">
+              <KeyRound className="h-4 w-4 text-accent" />
               SteamGridDB — Artes oficiais e personalizadas (Grids, Heroes, Logos e Ícones)
             </div>
             {sgdb && (
@@ -623,7 +640,7 @@ export function SettingsPage() {
                 className={`inline-flex items-center gap-1.5 rounded px-2.5 py-0.5 text-[11px] font-medium ${
                   sgdb.configured
                     ? 'bg-[#2FD187]/15 text-[#2FD187]'
-                    : 'border border-[#232B3D] bg-[#0D1017] text-[#94A0B8]'
+                    : 'border border-subtle-border bg-canvas text-ink-secondary'
                 }`}
               >
                 {sgdb.configured && <CheckCircle2 className="h-3 w-3" />}
@@ -632,11 +649,11 @@ export function SettingsPage() {
             )}
           </div>
 
-          <p className="mt-2 text-xs leading-relaxed text-[#94A0B8]">
+          <p className="mt-2 text-xs leading-relaxed text-ink-secondary">
             Gere sua chave gratuita em{' '}
-            <span className="text-[#EEF2FA]">steamgriddb.com/profile/preferences/api</span> e cole
+            <span className="text-ink-primary">steamgriddb.com/profile/preferences/api</span> e cole
             abaixo. A chave é armazenada exclusivamente no{' '}
-            <strong className="text-[#EEF2FA]">Windows Credential Manager</strong>.
+            <strong className="text-ink-primary">Windows Credential Manager</strong>.
           </p>
 
           <form onSubmit={handleSaveKey} className="mt-4 flex flex-wrap items-center gap-2.5">
@@ -651,12 +668,12 @@ export function SettingsPage() {
               }
               aria-label="Chave de API do SteamGridDB"
               autoComplete="off"
-              className="min-w-[260px] flex-1 rounded-lg border border-[#232B3D] bg-[#090B10] px-3 py-2 text-xs text-[#EEF2FA] placeholder:text-[#5B6780] focus:border-[#4C82FF] focus:outline-none"
+              className="min-w-[260px] flex-1 rounded-lg border border-subtle-border bg-canvas px-3 py-2 text-xs text-ink-primary placeholder:text-[#5B6780] focus:border-accent focus:outline-none"
             />
             <button
               type="submit"
               disabled={saveKeyMutation.isPending || !apiKeyDraft.trim()}
-              className="rounded-lg bg-[#4C82FF] px-4 py-2 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
+              className="rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
             >
               {saveKeyMutation.isPending ? 'Salvando...' : 'Salvar chave'}
             </button>
@@ -666,7 +683,7 @@ export function SettingsPage() {
                   type="button"
                   disabled={batchArtMutation.isPending || Boolean(batchArtworkProgress)}
                   onClick={() => batchArtMutation.mutate()}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#4C82FF]/50 bg-[#4C82FF]/15 px-3 py-2 text-xs font-medium text-[#CFE0FF] hover:bg-[#4C82FF]/25 disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-accent/50 bg-accent/15 px-3 py-2 text-xs font-medium text-ink-primary hover:bg-accent/25 disabled:opacity-50"
                 >
                   <Sparkles className="h-3.5 w-3.5" />
                   Buscar artes faltantes
@@ -696,27 +713,29 @@ export function SettingsPage() {
           )}
         </section>
 
-        <section className="rounded-xl border border-[#232B3D] bg-[#11151E] p-5 md:col-span-2">
+        <DescriptionApiSettings />
+
+        <section className="rounded-xl border border-subtle-border bg-surface p-5 md:col-span-2">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
-              <div className="flex items-center gap-2 text-sm font-semibold text-[#EEF2FA]">
-                <Film className="h-4 w-4 text-[#4C82FF]" />
+              <div className="flex items-center gap-2 text-sm font-semibold text-ink-primary">
+                <Film className="h-4 w-4 text-accent" />
                 Reprodução de artes animadas (.webm) na grade
               </div>
-              <p className="mt-1 text-xs text-[#94A0B8]">
+              <p className="mt-1 text-xs text-ink-secondary">
                 Escolha se capas animadas em vídeo reproduzem continuamente ou apenas ao passar o
                 mouse (menor uso de GPU/bateria em bibliotecas grandes).
               </p>
             </div>
-            <fieldset className="inline-flex rounded-lg border border-[#232B3D] bg-[#090B10] p-1">
+            <fieldset className="inline-flex rounded-lg border border-subtle-border bg-canvas p-1">
               <button
                 type="button"
                 aria-pressed={animationMode === 'always'}
                 onClick={() => handleChangeAnimationMode('always')}
                 className={`rounded-md px-3 py-1.5 text-xs font-medium ${
                   animationMode === 'always'
-                    ? 'bg-[#4C82FF] text-white'
-                    : 'text-[#94A0B8] hover:text-[#EEF2FA]'
+                    ? 'bg-accent text-white'
+                    : 'text-ink-secondary hover:text-ink-primary'
                 }`}
               >
                 Sempre animadas
@@ -727,8 +746,8 @@ export function SettingsPage() {
                 onClick={() => handleChangeAnimationMode('hover')}
                 className={`rounded-md px-3 py-1.5 text-xs font-medium ${
                   animationMode === 'hover'
-                    ? 'bg-[#4C82FF] text-white'
-                    : 'text-[#94A0B8] hover:text-[#EEF2FA]'
+                    ? 'bg-accent text-white'
+                    : 'text-ink-secondary hover:text-ink-primary'
                 }`}
               >
                 Apenas no hover
@@ -738,12 +757,12 @@ export function SettingsPage() {
         </section>
 
         {conflicts.length > 0 && (
-          <section className="rounded-xl border border-[#F5B749]/40 bg-[#11151E] p-5 md:col-span-2">
-            <div className="flex items-center gap-2 text-sm font-semibold text-[#EEF2FA]">
+          <section className="rounded-xl border border-[#F5B749]/40 bg-surface p-5 md:col-span-2">
+            <div className="flex items-center gap-2 text-sm font-semibold text-ink-primary">
               <GitMerge className="h-4 w-4 text-[#F5B749]" />
               Revisão de agrupamento multiplataforma ({conflicts.length})
             </div>
-            <p className="mt-1 text-xs text-[#94A0B8]">
+            <p className="mt-1 text-xs text-ink-secondary">
               Correspondências ambíguas nunca são mescladas à força. Escolha abaixo se cada par é o
               mesmo jogo ou deve permanecer separado:
             </p>
@@ -751,13 +770,13 @@ export function SettingsPage() {
               {conflicts.map((c) => (
                 <div
                   key={c.id}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#232B3D] bg-[#0D1017] p-3.5 text-xs"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-subtle-border bg-canvas p-3.5 text-xs"
                 >
                   <div>
-                    <p className="font-medium text-[#EEF2FA]">
+                    <p className="font-medium text-ink-primary">
                       {c.raw_title} ({providerDisplayName(c.provider_id)}) ↔ {c.candidate_title}
                     </p>
-                    <p className="mt-0.5 text-[11px] text-[#94A0B8]">
+                    <p className="mt-0.5 text-[11px] text-ink-secondary">
                       {c.reason} · Confiança {Math.round(c.confidence_score * 100)}%
                     </p>
                   </div>
@@ -766,7 +785,7 @@ export function SettingsPage() {
                       type="button"
                       disabled={resolveConflictMutation.isPending}
                       onClick={() => resolveConflictMutation.mutate({ id: c.id, action: 'merge' })}
-                      className="rounded-md bg-[#4C82FF] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#3B71EE]"
+                      className="rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#3B71EE]"
                     >
                       Agrupar
                     </button>
@@ -776,7 +795,7 @@ export function SettingsPage() {
                       onClick={() =>
                         resolveConflictMutation.mutate({ id: c.id, action: 'keep_separate' })
                       }
-                      className="rounded-md border border-[#232B3D] bg-[#181E2B] px-3 py-1.5 text-xs text-[#EEF2FA] hover:border-[#3A4868]"
+                      className="rounded-md border border-subtle-border bg-elevated px-3 py-1.5 text-xs text-ink-primary hover:border-[#3A4868]"
                     >
                       Manter separados
                     </button>
@@ -787,9 +806,9 @@ export function SettingsPage() {
           </section>
         )}
 
-        <section className="rounded-xl border border-[#232B3D] bg-[#11151E] p-5 md:col-span-2">
+        <section className="rounded-xl border border-subtle-border bg-surface p-5 md:col-span-2">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2 text-sm font-semibold text-[#EEF2FA]">
+            <div className="flex items-center gap-2 text-sm font-semibold text-ink-primary">
               <Download className="h-4 w-4 text-[#2FD187]" />
               Exportação e Backup Local (Biblioteca, Coleções, Tags e Wishlist)
             </div>
@@ -797,10 +816,10 @@ export function SettingsPage() {
               Zero credenciais ou tokens incluídos
             </span>
           </div>
-          <p className="mt-1.5 text-xs leading-relaxed text-[#94A0B8]">
+          <p className="mt-1.5 text-xs leading-relaxed text-ink-secondary">
             Gere uma cópia portátil da sua biblioteca em JSON legível ou um backup consistente do
-            banco SQLite via <code className="font-mono text-[#CBD5E8]">VACUUM INTO</code>. Nenhuma
-            chave de API, senha ou token OAuth entra nos arquivos exportados.
+            banco SQLite via <code className="font-mono text-ink-primary/85">VACUUM INTO</code>.
+            Nenhuma chave de API, senha ou token OAuth entra nos arquivos exportados.
           </p>
 
           <div className="mt-4 flex flex-wrap items-center gap-2.5">
@@ -808,7 +827,7 @@ export function SettingsPage() {
               type="button"
               disabled={exportJsonMutation.isPending}
               onClick={() => exportJsonMutation.mutate()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#4C82FF] px-4 py-2 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
             >
               <FileJson className="h-3.5 w-3.5" />
               {exportJsonMutation.isPending ? 'Exportando JSON...' : 'Exportar biblioteca (JSON)'}
@@ -827,7 +846,7 @@ export function SettingsPage() {
             <button
               type="button"
               onClick={() => void handlePickBackupDir()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#232B3D] bg-[#181E2B] px-3 py-2 text-xs font-medium text-[#CBD5E8] hover:border-[#3A4868]"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-subtle-border bg-elevated px-3 py-2 text-xs font-medium text-ink-primary/85 hover:border-[#3A4868]"
             >
               <FolderOpen className="h-3.5 w-3.5" />
               {backupDir ? 'Alterar pasta de destino' : 'Escolher pasta (opcional)'}
@@ -837,7 +856,7 @@ export function SettingsPage() {
               <button
                 type="button"
                 onClick={() => setBackupDir(null)}
-                className="text-[11px] text-[#94A0B8] hover:text-white"
+                className="text-[11px] text-ink-secondary hover:text-white"
               >
                 Usar pasta padrão
               </button>
@@ -845,8 +864,8 @@ export function SettingsPage() {
           </div>
 
           {backupDir && (
-            <p className="mt-2 truncate text-[11px] text-[#94A0B8]">
-              Pasta selecionada: <span className="font-mono text-[#CBD5E8]">{backupDir}</span>
+            <p className="mt-2 truncate text-[11px] text-ink-secondary">
+              Pasta selecionada: <span className="font-mono text-ink-primary/85">{backupDir}</span>
             </p>
           )}
 
@@ -866,10 +885,10 @@ export function SettingsPage() {
                   ? 'Exportação JSON concluída com sucesso!'
                   : 'Backup online SQLite concluído com sucesso!'}
               </p>
-              <p className="mt-1 break-all font-mono text-[11px] text-[#94A0B8]">
+              <p className="mt-1 break-all font-mono text-[11px] text-ink-secondary">
                 {backupResult.output_path}
               </p>
-              <p className="mt-1 text-[11px] text-[#CBD5E8] tabular-nums">
+              <p className="mt-1 text-[11px] text-ink-primary/85 tabular-nums">
                 Tamanho: {formatBytes(backupResult.size_bytes)} · {backupResult.games_count} jogos ·{' '}
                 {backupResult.collections_count} coleções · {backupResult.tags_count} tags ·{' '}
                 {backupResult.wishlist_count} wishlist
@@ -878,41 +897,43 @@ export function SettingsPage() {
           )}
         </section>
 
-        <section className="rounded-xl border border-[#232B3D] bg-[#11151E] p-5">
-          <div className="flex items-center gap-2 text-sm font-semibold text-[#EEF2FA]">
-            <Database className="h-4 w-4 text-[#4C82FF]" />
+        <section className="rounded-xl border border-subtle-border bg-surface p-5">
+          <div className="flex items-center gap-2 text-sm font-semibold text-ink-primary">
+            <Database className="h-4 w-4 text-accent" />
             Banco de dados e estatísticas
           </div>
           {diag ? (
             <dl className="mt-4 space-y-2.5 text-xs">
               <div className="flex justify-between gap-4">
-                <dt className="text-[#94A0B8]">Versão do NEXUS</dt>
-                <dd className="tabular-nums font-medium text-[#EEF2FA]">v{diag.app_version}</dd>
+                <dt className="text-ink-secondary">Versão do NEXUS</dt>
+                <dd className="tabular-nums font-medium text-ink-primary">v{diag.app_version}</dd>
               </div>
               <div className="flex justify-between gap-4">
-                <dt className="text-[#94A0B8]">Jogos catalogados</dt>
-                <dd className="tabular-nums font-medium text-[#EEF2FA]">{diag.total_games}</dd>
+                <dt className="text-ink-secondary">Jogos catalogados</dt>
+                <dd className="tabular-nums font-medium text-ink-primary">{diag.total_games}</dd>
               </div>
               <div className="flex justify-between gap-4">
-                <dt className="text-[#94A0B8]">Jogos instalados</dt>
+                <dt className="text-ink-secondary">Jogos instalados</dt>
                 <dd className="tabular-nums font-medium text-[#2FD187]">{diag.installed_games}</dd>
               </div>
               <div className="flex justify-between gap-4">
-                <dt className="text-[#94A0B8]">Provedores registrados</dt>
-                <dd className="tabular-nums font-medium text-[#EEF2FA]">{diag.providers_count}</dd>
+                <dt className="text-ink-secondary">Provedores registrados</dt>
+                <dd className="tabular-nums font-medium text-ink-primary">
+                  {diag.providers_count}
+                </dd>
               </div>
             </dl>
           ) : (
-            <p className="mt-3 text-xs text-[#94A0B8]">Carregando diagnóstico...</p>
+            <p className="mt-3 text-xs text-ink-secondary">Carregando diagnóstico...</p>
           )}
         </section>
 
-        <section className="rounded-xl border border-[#232B3D] bg-[#11151E] p-5">
-          <div className="flex items-center gap-2 text-sm font-semibold text-[#EEF2FA]">
+        <section className="rounded-xl border border-subtle-border bg-surface p-5">
+          <div className="flex items-center gap-2 text-sm font-semibold text-ink-primary">
             <ShieldCheck className="h-4 w-4 text-[#2FD187]" />
             Isolamento e segurança
           </div>
-          <ul className="mt-4 space-y-2 text-xs text-[#94A0B8]">
+          <ul className="mt-4 space-y-2 text-xs text-ink-secondary">
             <li>• Capabilities Tauri restritas sem execução arbitrária de shell.</li>
             <li>• Descoberta 100% somente leitura sem alteração em launchers.</li>
             <li>• Zero injeção de DLL, hooks ou interferência em anticheat.</li>
@@ -921,19 +942,19 @@ export function SettingsPage() {
         </section>
 
         {diag && (
-          <section className="rounded-xl border border-[#232B3D] bg-[#11151E] p-5 md:col-span-2">
-            <div className="flex items-center gap-2 text-sm font-semibold text-[#EEF2FA]">
-              <FileText className="h-4 w-4 text-[#4C82FF]" />
+          <section className="rounded-xl border border-subtle-border bg-surface p-5 md:col-span-2">
+            <div className="flex items-center gap-2 text-sm font-semibold text-ink-primary">
+              <FileText className="h-4 w-4 text-accent" />
               Caminhos locais resolvidos dinamicamente
             </div>
             <dl className="mt-4 space-y-3 text-xs">
               <div>
-                <dt className="text-[#6E7C99]">Banco SQLite (WAL + FTS5)</dt>
-                <dd className="mt-0.5 break-all text-[#EEF2FA]">{diag.db_path}</dd>
+                <dt className="text-ink-secondary">Banco SQLite (WAL + FTS5)</dt>
+                <dd className="mt-0.5 break-all text-ink-primary">{diag.db_path}</dd>
               </div>
               <div>
-                <dt className="text-[#6E7C99]">Diretório de logs rotativos</dt>
-                <dd className="mt-0.5 break-all text-[#EEF2FA]">{diag.logs_dir}</dd>
+                <dt className="text-ink-secondary">Diretório de logs rotativos</dt>
+                <dd className="mt-0.5 break-all text-ink-primary">{diag.logs_dir}</dd>
               </div>
             </dl>
           </section>
