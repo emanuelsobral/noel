@@ -17,6 +17,7 @@ test-results/
 # Tauri / Bundles
 apps/desktop/src-tauri/gen/schemas/
 apps/desktop/src-tauri/target/
+releases/
 
 # SQLite / Dados Locais / Logs / Backups
 *.db

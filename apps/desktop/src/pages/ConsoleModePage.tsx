@@ -6,6 +6,7 @@ import {
   Dices,
   Filter,
   Gamepad2,
+  GitMerge,
   HardDrive,
   Home,
   Library,
@@ -42,6 +43,7 @@ import {
 } from '../components/ControllerButton';
 import { DescriptionApiSettings } from '../components/DescriptionApiSettings';
 import { GameArtwork } from '../components/GameArtwork';
+import { ManualGameMerger } from '../components/ManualGameMerger';
 import { RetroSystemArt, RetroSystemShelf } from '../components/RetroSystemShelf';
 import { useConsoleGamepad } from '../hooks/useConsoleGamepad';
 import { prioritizeSteamRollups } from '../lib/consoleAchievements';
@@ -264,6 +266,7 @@ export function ConsoleModePage() {
   >([]);
   const [sgdbWishLoading, setSgdbWishLoading] = useState(false);
   const [apiSettingsOpen, setApiSettingsOpen] = useState(false);
+  const [mergeModalOpen, setMergeModalOpen] = useState(false);
   const [retroToolsOpen, setRetroToolsOpen] = useState(false);
   const [addRecompOpen, setAddRecompOpen] = useState(false);
   const [selectedShelf, setExpandedFranchise] = useState<FranchiseShelf | null>(null);
@@ -872,6 +875,15 @@ export function ConsoleModePage() {
       run: () => setApiSettingsOpen(true),
     },
     {
+      id: 'manual-merge',
+      icon: GitMerge,
+      title: 'Agrupar jogos duplicados',
+      subtitle: 'Busque jogos repetidos em lojas ou franquias e una em um único card.',
+      toggle: null as boolean | null,
+      badge: 'Buscar',
+      run: () => setMergeModalOpen(true),
+    },
+    {
       id: 'tray-close',
       icon: MonitorDown,
       title: 'Minimizar para a bandeja ao fechar',
@@ -1188,6 +1200,7 @@ export function ConsoleModePage() {
       retroToolsOpen ||
       addRecompOpen ||
       apiSettingsOpen ||
+      mergeModalOpen ||
       Boolean(selectedWishlistItem) ||
       addWishlistOpen ||
       Boolean(franchiseBgModalShelf) ||
@@ -1574,6 +1587,27 @@ export function ConsoleModePage() {
               </button>
               <div className="min-h-0 flex-1 overflow-y-auto p-2">
                 <DescriptionApiSettings />
+              </div>
+            </div>
+          </ConsoleModalControls>
+        )}
+        {mergeModalOpen && (
+          <ConsoleModalControls onClose={() => setMergeModalOpen(false)}>
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Agrupar jogos duplicados"
+              className="fixed inset-0 z-[80] flex flex-col bg-canvas p-8 text-ink-primary"
+            >
+              <button
+                type="button"
+                className="console-button mb-4 self-end"
+                onClick={() => setMergeModalOpen(false)}
+              >
+                Voltar <ControllerButton button="B" />
+              </button>
+              <div className="min-h-0 flex-1 overflow-y-auto rounded-2xl border border-subtle-border bg-surface p-6">
+                <ManualGameMerger />
               </div>
             </div>
           </ConsoleModalControls>

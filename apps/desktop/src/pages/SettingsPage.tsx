@@ -20,6 +20,7 @@ import {
 import { type FormEvent, useEffect, useState } from 'react';
 
 import { DescriptionApiSettings } from '../components/DescriptionApiSettings';
+import { ManualGameMerger } from '../components/ManualGameMerger';
 import { formatBytes, providerDisplayName } from '../lib/format';
 import { isTauriRuntime, nexusApi } from '../lib/ipc';
 import { THEME_PALETTES, type ThemePaletteId } from '../lib/themes';
@@ -805,6 +806,10 @@ export function SettingsPage() {
             </div>
           </section>
         )}
+
+        <section className="rounded-xl border border-subtle-border bg-surface p-5 md:col-span-2">
+          <ManualGameMerger />
+        </section>
 
         <section className="rounded-xl border border-subtle-border bg-surface p-5 md:col-span-2">
           <div className="flex flex-wrap items-center justify-between gap-3">

@@ -1,6 +1,9 @@
 use std::{env, fs, path::PathBuf, process::Command};
 
 fn main() {
+    println!("cargo:rerun-if-changed=icons/icon.ico");
+    println!("cargo:rerun-if-changed=icons/128x128.png");
+    println!("cargo:rerun-if-changed=icons/32x32.png");
     tauri_build::build();
 
     if env::var("TARGET").as_deref() != Ok("x86_64-pc-windows-gnu") {
