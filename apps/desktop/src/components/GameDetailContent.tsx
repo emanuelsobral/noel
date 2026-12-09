@@ -1760,7 +1760,10 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
             </button>
             <DescriptionSourceLabel gameId={game.id} />
             <GameMediaGallery gameId={game.id} onChooseReference={() => setDescriptionOpen(true)} />
-            <GameDlcSection gameId={game.id} />
+            <GameDlcSection
+              gameId={game.id}
+              providerId={game.preferred_provider_id ?? game.provider_games[0]?.provider_id ?? null}
+            />
             {game.description && (
               <p className="mt-2 text-xs leading-relaxed text-ink-primary/85">{game.description}</p>
             )}

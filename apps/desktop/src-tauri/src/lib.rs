@@ -1545,11 +1545,12 @@ async fn refresh_wishlist_deals(state: State<'_, AppState>) -> Result<WishlistSy
 async fn get_game_dlcs(
     state: State<'_, AppState>,
     game_id: String,
+    provider_id: Option<String>,
 ) -> Result<GameDlcsView, String> {
     let id = parse_uuid(&game_id)?;
     state
         .core
-        .get_game_dlcs(id)
+        .get_game_dlcs(id, provider_id.as_deref())
         .await
         .map_err(|e| e.to_string())
 }

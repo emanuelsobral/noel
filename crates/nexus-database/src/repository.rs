@@ -1267,6 +1267,164 @@ impl NexusDatabase {
         self.get_game_detail(target_game_id).await
     }
 
+    /// Automatically merges duplicate canonical entries that belong to the same store provider
+    /// and share the exact same `normalize_dedup_title` (e.g. Ubisoft Connect returning both
+    /// "Splinter Cell Blacklist" and "Tom Clancy's Splinter Cell Blacklist").
+    /// Skips `classics`, `recomps`, `gamewave`, and `software` to preserve intentional multi-system entries.
+    pub async fn deduplicate_exact_provider_duplicates(&self) -> Result<usize, DatabaseError> {
+        let rows = sqlx::query(
+            r#"
+            SELECT
+                g.id,
+                g.canonical_title,
+                g.cover_cache_path,
+                g.banner_cache_path,
+                g.total_playtime_seconds,
+                pg.provider_id,
+                EXISTS(
+                    SELECT 1 FROM installations i
+                    WHERE i.provider_game_id = pg.id AND i.install_state = 'installed'
+                ) AS is_installed
+            FROM games g
+            JOIN provider_games pg ON pg.game_id = g.id
+            WHERE g.game_kind != 'software'
+              AND pg.provider_id NOT IN ('classics', 'recomps', 'gamewave', 'manual')
+            "#,
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        struct Candidate {
+            game_id: Uuid,
+            title_len: usize,
+            is_installed: bool,
+            playtime: i64,
+            has_banner: bool,
+            has_cover: bool,
+        }
+
+        let mut groups: std::collections::HashMap<(String, String), Vec<Candidate>> =
+            std::collections::HashMap::new();
+
+        for row in rows {
+            let id_str: String = row.try_get("id")?;
+            let Ok(game_id) = Uuid::parse_str(&id_str) else {
+                continue;
+            };
+            let title: String = row.try_get("canonical_title")?;
+            let norm = normalize_dedup_title(&title);
+            if norm.len() < 3 {
+                continue;
+            }
+            let provider_id: String = row.try_get("provider_id")?;
+            let cover: Option<String> = row.try_get("cover_cache_path")?;
+            let banner: Option<String> = row.try_get("banner_cache_path")?;
+            let playtime: i64 = row.try_get("total_playtime_seconds")?;
+            let is_installed: i64 = row.try_get("is_installed")?;
+
+            let entry = groups.entry((provider_id, norm)).or_default();
+            if entry.iter().any(|c| c.game_id == game_id) {
+                continue;
+            }
+            entry.push(Candidate {
+                game_id,
+                title_len: title.len(),
+                is_installed: is_installed > 0,
+                playtime,
+                has_banner: banner.is_some(),
+                has_cover: cover.is_some(),
+            });
+        }
+
+        let mut merged_count = 0usize;
+        let mut already_merged: std::collections::HashSet<Uuid> = std::collections::HashSet::new();
+
+        for (_, mut candidates) in groups {
+            if candidates.len() < 2 {
+                continue;
+            }
+            candidates.sort_by(|a, b| {
+                b.is_installed
+                    .cmp(&a.is_installed)
+                    .then_with(|| b.playtime.cmp(&a.playtime))
+                    .then_with(|| b.has_banner.cmp(&a.has_banner))
+                    .then_with(|| b.has_cover.cmp(&a.has_cover))
+                    .then_with(|| b.title_len.cmp(&a.title_len))
+            });
+            let target_id = candidates[0].game_id;
+            if already_merged.contains(&target_id) {
+                continue;
+            }
+            for dup in candidates.into_iter().skip(1) {
+                if dup.game_id == target_id || already_merged.contains(&dup.game_id) {
+                    continue;
+                }
+                if self.merge_games(target_id, dup.game_id).await.is_ok() {
+                    already_merged.insert(dup.game_id);
+                    merged_count += 1;
+                }
+            }
+        }
+
+        Ok(merged_count)
+    }
+
+    /// Removes previously imported DLC / digital-extra entries for a store provider (e.g. Epic
+    /// `mainGameItem` DLCs or `digitalextras`) while preserving any game with other providers or
+    /// user playtime/favorites.
+    pub async fn remove_provider_dlc_entries(
+        &self,
+        provider_id: &str,
+        dlc_external_ids: &[String],
+    ) -> Result<usize, DatabaseError> {
+        if dlc_external_ids.is_empty() {
+            return Ok(0);
+        }
+        let _write_guard = self.write_lock.lock().await;
+        let mut tx = self.pool.begin().await?;
+        let mut removed = 0usize;
+
+        for ext_id in dlc_external_ids {
+            let rows = sqlx::query(
+                "SELECT id, game_id FROM provider_games WHERE provider_id = ?1 AND external_id = ?2",
+            )
+            .bind(provider_id)
+            .bind(ext_id)
+            .fetch_all(&mut *tx)
+            .await?;
+
+            for row in rows {
+                let pg_id: String = row.try_get("id")?;
+                let game_id: String = row.try_get("game_id")?;
+
+                sqlx::query("DELETE FROM provider_games WHERE id = ?1")
+                    .bind(&pg_id)
+                    .execute(&mut *tx)
+                    .await?;
+                removed += 1;
+
+                let remaining_pgs: i64 =
+                    sqlx::query_scalar("SELECT COUNT(*) FROM provider_games WHERE game_id = ?1")
+                        .bind(&game_id)
+                        .fetch_one(&mut *tx)
+                        .await?;
+                if remaining_pgs == 0 {
+                    sqlx::query("DELETE FROM games WHERE id = ?1")
+                        .bind(&game_id)
+                        .execute(&mut *tx)
+                        .await?;
+                    sqlx::query("DELETE FROM games_fts WHERE game_id = ?1")
+                        .bind(&game_id)
+                        .execute(&mut *tx)
+                        .await?;
+                }
+            }
+        }
+
+        tx.commit().await?;
+        Ok(removed)
+    }
+
     /// Reversibly splits a `provider_game` into its own standalone canonical `games` entry.
     pub async fn ungroup_provider_game(
         &self,

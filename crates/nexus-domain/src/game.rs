@@ -644,6 +644,12 @@ pub fn normalize_dedup_title(title: &str) -> String {
         " - epic games",
         " - gog edition",
         " - steam edition",
+        " - uplay",
+        " (uplay)",
+        " - ubisoft connect",
+        " (ubisoft connect)",
+        " - standard edition",
+        " standard edition",
     ] {
         if let Some(stripped) = s.strip_suffix(suffix) {
             s = stripped.to_string();
@@ -663,7 +669,20 @@ pub fn normalize_dedup_title(title: &str) -> String {
         })
         .collect();
 
-    cleaned.split_whitespace().collect::<Vec<_>>().join(" ")
+    let mut normalized = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    for prefix in [
+        "tom clancy s ",
+        "tom clancys ",
+        "tom clancy ",
+        "sid meier s ",
+        "sid meiers ",
+    ] {
+        if let Some(rest) = normalized.strip_prefix(prefix) {
+            normalized = rest.to_string();
+            break;
+        }
+    }
+    normalized
 }
 
 /// Computes token Jaccard similarity in `[0.0, 1.0]` between two normalized titles.
@@ -710,6 +729,14 @@ mod tests {
         assert_eq!(
             title_token_similarity("Hollow Knight: Silksong", "Hollow Knight™ Silksong"),
             1.0
+        );
+        assert_eq!(
+            normalize_dedup_title("Tom Clancy's Splinter Cell Blacklist"),
+            normalize_dedup_title("Splinter Cell Blacklist")
+        );
+        assert_eq!(
+            normalize_dedup_title("Tom Clancy's The Division 2 - Standard Edition"),
+            normalize_dedup_title("The Division 2")
         );
     }
 

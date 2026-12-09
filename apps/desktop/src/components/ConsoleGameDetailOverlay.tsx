@@ -487,7 +487,7 @@ export function ConsoleGameDetailOverlay({
                           : 'Descrição indisponível nas fontes vinculadas a este jogo.')}
                     </p>
                     <DescriptionSourceLabel gameId={game.id} />
-                    <GameDlcSection consoleMode gameId={game.id} />
+                    <GameDlcSection consoleMode gameId={game.id} providerId={currentProvider} />
                   </div>
                   <aside className="space-y-4">
                     <p>{game.genres.join(' · ')}</p>

@@ -476,8 +476,8 @@ export const nexusApi = {
   refreshWishlistDeals: (): Promise<WishlistSyncSummary> =>
     invoke<WishlistSyncSummary>('refresh_wishlist_deals'),
 
-  getGameDlcs: (gameId: string): Promise<GameDlcsView> =>
-    invoke<GameDlcsView>('get_game_dlcs', { gameId }),
+  getGameDlcs: (gameId: string, providerId?: string | null): Promise<GameDlcsView> =>
+    invoke<GameDlcsView>('get_game_dlcs', { gameId, providerId: providerId ?? null }),
 
   listGamePlaySessions: (gameId: string, limit = 15): Promise<PlaySessionView[]> =>
     invoke<PlaySessionView[]>('list_game_play_sessions', { gameId, limit }),

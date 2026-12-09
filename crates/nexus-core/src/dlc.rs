@@ -102,10 +102,87 @@ fn detect_installed_steam_depots(install_path: &str, appid: i64) -> HashSet<i64>
 }
 
 impl NexusCore {
-    /// Returns the DLC catalog for a game (Steam Store official `appdetails` + `IStoreBrowseService`)
-    /// crossed with local read-only Steam manifest depot detection for installed DLCs.
-    pub async fn get_game_dlcs(&self, game_id: Uuid) -> Result<GameDlcsView, CoreError> {
+    /// Returns the DLC catalog for the requested store version of a game:
+    /// - `"steam"` -> Steam Store official `appdetails` + `IStoreBrowseService` + local manifest check
+    /// - `"epic"` -> Offline owned DLCs/extras from Epic's `catcache.bin` + installed manifests
+    pub async fn get_game_dlcs(
+        &self,
+        game_id: Uuid,
+        provider_id: Option<&str>,
+    ) -> Result<GameDlcsView, CoreError> {
         let detail = self.db().get_game_detail(game_id).await?;
+
+        let selected_provider = provider_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or(detail.preferred_provider_id.as_deref())
+            .or_else(|| {
+                detail
+                    .provider_games
+                    .first()
+                    .map(|p| p.provider_id.as_str())
+            });
+
+        if selected_provider == Some("epic") {
+            let Some(epic_pg) = detail
+                .provider_games
+                .iter()
+                .find(|pg| pg.provider_id == "epic")
+            else {
+                return Ok(GameDlcsView {
+                    supported: false,
+                    provider_id: Some("epic".into()),
+                    installed_count: 0,
+                    total_count: 0,
+                    items: Vec::new(),
+                    notice: None,
+                });
+            };
+
+            let epic_dlcs =
+                nexus_providers::EpicProvider::list_owned_dlcs_for_game(&epic_pg.external_id);
+            let installed_count = epic_dlcs.iter().filter(|d| d.installed).count();
+            let total_count = epic_dlcs.len();
+            let items: Vec<GameDlcItem> = epic_dlcs
+                .into_iter()
+                .enumerate()
+                .map(|(idx, dlc)| {
+                    let encoded_q = dlc.title.replace(' ', "%20");
+                    GameDlcItem {
+                        appid: (idx as i64) + 1,
+                        name: dlc.title,
+                        installed: dlc.installed,
+                        header_url: dlc.header_url,
+                        store_url: format!(
+                            "https://store.epicgames.com/pt-BR/browse?q={encoded_q}"
+                        ),
+                        price_cents: None,
+                        discount_percent: None,
+                        currency: None,
+                    }
+                })
+                .collect();
+
+            return Ok(GameDlcsView {
+                supported: true,
+                provider_id: Some("epic".into()),
+                installed_count,
+                total_count,
+                items,
+                notice: Some("DLCs e extras presentes na sua conta Epic Games.".into()),
+            });
+        }
+
+        if selected_provider != Some("steam") {
+            return Ok(GameDlcsView {
+                supported: false,
+                provider_id: selected_provider.map(str::to_string),
+                installed_count: 0,
+                total_count: 0,
+                items: Vec::new(),
+                notice: Some("Catálogo de DLCs disponível para versões Steam e Epic Games.".into()),
+            });
+        }
 
         let steam_pg = detail
             .provider_games
@@ -114,13 +191,11 @@ impl NexusCore {
         let Some(steam_appid) = steam_pg.and_then(|pg| pg.external_id.parse::<i64>().ok()) else {
             return Ok(GameDlcsView {
                 supported: false,
-                provider_id: detail.provider_games.first().map(|p| p.provider_id.clone()),
+                provider_id: Some("steam".into()),
                 installed_count: 0,
                 total_count: 0,
                 items: Vec::new(),
-                notice: Some(
-                    "Catálogo completo de DLCs disponível para jogos vinculados à Steam.".into(),
-                ),
+                notice: Some("Catálogo de DLCs disponível para versões Steam e Epic Games.".into()),
             });
         };
 

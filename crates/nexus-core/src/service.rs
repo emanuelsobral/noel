@@ -73,6 +73,11 @@ impl NexusCore {
         let launcher = LaunchEngine::new(db.clone(), Arc::clone(&events), spawner);
         let artwork = ArtworkService::new(db.clone(), paths.clone())?;
         let _ = artwork.purge_cached_icons().await;
+        let epic_dlc_ids = nexus_providers::EpicProvider::collect_dlc_app_ids();
+        if !epic_dlc_ids.is_empty() {
+            let _ = db.remove_provider_dlc_entries("epic", &epic_dlc_ids).await;
+        }
+        let _ = db.deduplicate_exact_provider_duplicates().await;
         let steam_api = Arc::new(SteamWebApiService::new(db.clone())?);
         let auth = AuthService::new(db.clone())?;
         let sync_manager = Arc::new(SyncManager::new(

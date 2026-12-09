@@ -83,6 +83,20 @@ struct CatCacheKeyImage {
     url: Option<String>,
 }
 
+#[derive(Debug, Clone)]
+pub struct EpicOwnedDlc {
+    pub app_id: String,
+    pub title: String,
+    pub header_url: String,
+    pub installed: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CatCacheMainGameItem {
+    id: Option<String>,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CatCacheItem {
@@ -91,12 +105,39 @@ struct CatCacheItem {
     title: Option<String>,
     description: Option<String>,
     developer: Option<String>,
+    main_game_item: Option<CatCacheMainGameItem>,
     #[serde(default)]
     categories: Vec<CatCacheCategory>,
     #[serde(default)]
     release_info: Vec<CatCacheReleaseInfo>,
     #[serde(default)]
     key_images: Vec<CatCacheKeyImage>,
+}
+
+fn is_epic_catcache_dlc_or_extra(item: &CatCacheItem) -> bool {
+    let item_id = item.id.as_deref().map(str::trim).unwrap_or_default();
+    if let Some(main_id) = item
+        .main_game_item
+        .as_ref()
+        .and_then(|m| m.id.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        && main_id != item_id
+    {
+        return true;
+    }
+
+    item.categories
+        .iter()
+        .filter_map(|c| c.path.as_deref())
+        .any(|c| {
+            c.eq_ignore_ascii_case("addons")
+                || c.eq_ignore_ascii_case("dlc")
+                || c.eq_ignore_ascii_case("digitalextras")
+                || c.eq_ignore_ascii_case("engines")
+                || c.eq_ignore_ascii_case("software")
+                || c.eq_ignore_ascii_case("plugins")
+        })
 }
 
 #[derive(Debug, Default)]
@@ -116,6 +157,219 @@ impl EpicProvider {
         Self {
             override_snapshot: Some(snapshot),
         }
+    }
+
+    /// Reads Epic's local `catcache.bin` (read-only) and returns `appId`s of items officially
+    /// flagged as DLCs (`mainGameItem.id != item.id`) or digital extras (`digitalextras`/`addons`/`dlc`),
+    /// allowing safe cleanup of previously imported DLC rows from SQLite.
+    pub fn collect_dlc_app_ids() -> Vec<String> {
+        let Some(program_data) = std::env::var_os("PROGRAMDATA").map(PathBuf::from) else {
+            return Vec::new();
+        };
+        let catcache_path = program_data
+            .join("Epic")
+            .join("EpicGamesLauncher")
+            .join("Data")
+            .join("Catalog")
+            .join("catcache.bin");
+        let Ok(raw_text) = std::fs::read_to_string(&catcache_path) else {
+            return Vec::new();
+        };
+        let trimmed = raw_text.trim();
+        let json_bytes = if trimmed.starts_with('[') {
+            trimmed.as_bytes().to_vec()
+        } else {
+            let Some(decoded) = Self::decode_base64(trimmed) else {
+                return Vec::new();
+            };
+            decoded
+        };
+        let Ok(items) = serde_json::from_slice::<Vec<CatCacheItem>>(&json_bytes) else {
+            return Vec::new();
+        };
+        let mut ids = Vec::new();
+        for item in items {
+            if !is_epic_catcache_dlc_or_extra(&item) {
+                continue;
+            }
+            for rel in item.release_info {
+                if let Some(app_id) = rel
+                    .app_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    ids.push(app_id.to_string());
+                }
+            }
+        }
+        ids
+    }
+
+    /// Reads Epic's local `catcache.bin` and installed manifests (read-only) to list all
+    /// owned DLCs & digital extras belonging to a specific Epic base game `app_name`.
+    pub fn list_owned_dlcs_for_game(app_name: &str) -> Vec<EpicOwnedDlc> {
+        let Some(program_data) = std::env::var_os("PROGRAMDATA").map(PathBuf::from) else {
+            return Vec::new();
+        };
+        let epic_data = program_data
+            .join("Epic")
+            .join("EpicGamesLauncher")
+            .join("Data");
+        let catcache_path = epic_data.join("Catalog").join("catcache.bin");
+        let Ok(raw_text) = std::fs::read_to_string(&catcache_path) else {
+            return Vec::new();
+        };
+        let trimmed = raw_text.trim();
+        let json_bytes = if trimmed.starts_with('[') {
+            trimmed.as_bytes().to_vec()
+        } else {
+            let Some(decoded) = Self::decode_base64(trimmed) else {
+                return Vec::new();
+            };
+            decoded
+        };
+        let Ok(items) = serde_json::from_slice::<Vec<CatCacheItem>>(&json_bytes) else {
+            return Vec::new();
+        };
+
+        let target_app = app_name.trim();
+        if target_app.is_empty() {
+            return Vec::new();
+        }
+
+        let base = items.iter().find(|it| {
+            it.release_info.iter().any(|r| {
+                r.app_id
+                    .as_deref()
+                    .map(str::trim)
+                    .is_some_and(|a| a.eq_ignore_ascii_case(target_app))
+            })
+        });
+        let Some(base) = base else {
+            return Vec::new();
+        };
+        let base_id = base.id.as_deref().map(str::trim).unwrap_or_default();
+        let base_ns = base.namespace.as_deref().map(str::trim).unwrap_or_default();
+        if base_id.is_empty() {
+            return Vec::new();
+        }
+
+        // Collect locally installed Epic manifest AppNames (read-only)
+        let mut installed_apps: HashSet<String> = HashSet::new();
+        let manifests_dir = epic_data.join("Manifests");
+        if let Ok(entries) = std::fs::read_dir(&manifests_dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if !path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("item"))
+                {
+                    continue;
+                }
+                if let Ok(content) = std::fs::read_to_string(&path)
+                    && let Ok(manifest) = serde_json::from_str::<EpicItemManifest>(&content)
+                    && !manifest.is_incomplete_install
+                    && let Some(name) = manifest
+                        .app_name
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                {
+                    installed_apps.insert(name.to_ascii_lowercase());
+                }
+            }
+        }
+
+        let mut seen_titles: HashSet<String> = HashSet::new();
+        let mut dlcs = Vec::new();
+        for item in &items {
+            if !is_epic_catcache_dlc_or_extra(item) {
+                continue;
+            }
+            let item_id = item.id.as_deref().map(str::trim).unwrap_or_default();
+            if item_id == base_id {
+                continue;
+            }
+            let main_id = item
+                .main_game_item
+                .as_ref()
+                .and_then(|m| m.id.as_deref())
+                .map(str::trim)
+                .unwrap_or_default();
+            let item_ns = item.namespace.as_deref().map(str::trim).unwrap_or_default();
+            let is_digital_extra_same_ns = !base_ns.is_empty()
+                && item_ns == base_ns
+                && item
+                    .categories
+                    .iter()
+                    .filter_map(|c| c.path.as_deref())
+                    .any(|c| c.eq_ignore_ascii_case("digitalextras"));
+
+            if main_id != base_id && !is_digital_extra_same_ns {
+                continue;
+            }
+
+            let Some(title) = item
+                .title
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            else {
+                continue;
+            };
+            if !seen_titles.insert(title.to_ascii_lowercase()) {
+                continue;
+            }
+
+            let dlc_app_id = item
+                .release_info
+                .iter()
+                .filter_map(|r| r.app_id.as_deref().map(str::trim))
+                .find(|s| !s.is_empty())
+                .unwrap_or(item_id)
+                .to_string();
+
+            let installed = installed_apps.contains(&dlc_app_id.to_ascii_lowercase());
+
+            let header_url = ["DieselGameBox", "OfferImageWide", "DieselGameBoxTall"]
+                .iter()
+                .find_map(|preferred| {
+                    item.key_images.iter().find_map(|ki| {
+                        if ki
+                            .kind
+                            .as_deref()
+                            .is_some_and(|k| k.eq_ignore_ascii_case(preferred))
+                        {
+                            ki.url.as_deref().map(str::trim).filter(|u| !u.is_empty())
+                        } else {
+                            None
+                        }
+                    })
+                })
+                .or_else(|| {
+                    item.key_images
+                        .iter()
+                        .find_map(|ki| ki.url.as_deref().map(str::trim).filter(|u| !u.is_empty()))
+                })
+                .unwrap_or_default()
+                .to_string();
+
+            dlcs.push(EpicOwnedDlc {
+                app_id: dlc_app_id,
+                title: title.to_string(),
+                header_url,
+                installed,
+            });
+        }
+
+        dlcs.sort_by(|a, b| {
+            b.installed
+                .cmp(&a.installed)
+                .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
+        });
+        dlcs
     }
 
     fn probe_environment(&self) -> EpicEnvironmentSnapshot {
@@ -500,13 +754,7 @@ impl EpicProvider {
                 .collect();
 
             let is_game = cats.iter().any(|c| c.eq_ignore_ascii_case("games"));
-            let is_excluded = cats.iter().any(|c| {
-                c.eq_ignore_ascii_case("addons")
-                    || c.eq_ignore_ascii_case("engines")
-                    || c.eq_ignore_ascii_case("software")
-                    || c.eq_ignore_ascii_case("plugins")
-            });
-            if !is_game || is_excluded {
+            if !is_game || is_epic_catcache_dlc_or_extra(&item) {
                 continue;
             }
 
@@ -996,6 +1244,22 @@ mod tests {
                 "title": "Some DLC",
                 "categories": [{"path": "games"}, {"path": "addons"}],
                 "releaseInfo": [{"appId": "DlcApp", "platform": ["Windows"]}]
+            },
+            {
+                "id": "dlc-main-item",
+                "namespace": "ns-base",
+                "title": "Borderlands 3 Bounty of Blood",
+                "mainGameItem": {"id": "base-game-id"},
+                "categories": [{"path": "public"}, {"path": "games"}, {"path": "applications"}],
+                "releaseInfo": [{"appId": "BountyDlcApp", "platform": ["Windows"]}]
+            },
+            {
+                "id": "extra-1",
+                "namespace": "ns-extra",
+                "title": "Death Stranding Content",
+                "mainGameItem": {"id": ""},
+                "categories": [{"path": "public"}, {"path": "digitalextras"}, {"path": "games"}],
+                "releaseInfo": [{"appId": "DsExtraApp", "platform": ["Windows"]}]
             },
             {
                 "id": "ue5",
