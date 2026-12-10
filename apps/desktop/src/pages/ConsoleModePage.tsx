@@ -27,7 +27,7 @@ import { ConsoleAddRecompModal } from '../components/ConsoleAddRecompModal';
 import { ConsoleFranchiseBgModal } from '../components/ConsoleFranchiseBgModal';
 import { ConsoleGameDetailOverlay } from '../components/ConsoleGameDetailOverlay';
 import { ConsoleGameSuggestion } from '../components/ConsoleGameSuggestion';
-import { ConsoleHomeRows } from '../components/ConsoleHomeRows';
+import { type ConsoleHomeRow, ConsoleHomeRows } from '../components/ConsoleHomeRows';
 import { ConsoleKeyboard } from '../components/ConsoleKeyboard';
 import { ConsoleLibraryGrid, libraryNeighbor } from '../components/ConsoleLibraryGrid';
 import { ConsoleModalControls } from '../components/ConsoleModalControls';
@@ -337,9 +337,11 @@ export function ConsoleModePage() {
   );
   const collectionGames = personalGames[personalIndex]?.data;
   const expandedFranchise = useMemo(() => {
-    const games = collectionGames;
-    return selectedShelf && games ? { ...selectedShelf, games } : selectedShelf;
-  }, [selectedShelf, collectionGames]);
+    if (!selectedShelf) return null;
+    const freshShelf =
+      dashQuery.data?.franchise_shelves?.find((s) => s.id === selectedShelf.id) ?? selectedShelf;
+    return collectionGames ? { ...freshShelf, games: collectionGames } : freshShelf;
+  }, [selectedShelf, dashQuery.data?.franchise_shelves, collectionGames]);
   const installedQuery = useQuery({
     queryKey: ['games', 'console-installed'],
     queryFn: () =>
@@ -577,7 +579,8 @@ export function ConsoleModePage() {
     return list;
   }, [dashQuery.data, installedQuery.data, expandedFranchise, expandedSubIdx]);
 
-  if (!expandedFranchise && collections.length) {
+  const personalRow = useMemo<ConsoleHomeRow | null>(() => {
+    if (expandedFranchise || !collections.length) return null;
     const shelves = collections.map((collection, index) => {
       const games = personalGames[index]?.data ?? [];
       return {
@@ -593,10 +596,11 @@ export function ConsoleModePage() {
         total_playtime_seconds: games.reduce((total, g) => total + g.total_playtime_seconds, 0),
       };
     });
-    homeRows = [
-      ...homeRows,
-      { kind: 'franchises', id: 'personal', label: 'Minhas coleções', shelves },
-    ];
+    return { kind: 'franchises', id: 'personal', label: 'Minhas coleções', shelves };
+  }, [expandedFranchise, collections, personalGames]);
+
+  if (personalRow) {
+    homeRows = [...homeRows, personalRow];
   }
 
   const safeHomeRowIdx = homeRows.length > 0 ? Math.min(homeRowIdx, homeRows.length - 1) : 0;
@@ -1681,10 +1685,10 @@ export function ConsoleModePage() {
             <section
               role="dialog"
               aria-modal="true"
-              aria-label="Seções do NEXUS"
+              aria-label="Seções do N.o.e.L"
               className="nexus-sections"
             >
-              <h2>Seções do NEXUS</h2>
+              <h2>Seções do N.o.e.L</h2>
               {CONSOLE_TABS.map((t) => (
                 <button
                   type="button"

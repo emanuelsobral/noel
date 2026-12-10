@@ -168,96 +168,102 @@ interface ConsoleFranchiseMosaicCardProps {
   buttonRef?: Ref<HTMLButtonElement>;
 }
 
-export const ConsoleFranchiseMosaicCard = memo(function ConsoleFranchiseMosaicCard({
-  shelf,
-  focused,
-  onSelect,
-  buttonRef,
-}: ConsoleFranchiseMosaicCardProps) {
-  const personal = shelf.id.startsWith('collection:');
-  const edition = personal ? undefined : sagaEditions.get(shelf.id);
-  const Emblem = edition?.[1] ?? LibraryBig;
-  const games = useMemo(
-    () =>
-      [...shelf.games]
-        .sort(
-          (a, b) =>
-            Number(Boolean(b.cover_cache_path)) - Number(Boolean(a.cover_cache_path)) ||
-            b.total_playtime_seconds - a.total_playtime_seconds,
-        )
-        .slice(0, 3),
-    [shelf.games],
-  );
-  const [bgOverrides, setBgOverrides] = useState(readFranchiseBackgrounds);
-  useEffect(() => {
-    const sync = () => setBgOverrides(readFranchiseBackgrounds());
-    window.addEventListener(FRANCHISE_BG_EVENT, sync);
-    return () => window.removeEventListener(FRANCHISE_BG_EVENT, sync);
-  }, []);
-  const customBackdrop = resolveFranchiseBackdrop(shelf, bgOverrides);
-  const print = edition || bgOverrides[shelf.id] ? customBackdrop : null;
-  const count = shelf.games_count === 1 ? '1 jogo' : `${shelf.games_count} jogos`;
-  return (
-    <button
-      ref={buttonRef}
-      type="button"
-      onClick={onSelect}
-      aria-label={`${shelf.name}, ${count}`}
-      className={`console-franchise-card ${personal ? 'personal-fan' : 'saga-box'} ${focused ? 'is-selected' : ''}`}
-      style={{ '--case-foil': edition?.[0] ?? 'var(--color-accent)' } as CSSProperties}
-    >
-      <span className="case-stage" aria-hidden="true">
-        {print && (
-          <span className="case-print">
-            {print.kind === 'url' ? (
-              <img
-                src={print.url}
-                alt=""
-                loading="lazy"
-                decoding="async"
-                className="h-full w-full object-cover"
-              />
-            ) : (
-              <GameArtwork
-                gameId={print.game.id}
-                title={print.game.canonical_title}
-                providerId={print.game.primary_provider_id}
-                kind={print.game.banner_cache_path ? 'banner' : 'cover'}
-                hasArtwork
-                artworkPath={print.game.banner_cache_path ?? print.game.cover_cache_path}
-              />
-            )}
-          </span>
-        )}
-        {!personal && (
-          <span className="case-spine">
-            <Emblem size={14} />
-            <span>{shelf.name}</span>
-          </span>
-        )}
-        <span className="case-fan" data-count={games.length}>
-          {games.map((game) => (
-            <span key={game.id} className="case-cover">
-              <GameArtwork
-                gameId={game.id}
-                title={game.canonical_title}
-                providerId={game.primary_provider_id}
-                kind="cover"
-                hasArtwork={Boolean(game.cover_cache_path)}
-                artworkPath={game.cover_cache_path}
-              />
+export const ConsoleFranchiseMosaicCard = memo(
+  function ConsoleFranchiseMosaicCard({
+    shelf,
+    focused,
+    onSelect,
+    buttonRef,
+  }: ConsoleFranchiseMosaicCardProps) {
+    const personal = shelf.id.startsWith('collection:');
+    const edition = personal ? undefined : sagaEditions.get(shelf.id);
+    const Emblem = edition?.[1] ?? LibraryBig;
+    const games = useMemo(
+      () =>
+        [...shelf.games]
+          .sort(
+            (a, b) =>
+              Number(Boolean(b.cover_cache_path)) - Number(Boolean(a.cover_cache_path)) ||
+              b.total_playtime_seconds - a.total_playtime_seconds,
+          )
+          .slice(0, 3),
+      [shelf.games],
+    );
+    const [bgOverrides, setBgOverrides] = useState(readFranchiseBackgrounds);
+    useEffect(() => {
+      const sync = () => setBgOverrides(readFranchiseBackgrounds());
+      window.addEventListener(FRANCHISE_BG_EVENT, sync);
+      return () => window.removeEventListener(FRANCHISE_BG_EVENT, sync);
+    }, []);
+    const customBackdrop = resolveFranchiseBackdrop(shelf, bgOverrides);
+    const print = edition || bgOverrides[shelf.id] ? customBackdrop : null;
+    const count = shelf.games_count === 1 ? '1 jogo' : `${shelf.games_count} jogos`;
+    return (
+      <button
+        ref={buttonRef}
+        type="button"
+        onClick={onSelect}
+        aria-label={`${shelf.name}, ${count}`}
+        className={`console-franchise-card ${personal ? 'personal-fan' : 'saga-box'} ${focused ? 'is-selected' : ''}`}
+        style={{ '--case-foil': edition?.[0] ?? 'var(--color-accent)' } as CSSProperties}
+      >
+        <span className="case-stage" aria-hidden="true">
+          {print && (
+            <span className="case-print">
+              {print.kind === 'url' ? (
+                <img
+                  src={print.url}
+                  alt=""
+                  loading="lazy"
+                  decoding="async"
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <GameArtwork
+                  gameId={print.game.id}
+                  title={print.game.canonical_title}
+                  providerId={print.game.primary_provider_id}
+                  kind={print.game.banner_cache_path ? 'banner' : 'cover'}
+                  hasArtwork
+                  artworkPath={print.game.banner_cache_path ?? print.game.cover_cache_path}
+                />
+              )}
             </span>
-          ))}
-          {!games.length && <LibraryBig className="text-ink-secondary" size={40} />}
+          )}
+          {!personal && (
+            <span className="case-spine">
+              <Emblem size={14} />
+              <span>{shelf.name}</span>
+            </span>
+          )}
+          <span className="case-fan" data-count={games.length}>
+            {games.map((game) => (
+              <span key={game.id} className="case-cover">
+                <GameArtwork
+                  gameId={game.id}
+                  title={game.canonical_title}
+                  providerId={game.primary_provider_id}
+                  kind="cover"
+                  hasArtwork={Boolean(game.cover_cache_path)}
+                  artworkPath={game.cover_cache_path}
+                />
+              </span>
+            ))}
+            {!games.length && <LibraryBig className="text-ink-secondary" size={40} />}
+          </span>
         </span>
-      </span>
-      <span className="case-caption">
-        <strong>{shelf.name}</strong>
-        <small>{count}</small>
-      </span>
-    </button>
-  );
-});
+        <span className="case-caption">
+          <strong>{shelf.name}</strong>
+          <small>{count}</small>
+        </span>
+      </button>
+    );
+  },
+  (prev, next) =>
+    prev.shelf.id === next.shelf.id &&
+    prev.shelf.games === next.shelf.games &&
+    prev.focused === next.focused,
+);
 
 /** Home keeps the artwork prominent; detailed metadata remains on the game's page. */
 export const ConsoleHomeGameCard = memo(
