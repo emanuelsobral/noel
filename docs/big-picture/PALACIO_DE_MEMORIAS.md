@@ -132,3 +132,39 @@ Ao selecionar uma unidade, o painel superior ocupa toda a largura e mostra o esp
 LT/RT, L2/R2 ou esquerda/direita percorrem as unidades. Cima e baixo percorrem as instalações em ordem de tamanho, e A ou cruz abre os detalhes. Cada unidade lembra a instalação selecionada enquanto a tela está aberta.
 
 [Prévia em 720p](exemplos/armazenamento-1280.png) e [prévia em 1080p](exemplos/armazenamento-1920.png). Validação com os dados locais de três unidades e 61 instalações em leitura, usando IPC e controle simulados. O teste de regressão também cobre a navegação após o antigo limite de 45 itens.
+
+
+---
+
+## Rebranding para N.o.e.L & Evolução v0.1.0 → v0.1.4 · 09/12/2026 – 13/12/2026
+
+### Identidade & Marca (N.o.e.L — Núcleo Organizado de Entretenimento Local)
+- Projeto renomeado visualmente para **Noel / N.o.e.L — Núcleo Organizado de Entretenimento Local**, preservando `%LOCALAPPDATA%\NEXUS` e as credenciais no Windows Credential Manager (`keyring`) para zero perda de dados.
+- Novo ícone simbólico circular (**Órbita de Mundos**) aplicado no executável, barra de tarefas, bandeja e instalador (`apps/desktop/src-tauri/icons/`).
+- Tela animada de abertura (`StartupSplash.tsx`).
+- Repositório oficial publicado em `https://github.com/emanuelsobral/noel`.
+
+### Epic Games Launcher v2 (`0.134.0`+ · `com.epicgames.eglv2`)
+- **Detecção e biblioteca completas:** suporte prioritário à reescrita v2 via `HKCU\SOFTWARE\Epic Games\EpicGamesLauncher` e `%LOCALAPPDATA%\com.epicgames.eglv2` (`library-cache.json`, `catalog-cache.json` com desserialização resiliente a campos `null` e item-a-item, `product-art-cache.json`, `.egstore` em `defaultInstallDir`), mantendo fallback para v1 (`catcache.bin` / `.item` / `LauncherInstalled.dat`) e ignorando EOS isolado.
+- **Playtime oficial da Epic 100% offline:** leitura direta de `playtime-cache.json`.
+- **DLCs da Epic atualizadas para v2:** filtro automático de DLCs e seção dedicada por plataforma na página do jogo usando `catalog-cache.json` e `dlcItemList`.
+- **Importação de Coleções & Favoritos da Epic v2:** botão dedicado nas Configurações lendo `collections-cache.json` e `collection-items-*.json`.
+- **Artes e metadados:** auto-preenchimento de capas, banners e logos da Epic v2 com atualização imediata da interface, além de badges de **Cloud Saves (Epic)** e data de aquisição.
+
+### Hydra Launcher 5.0 (`Hydra Neo` · `hydralauncher-native`) & Performance LevelDB
+- **Suporte nativo ao Hydra 5.0:** detecção prioritária de `Hydra Neo.exe` (`%LOCALAPPDATA%\Programs\Hydra Neo`) e `%APPDATA%\hydralauncher-native\hydra-db` (biblioteca e conquistas `ThirdPartyHydra`, com fallback 4.x e SQLite legado).
+- **Novos campos e metadados offline:** `installedSizeInBytes`, soma `playTimeInMilliseconds + unsyncedDeltaPlayTimeInMilliseconds`, artes customizadas e metadados em `pt-BR` via `!gameShopCache!`.
+- **Poda por Index Block no leitor LevelDB (`leveldb.rs`):** pula ~99,7% dos Data Blocks (`!repacks!`) sem descomprimir Snappy — reduzindo a leitura de ~100 MB para poucos KB (< 5 ms).
+
+### Novas Features & Polimento (PC e Big Picture)
+- **Jogos Fixados na Barra Superior (`AppShell.tsx`):** pílulas de acesso rápido e Play em 1 clique no topo do modo PC usando consulta SQLite dedicada `pinned_only: true`, com ícone `1:1` sob demanda via SteamGridDB (`ArtworkPickerModal.tsx`) e sincronização imediata do pin.
+- **Galeria de Capturas de Tela da Steam (`GameScreenshotsSection.tsx`):** leitura local sem hook de `<Steam>/userdata/*/760/remote/<appid>/screenshots`, servida de forma segura via `nexusart://screenshot/<game_id>/<filename>` com Lightbox em tela cheia (`←`, `→`, `Esc`).
+- **Suporte a Controle e Modos de Jogo em toda a biblioteca:** detecção e badges para **Suporte a Controle**, **Single Player**, **Co-op**, **Multiplayer** e **Competitivo** (Epic v2, Hydra 5.0, Steam `appdetails` automático via `ensure_game_features` e todos os Clássicos/Emuladores), com filtros dedicados no PC e no Big Picture.
+- **Visual refinado:** ícones minimalistas por loja (`ProviderIcon.tsx`), logo acima das tags no PC (`GameDetailContent.tsx`), pílulas de vidro fosco abaixo de Jogar/Favoritar no Big Picture (`ConsoleGameDetailOverlay.tsx`) e remoção de badges duplicadas em cards sem capa (`hidePlaceholderBadge`).
+- **Feed de Atividade Recente:** bloco "Desde a última vez que você jogou" no Início (`HomePage.tsx`).
+- **Fluidez & Estabilidade:** correção de travamento na Biblioteca do Big Picture (`ConsoleLibraryGrid.tsx` com rolagem direta `O(1)` via `scrollTop` e debounce de logo indexado por `id`), navegação horizontal fluida na Home do Big Picture (`ConsoleHomeRows.tsx`) e deduplicação automática da Ubisoft.
+
+### Instalador Moderno Personalizado (`apps/installer` · `noel-setup`)
+- Instalador standalone dark Obsidian frameless em **Rust + Tauri 2** (estilo Epic v2 / Hydra Neo), embutindo o `Noel.exe` compactado em zlib no próprio executável único (`NOEL_PAYLOAD_EXE`).
+- Janela transparente (`transparent: true`, `shadow: false`, `decorations: false`, `border-radius: 16px`) eliminando bordas brancas do `WS_THICKFRAME` no Windows 11.
+- Anel orbital animado ao redor da logo circular **Órbita de Mundos**, seletor de pasta com sanitização de aspas do registro (`sanitize_dir_path`), toast flutuante de erros, barra de progresso em tempo real, atalhos no Menu Iniciar / Área de Trabalho, registro em Aplicativos Instalados do Windows, modo desinstalador próprio (`--uninstall`) preservando `%LOCALAPPDATA%\NEXUS` e botão **Abrir N.o.e.L**.

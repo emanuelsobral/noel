@@ -2424,6 +2424,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "noel-setup"
+version = "0.1.4"
+dependencies = [
+ "flate2",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tokio",
+ "winreg 0.55.0",
+]
+
+[[package]]
 name = "ntapi"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

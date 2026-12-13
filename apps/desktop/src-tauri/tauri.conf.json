@@ -39,7 +39,12 @@
     ],
     "windows": {
       "nsis": {
-        "installerIcon": "icons/icon.ico"
+        "installerIcon": "icons/icon.ico",
+        "sidebarImage": "icons/nsis-sidebar.bmp",
+        "headerImage": "icons/nsis-header.bmp",
+        "languages": ["PortugueseBR", "English"],
+        "displayLanguageSelector": false,
+        "startMenuFolder": "Noel"
       }
     }
   }

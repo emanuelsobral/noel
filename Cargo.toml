@@ -6,6 +6,7 @@ members = [
     "crates/nexus-providers",
     "crates/nexus-core",
     "apps/desktop/src-tauri",
+    "apps/installer/src-tauri",
 ]
 
 [workspace.package]
