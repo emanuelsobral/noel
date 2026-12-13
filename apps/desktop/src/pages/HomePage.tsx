@@ -317,6 +317,13 @@ export function HomePage() {
     },
   });
 
+  const recentSessionsQuery = useQuery({
+    queryKey: ['recent-sessions-home'],
+    queryFn: () => nexusApi.listRecentSessions(6),
+    staleTime: 60_000,
+  });
+  const recentSessions = recentSessionsQuery.data ?? [];
+
   const personalCollectionsQuery = useQuery({
     queryKey: ['home-personal-collections'],
     queryFn: async (): Promise<FranchiseShelf[]> => {
@@ -660,6 +667,106 @@ export function HomePage() {
                   }}
                 />
               ))}
+            </div>
+          </section>
+        )}
+
+        {/* Recent Activity Feed ("Desde a última vez que você jogou") */}
+        {(recentSessions.length > 0 || data.recently_added.length > 0) && (
+          <section className="space-y-3 border-t border-subtle-border/60 pt-6">
+            <div className="flex flex-wrap items-end justify-between gap-2">
+              <div>
+                <h2
+                  className="text-lg font-bold tracking-tight text-ink-primary"
+                  style={{ fontFamily: 'var(--font-display)' }}
+                >
+                  Atividade recente
+                </h2>
+                <p className="mt-0.5 text-xs text-ink-secondary">
+                  Desde a última vez que você jogou · sessões recentes e novidades da biblioteca
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => navigate('/statistics')}
+                className="inline-flex items-center gap-1 text-xs font-medium text-ink-secondary transition-colors hover:text-accent"
+              >
+                Ver estatísticas
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+              {recentSessions.length > 0 && (
+                <div className="rounded-2xl border border-subtle-border bg-surface p-4">
+                  <div className="mb-2.5 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-ink-secondary">
+                    <Clock className="h-3.5 w-3.5 text-accent" />
+                    <span>Últimas sessões registradas</span>
+                  </div>
+                  <div className="divide-y divide-subtle-border/60">
+                    {recentSessions.slice(0, 4).map((sess) => (
+                      <button
+                        key={sess.id}
+                        type="button"
+                        onClick={() => navigate(`/game/${sess.game_id}`)}
+                        className="flex w-full items-center justify-between gap-3 py-2 text-left transition-colors hover:text-accent"
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate text-xs font-semibold text-ink-primary">
+                            {sess.game_title}
+                          </div>
+                          <div className="text-[11px] text-ink-secondary">
+                            {providerDisplayName(sess.provider_id)} ·{' '}
+                            {formatDateTimePtBr(sess.started_at)}
+                          </div>
+                        </div>
+                        <span className="shrink-0 rounded-lg border border-subtle-border bg-elevated px-2 py-0.5 text-[11px] font-semibold tabular-nums text-ink-primary">
+                          {formatPlaytime(sess.duration_seconds)}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {data.recently_added.length > 0 && (
+                <div className="rounded-2xl border border-subtle-border bg-surface p-4">
+                  <div className="mb-2.5 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-ink-secondary">
+                    <Sparkles className="h-3.5 w-3.5 text-accent" />
+                    <span>Adicionados recentemente</span>
+                  </div>
+                  <div className="divide-y divide-subtle-border/60">
+                    {data.recently_added.slice(0, 4).map((game) => (
+                      <button
+                        key={game.id}
+                        type="button"
+                        onClick={() => navigate(`/game/${game.id}`)}
+                        className="flex w-full items-center justify-between gap-3 py-2 text-left transition-colors hover:text-accent"
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate text-xs font-semibold text-ink-primary">
+                            {game.canonical_title}
+                          </div>
+                          <div className="text-[11px] text-ink-secondary">
+                            {game.primary_provider_id
+                              ? providerDisplayName(game.primary_provider_id)
+                              : 'Biblioteca local'}
+                          </div>
+                        </div>
+                        <span
+                          className={`shrink-0 rounded-lg px-2 py-0.5 text-[10px] font-semibold ${
+                            game.is_installed
+                              ? 'bg-emerald-500/15 text-emerald-300'
+                              : 'bg-elevated text-ink-secondary'
+                          }`}
+                        >
+                          {game.is_installed ? 'Instalado' : 'Na biblioteca'}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           </section>
         )}

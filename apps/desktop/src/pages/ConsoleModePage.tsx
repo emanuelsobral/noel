@@ -93,6 +93,10 @@ type LibraryQuickFilter =
   | 'all'
   | 'installed'
   | 'favorites'
+  | 'controller'
+  | 'single_player'
+  | 'coop'
+  | 'multiplayer'
   | 'steam'
   | 'epic'
   | 'gog'
@@ -105,6 +109,10 @@ const LIBRARY_FILTERS: Array<{ id: LibraryQuickFilter; label: string }> = [
   { id: 'all', label: 'Jogos' },
   { id: 'installed', label: 'Instalados' },
   { id: 'favorites', label: 'Favoritos' },
+  { id: 'controller', label: 'Controle' },
+  { id: 'single_player', label: 'Single Player' },
+  { id: 'coop', label: 'Co-op' },
+  { id: 'multiplayer', label: 'Multiplayer' },
   { id: 'steam', label: 'Steam' },
   { id: 'epic', label: 'Epic' },
   { id: 'gog', label: 'GOG' },
@@ -373,6 +381,16 @@ export function ConsoleModePage() {
         currentLibFilter === 'playing' || currentLibFilter === 'completed_100'
           ? currentLibFilter
           : null;
+      const feature =
+        currentLibFilter === 'controller'
+          ? 'controller_support'
+          : currentLibFilter === 'single_player'
+            ? 'Single Player'
+            : currentLibFilter === 'coop'
+              ? 'Co-op'
+              : currentLibFilter === 'multiplayer'
+                ? 'Multiplayer'
+                : null;
       return nexusApi.listGames({
         software_only: currentLibFilter === 'software',
         search: null,
@@ -382,6 +400,7 @@ export function ConsoleModePage() {
         include_hidden: false,
         backlog_status: backlogStatus,
         volume_root: null,
+        feature,
         sort: 'recent_played',
       });
     },

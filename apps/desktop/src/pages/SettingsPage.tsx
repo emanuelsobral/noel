@@ -272,6 +272,16 @@ export function SettingsPage() {
     },
   });
 
+  const importEpicColsMutation = useMutation({
+    mutationFn: () => nexusApi.importEpicV2Collections(),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['collections'] });
+      void queryClient.invalidateQueries({ queryKey: ['games'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      void queryClient.invalidateQueries({ queryKey: ['home-personal-collections'] });
+    },
+  });
+
   const handlePickBackupDir = async () => {
     const picked = await nexusApi.pickDirectory('Escolher pasta de destino para backups do NEXUS');
     if (picked) setBackupDir(picked);
@@ -809,6 +819,47 @@ export function SettingsPage() {
 
         <section className="rounded-xl border border-subtle-border bg-surface p-5 md:col-span-2">
           <ManualGameMerger />
+        </section>
+
+        <section className="rounded-xl border border-subtle-border bg-surface p-5 md:col-span-2">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2 text-sm font-semibold text-ink-primary">
+              <Download className="h-4 w-4 text-accent" />
+              Importar Coleções e Favoritos do Epic Games Launcher v2
+            </div>
+            <span className="rounded border border-accent/35 bg-accent/10 px-2 py-0.5 text-[10px] font-medium text-accent">
+              100% offline · collections-cache.json
+            </span>
+          </div>
+          <p className="mt-1.5 text-xs leading-relaxed text-ink-secondary">
+            Importa automaticamente os seus <strong>Favoritos</strong> e coleções personalizadas
+            criadas no novo Epic Games Launcher v2 para o N.o.e.L, vinculando os jogos da Epic já
+            descobertos na sua biblioteca.
+          </p>
+          <div className="mt-3 flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              disabled={importEpicColsMutation.isPending}
+              onClick={() => importEpicColsMutation.mutate()}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
+            >
+              {importEpicColsMutation.isPending
+                ? 'Importando coleções da Epic...'
+                : 'Importar Coleções e Favoritos da Epic'}
+            </button>
+            {importEpicColsMutation.isSuccess && (
+              <span className="text-xs text-[#2FD187]">
+                {importEpicColsMutation.data.games_linked > 0
+                  ? `${importEpicColsMutation.data.collections_imported} coleção(ões) · ${importEpicColsMutation.data.favorites_marked} favorito(s) novo(s) · ${importEpicColsMutation.data.games_linked} vínculo(s) (${importEpicColsMutation.data.collection_names.join(', ')})`
+                  : 'Nenhuma coleção da Epic v2 encontrada para vincular (execute uma descoberta primeiro).'}
+              </span>
+            )}
+            {importEpicColsMutation.isError && (
+              <span className="text-xs text-[#F7A3AC]">
+                Erro ao importar coleções da Epic: {String(importEpicColsMutation.error)}
+              </span>
+            )}
+          </div>
         </section>
 
         <section className="rounded-xl border border-subtle-border bg-surface p-5 md:col-span-2">

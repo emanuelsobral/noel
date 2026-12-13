@@ -255,6 +255,44 @@ pub async fn refresh(
                 let data = &payload[&appid]["data"];
                 (result.metacritic_score, result.metacritic_url) = metacritic(data);
                 result.metacritic_source = "Steam · PC".into();
+
+                // Persist controller_support & multiplayer/co-op features for library-wide filtering
+                let mut steam_features: Vec<String> = Vec::new();
+                let mut ctrl_support = data
+                    .get("controller_support")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
+                if let Some(cats) = data.get("categories").and_then(Value::as_array) {
+                    for cat in cats {
+                        match cat.get("id").and_then(Value::as_u64) {
+                            Some(28) => {
+                                ctrl_support = Some("full".into());
+                                steam_features.push("Controller Support".into());
+                            }
+                            Some(18) => {
+                                if ctrl_support.is_none() {
+                                    ctrl_support = Some("partial".into());
+                                }
+                                steam_features.push("Controller Support".into());
+                            }
+                            Some(2) => steam_features.push("Single Player".into()),
+                            Some(9 | 38 | 39) => steam_features.push("Co-op".into()),
+                            Some(1 | 36 | 37 | 49) => steam_features.push("Multiplayer".into()),
+                            _ => {}
+                        }
+                    }
+                }
+                if ctrl_support.is_some() || !steam_features.is_empty() {
+                    let _ = db
+                        .merge_game_feature_metadata(
+                            detail.id,
+                            ctrl_support.as_deref(),
+                            &steam_features,
+                        )
+                        .await;
+                }
                 if seed.source == "Steam" {
                     seed.source_url = format!("https://store.steampowered.com/app/{appid}/");
                     seed.image_urls = data

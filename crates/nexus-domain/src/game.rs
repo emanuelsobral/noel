@@ -409,6 +409,8 @@ pub struct LibraryFilter {
     #[serde(default)]
     pub favorites_only: bool,
     #[serde(default)]
+    pub pinned_only: bool,
+    #[serde(default)]
     pub include_hidden: bool,
     #[serde(default)]
     pub former_subscription_only: bool,
@@ -419,7 +421,25 @@ pub struct LibraryFilter {
     pub collection_id: Option<Uuid>,
     pub tag_id: Option<Uuid>,
     #[serde(default)]
+    pub feature: Option<String>,
+    #[serde(default)]
     pub sort: LibrarySort,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct EpicCollectionImportSummary {
+    pub collections_imported: usize,
+    pub favorites_marked: usize,
+    pub games_linked: usize,
+    pub collection_names: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GameScreenshotView {
+    pub filename: String,
+    pub source: String,
+    pub size_bytes: u64,
+    pub modified_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

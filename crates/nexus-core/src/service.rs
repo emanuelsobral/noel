@@ -6,7 +6,8 @@ use nexus_domain::{
     ArtworkKind, BatchArtworkSummary, BatchImportLocalGameItem, BatchImportSummary,
     ClassicsOverview, CollectionView, ConflictResolutionAction, CreateCollectionInput,
     CreateTagInput, CreateWishlistItemInput, DashboardSummary, DiscoverySummary, EmulatorView,
-    ExportBackupResult, GameAchievementSummary, GameCardSummary, GameDetail, GameWaveCatalogView,
+    EpicCollectionImportSummary, ExportBackupResult, GameAchievementSummary, GameCardSummary,
+    GameDetail, GameScreenshotView, GameWaveCatalogView,
     GamerStatisticsOverview, ImportConflictView, LaunchStatusEvent, LibraryFilter, ManualGameInput,
     OAuthStartResult, PlaySessionView, ProviderStatusView, RandomizerInput, RandomizerResult,
     RecompVerificationSummary, ReimportExclusionView, RelocateRecompResult, RemoveRecompResult,
@@ -169,8 +170,21 @@ impl NexusCore {
             }
             if provider_filter.is_none() || provider_filter == Some("epic") {
                 let art = self.artwork.clone();
+                let events = Arc::clone(&self.events);
                 tokio::spawn(async move {
-                    let _ = art.auto_fill_epic_official_covers().await;
+                    let updated = art.auto_fill_epic_official_covers().await;
+                    if updated > 0 {
+                        events.emit_batch_artwork_progress(nexus_domain::BatchArtworkProgressEvent {
+                            processed: updated,
+                            total: updated,
+                            updated,
+                            skipped: 0,
+                            failed: 0,
+                            current_game_title: None,
+                            done: true,
+                            cancelled: false,
+                        });
+                    }
                 });
             }
             if provider_filter.is_none() || provider_filter == Some("ubisoft") {
@@ -1050,6 +1064,360 @@ impl NexusCore {
         self.organization
             .remove_game_from_collection(collection_id, game_id)
             .await
+    }
+
+    /// Imports user collections and Favorites from Epic Games Launcher v2 (`collections-cache.json`)
+    /// into Noel (marks Epic Favorites as favorite and creates/updates matching manual collections).
+    pub async fn import_epic_v2_collections(
+        &self,
+    ) -> Result<EpicCollectionImportSummary, CoreError> {
+        let epic_cols = nexus_providers::EpicProvider::read_v2_collections();
+        if epic_cols.is_empty() {
+            return Ok(EpicCollectionImportSummary::default());
+        }
+
+        let epic_map = self
+            .db
+            .list_provider_external_id_to_game_id("epic")
+            .await?;
+        let existing_cols = self.organization.list_collections().await?;
+
+        let mut summary = EpicCollectionImportSummary::default();
+
+        for ec in epic_cols {
+            let mut matched_game_ids = Vec::new();
+            for app in &ec.app_names {
+                if let Some(&gid) = epic_map.get(&app.to_ascii_lowercase()) {
+                    matched_game_ids.push(gid);
+                }
+            }
+            if matched_game_ids.is_empty() {
+                continue;
+            }
+
+            if ec.is_favorites {
+                for gid in matched_game_ids {
+                    if self.db.mark_game_favorite(gid).await? {
+                        summary.favorites_marked += 1;
+                    }
+                    summary.games_linked += 1;
+                }
+                summary.collection_names.push("Favoritos (Epic)".into());
+                continue;
+            }
+
+            let target_col_id = if let Some(found) = existing_cols
+                .iter()
+                .find(|c| !c.is_dynamic && c.name.eq_ignore_ascii_case(&ec.name))
+            {
+                found.id
+            } else {
+                let created = self
+                    .organization
+                    .create_collection(&CreateCollectionInput {
+                        name: ec.name.clone(),
+                        description: Some("Importada do Epic Games Launcher v2".into()),
+                        color: Some("#6366f1".into()),
+                        is_dynamic: false,
+                        rules: None,
+                    })
+                    .await?;
+                created.id
+            };
+
+            for gid in matched_game_ids {
+                self.organization
+                    .add_game_to_collection(target_col_id, gid)
+                    .await?;
+                summary.games_linked += 1;
+            }
+            summary.collections_imported += 1;
+            summary.collection_names.push(ec.name);
+        }
+
+        Ok(summary)
+    }
+
+    fn locate_steam_root_dir() -> Option<std::path::PathBuf> {
+        #[cfg(windows)]
+        {
+            use winreg::RegKey;
+            use winreg::enums::{HKEY_CURRENT_USER, KEY_READ};
+
+            let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+            if let Ok(key) = hkcu.open_subkey_with_flags("SOFTWARE\\Valve\\Steam", KEY_READ)
+                && let Ok(val) = key.get_value::<String, _>("SteamPath")
+            {
+                let pb = std::path::PathBuf::from(val.trim());
+                if pb.is_dir() {
+                    return Some(pb);
+                }
+            }
+        }
+        for env_var in ["ProgramFiles(x86)", "ProgramFiles"] {
+            if let Ok(base) = std::env::var(env_var) {
+                let cand = std::path::PathBuf::from(base).join("Steam");
+                if cand.is_dir() {
+                    return Some(cand);
+                }
+            }
+        }
+        None
+    }
+
+    fn extract_steam_app_ids_from_detail(detail: &GameDetail) -> Vec<String> {
+        let mut ids = Vec::new();
+        for pg in &detail.provider_games {
+            let candidate = if pg.provider_id == "steam" {
+                Some(pg.external_id.trim())
+            } else if pg.provider_id == "hydra" {
+                pg.external_id.strip_prefix("hydra4-steam:")
+            } else {
+                None
+            };
+            if let Some(appid) = candidate
+                && !appid.is_empty()
+                && appid.len() <= 12
+                && appid.bytes().all(|b| b.is_ascii_digit())
+                && !ids.iter().any(|existing| existing == appid)
+            {
+                ids.push(appid.to_string());
+            }
+        }
+        ids
+    }
+
+    /// Lists local Steam screenshots (`<Steam>/userdata/*/760/remote/<appid>/screenshots/*`)
+    /// for a game without any DLL hooks or arbitrary filesystem access.
+    pub async fn list_game_screenshots(
+        &self,
+        game_id: Uuid,
+    ) -> Result<Vec<GameScreenshotView>, CoreError> {
+        let detail = self.db.get_game_detail(game_id).await?;
+        let app_ids = Self::extract_steam_app_ids_from_detail(&detail);
+        if app_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let Some(steam_root) = Self::locate_steam_root_dir() else {
+            return Ok(Vec::new());
+        };
+        let userdata = steam_root.join("userdata");
+        let Ok(user_dirs) = std::fs::read_dir(&userdata) else {
+            return Ok(Vec::new());
+        };
+
+        let mut seen = std::collections::HashSet::new();
+        let mut items: Vec<(u64, GameScreenshotView)> = Vec::new();
+
+        for user_entry in user_dirs.flatten() {
+            let user_dir = user_entry.path();
+            if !user_dir.is_dir() {
+                continue;
+            }
+            for appid in &app_ids {
+                let shots_dir = user_dir
+                    .join("760")
+                    .join("remote")
+                    .join(appid)
+                    .join("screenshots");
+                let Ok(files) = std::fs::read_dir(&shots_dir) else {
+                    continue;
+                };
+                for f in files.flatten() {
+                    let path = f.path();
+                    if !path.is_file() {
+                        continue;
+                    }
+                    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+                        continue;
+                    };
+                    if !matches!(
+                        ext.to_ascii_lowercase().as_str(),
+                        "jpg" | "jpeg" | "png" | "webp"
+                    ) {
+                        continue;
+                    }
+                    let Some(filename) = path.file_name().and_then(|n| n.to_str()) else {
+                        continue;
+                    };
+                    if !seen.insert(filename.to_string()) {
+                        continue;
+                    }
+                    let meta = std::fs::metadata(&path).ok();
+                    let size_bytes = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+                    let mtime_secs = meta
+                        .and_then(|m| m.modified().ok())
+                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map(|d| d.as_secs())
+                        .unwrap_or(0);
+                    let modified_at = (mtime_secs > 0).then(|| {
+                        chrono::DateTime::<chrono::Utc>::from_timestamp(mtime_secs as i64, 0)
+                            .map(|dt| dt.to_rfc3339())
+                            .unwrap_or_default()
+                    });
+                    items.push((
+                        mtime_secs,
+                        GameScreenshotView {
+                            filename: filename.to_string(),
+                            source: "steam".into(),
+                            size_bytes,
+                            modified_at,
+                        },
+                    ));
+                }
+            }
+        }
+
+        items.sort_by(|a, b| {
+            b.0.cmp(&a.0)
+                .then_with(|| b.1.filename.cmp(&a.1.filename))
+        });
+        Ok(items.into_iter().take(48).map(|(_, v)| v).collect())
+    }
+
+    /// Resolves a validated Steam screenshot path for `game_id` and `filename`.
+    /// Rejects any path traversal or non-image filename.
+    pub async fn resolve_game_screenshot_path(
+        &self,
+        game_id: Uuid,
+        filename: &str,
+    ) -> Result<Option<std::path::PathBuf>, CoreError> {
+        let trimmed = filename.trim();
+        if trimmed.is_empty()
+            || trimmed.len() > 160
+            || trimmed.contains('/')
+            || trimmed.contains('\\')
+            || trimmed.contains("..")
+            || trimmed.contains('\0')
+        {
+            return Ok(None);
+        }
+        let detail = self.db.get_game_detail(game_id).await?;
+        let app_ids = Self::extract_steam_app_ids_from_detail(&detail);
+        if app_ids.is_empty() {
+            return Ok(None);
+        }
+        let Some(steam_root) = Self::locate_steam_root_dir() else {
+            return Ok(None);
+        };
+        let userdata = steam_root.join("userdata");
+        let Ok(user_dirs) = std::fs::read_dir(&userdata) else {
+            return Ok(None);
+        };
+        for user_entry in user_dirs.flatten() {
+            let user_dir = user_entry.path();
+            if !user_dir.is_dir() {
+                continue;
+            }
+            for appid in &app_ids {
+                let cand = user_dir
+                    .join("760")
+                    .join("remote")
+                    .join(appid)
+                    .join("screenshots")
+                    .join(trimmed);
+                if cand.is_file() {
+                    return Ok(Some(cand));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    /// Ensures a game has `controller_support` and gameplay mode features (`Single Player`,
+    /// `Co-op`, `Multiplayer`, `Competitive`) populated from Steam Store `appdetails` when missing.
+    /// Returns `true` if new metadata was persisted so the UI can refresh immediately.
+    pub async fn ensure_game_features(&self, game_id: Uuid) -> Result<bool, CoreError> {
+        let detail = self.db.get_game_detail(game_id).await?;
+        for pg in &detail.provider_games {
+            if let Some(raw) = pg.source_metadata_json.as_deref()
+                && let Ok(val) = serde_json::from_str::<serde_json::Value>(raw)
+            {
+                let checked = val
+                    .get("features_checked")
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(false);
+                let has_feats = val
+                    .get("features")
+                    .and_then(serde_json::Value::as_array)
+                    .is_some_and(|a| !a.is_empty());
+                if checked || has_feats {
+                    return Ok(false);
+                }
+            }
+        }
+
+        let app_ids = Self::extract_steam_app_ids_from_detail(&detail);
+        let Some(appid) = app_ids.first() else {
+            return Ok(false);
+        };
+
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(6))
+            .user_agent("NoelGamingHub/0.1")
+            .build()
+            .map_err(|e| CoreError::Config(format!("Falha ao criar cliente HTTP: {e}")))?;
+
+        let Ok(resp) = client
+            .get("https://store.steampowered.com/api/appdetails")
+            .query(&[
+                ("appids", appid.as_str()),
+                ("l", "brazilian"),
+                ("filters", "basic,categories"),
+            ])
+            .send()
+            .await
+        else {
+            return Ok(false);
+        };
+        if !resp.status().is_success() {
+            return Ok(false);
+        }
+        let Ok(payload) = resp.json::<serde_json::Value>().await else {
+            return Ok(false);
+        };
+        let Some(entry) = payload.get(appid) else {
+            return Ok(false);
+        };
+        if entry.get("success").and_then(serde_json::Value::as_bool) != Some(true) {
+            let _ = self
+                .db
+                .merge_game_feature_metadata(game_id, None, &[])
+                .await;
+            return Ok(false);
+        }
+        let data = &entry["data"];
+        let mut steam_features: Vec<String> = Vec::new();
+        let mut ctrl = data
+            .get("controller_support")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        if let Some(cats) = data.get("categories").and_then(serde_json::Value::as_array) {
+            for cat in cats {
+                match cat.get("id").and_then(serde_json::Value::as_u64) {
+                    Some(28) => {
+                        ctrl = Some("full".into());
+                        steam_features.push("Controller Support".into());
+                    }
+                    Some(18) => {
+                        if ctrl.is_none() {
+                            ctrl = Some("partial".into());
+                        }
+                        steam_features.push("Controller Support".into());
+                    }
+                    Some(2) => steam_features.push("Single Player".into()),
+                    Some(9 | 38 | 39) => steam_features.push("Co-op".into()),
+                    Some(1 | 36 | 37 | 49) => steam_features.push("Multiplayer".into()),
+                    _ => {}
+                }
+            }
+        }
+        self.db
+            .merge_game_feature_metadata(game_id, ctrl.as_deref(), &steam_features)
+            .await?;
+        Ok(ctrl.is_some() || !steam_features.is_empty())
     }
 
     pub async fn list_tags(&self) -> Result<Vec<TagView>, CoreError> {

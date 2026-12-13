@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   BarChart3,
   Bookmark,
@@ -12,6 +12,8 @@ import {
   MonitorPlay,
   PanelLeftClose,
   PanelLeftOpen,
+  Pin,
+  Play,
   Plug,
   Plus,
   RefreshCw,
@@ -22,11 +24,12 @@ import {
   Trophy,
   X,
 } from 'lucide-react';
-import { type ReactNode, useEffect, useRef } from 'react';
+import { type ReactNode, useEffect, useMemo, useRef } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 
 import { nexusApi } from '../lib/ipc';
 import { useUiStore } from '../store/uiStore';
+import { GameArtwork } from './GameArtwork';
 import { ManualGameModal } from './ManualGameModal';
 
 interface AppShellProps {
@@ -89,6 +92,44 @@ export function AppShell({ children }: AppShellProps) {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [location.pathname, navigate]);
+
+  const pinnedGamesQuery = useQuery({
+    queryKey: ['games', 'pinned-topbar'],
+    queryFn: () =>
+      nexusApi.listGames({
+        search: null,
+        provider_id: null,
+        installed_only: false,
+        favorites_only: false,
+        pinned_only: true,
+        include_hidden: false,
+        volume_root: null,
+        backlog_status: null,
+        sort: 'recent_played',
+      }),
+    staleTime: 60_000,
+  });
+
+  const pinnedGames = useMemo(
+    () => (pinnedGamesQuery.data ?? []).slice(0, 6),
+    [pinnedGamesQuery.data],
+  );
+
+  const quickLaunchPinnedMutation = useMutation({
+    mutationFn: (gameId: string) => nexusApi.launchGame(gameId),
+    onSuccess: (status) => {
+      setLaunchStatus(status);
+    },
+  });
+
+  const unpinGameMutation = useMutation({
+    mutationFn: (gameId: string) => nexusApi.updateGameUserData(gameId, { is_pinned: false }),
+    onSuccess: (_data, gameId) => {
+      void queryClient.invalidateQueries({ queryKey: ['games'] });
+      void queryClient.invalidateQueries({ queryKey: ['game-detail', gameId] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+    },
+  });
 
   const rescanMutation = useMutation({
     mutationFn: () => {
@@ -240,6 +281,63 @@ export function AppShell({ children }: AppShellProps) {
               className="w-full rounded-xl border border-subtle-border bg-canvas/90 py-1.5 pl-9 pr-3 text-sm text-ink-primary placeholder:text-ink-secondary/60 transition-colors focus:border-accent focus:outline-none"
             />
           </search>
+
+          {pinnedGames.length > 0 && (
+            <nav
+              aria-label="Jogos fixados na barra superior"
+              className="hidden min-w-0 flex-1 items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:flex"
+            >
+              <Pin className="h-3.5 w-3.5 shrink-0 text-accent/80" />
+              {pinnedGames.map((game) => (
+                <div
+                  key={game.id}
+                  className="group/pin flex shrink-0 items-center gap-1.5 rounded-xl border border-subtle-border bg-elevated/80 py-1 pl-1.5 pr-1.5 transition-colors hover:border-accent/60"
+                >
+                  <button
+                    type="button"
+                    onClick={() => navigate(`/game/${game.id}`)}
+                    title={`Abrir ${game.canonical_title}`}
+                    className="flex items-center gap-1.5 text-left"
+                  >
+                    <div className="h-5 w-5 shrink-0 overflow-hidden rounded bg-canvas">
+                      <GameArtwork
+                        gameId={game.id}
+                        title={game.canonical_title}
+                        providerId={game.primary_provider_id}
+                        hasArtwork={Boolean(game.icon_cache_path || game.cover_cache_path)}
+                        artworkPath={game.icon_cache_path ?? game.cover_cache_path}
+                        kind={game.icon_cache_path ? 'icon' : 'cover'}
+                        className={`h-full w-full ${game.icon_cache_path ? 'object-contain p-0.5' : 'object-cover'}`}
+                      />
+                    </div>
+                    <span className="max-w-[110px] truncate text-[11px] font-medium text-ink-primary">
+                      {game.canonical_title}
+                    </span>
+                  </button>
+                  {game.is_installed && (
+                    <button
+                      type="button"
+                      onClick={() => quickLaunchPinnedMutation.mutate(game.id)}
+                      title={`Jogar ${game.canonical_title} agora`}
+                      aria-label={`Jogar ${game.canonical_title}`}
+                      className="rounded-md p-0.5 text-accent opacity-80 transition-opacity hover:bg-accent/15 hover:opacity-100"
+                    >
+                      <Play className="h-3 w-3 fill-current" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => unpinGameMutation.mutate(game.id)}
+                    title={`Desafixar ${game.canonical_title}`}
+                    aria-label={`Desafixar ${game.canonical_title}`}
+                    className="rounded-md p-0.5 text-ink-secondary/60 opacity-0 transition-opacity hover:bg-canvas hover:text-ink-primary group-hover/pin:opacity-100"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              ))}
+            </nav>
+          )}
 
           <div className="flex items-center gap-2.5">
             {activeSession?.active && (

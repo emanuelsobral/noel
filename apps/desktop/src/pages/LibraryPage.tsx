@@ -79,6 +79,8 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
   const setCollectionFilter = useUiStore((s) => s.setCollectionFilter);
   const tagFilter = useUiStore((s) => s.tagFilter);
   const setTagFilter = useUiStore((s) => s.setTagFilter);
+  const featureFilter = useUiStore((s) => s.featureFilter);
+  const setFeatureFilter = useUiStore((s) => s.setFeatureFilter);
   const selectedSplitGameId = useUiStore((s) => s.selectedSplitGameId);
   const setSelectedSplitGameId = useUiStore((s) => s.setSelectedSplitGameId);
   const installFilter = useUiStore((s) => s.installFilter);
@@ -118,6 +120,7 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
       volume_root: volumeFilter,
       collection_id: collectionFilter,
       tag_id: tagFilter,
+      feature: featureFilter,
       sort,
     }),
     [
@@ -133,6 +136,7 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
       volumeFilter,
       collectionFilter,
       tagFilter,
+      featureFilter,
       sort,
     ],
   );
@@ -297,6 +301,7 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
       backlogFilter ||
       collectionFilter ||
       tagFilter ||
+      featureFilter ||
       (!installedOnly && installFilter !== 'all') ||
       favoritesOnly ||
       includeHidden ||
@@ -317,6 +322,7 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
     backlogFilter,
     collectionFilter,
     tagFilter,
+    featureFilter,
     includeHidden ? 'hidden' : null,
     !installedOnly && formerGamePassOnly ? 'gp' : null,
     !installedOnly && installFilter === 'not_installed' ? 'uninst' : null,
@@ -626,6 +632,20 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
                 {BACKLOG_LABELS[status]}
               </option>
             ))}
+          </select>
+
+          <select
+            aria-label="Filtrar por recurso ou modo de jogo"
+            value={featureFilter ?? ''}
+            onChange={(e) => setFeatureFilter(e.target.value || null)}
+            className="rounded-xl border border-subtle-border bg-canvas px-3 py-1.5 text-xs text-ink-primary"
+          >
+            <option value="">Todos os recursos</option>
+            <option value="controller_support">Suporte a Controle</option>
+            <option value="Single Player">Single Player</option>
+            <option value="Co-op">Co-op</option>
+            <option value="Multiplayer">Multiplayer</option>
+            <option value="Competitive">Competitivo</option>
           </select>
 
           <button

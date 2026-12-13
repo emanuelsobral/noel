@@ -22,6 +22,8 @@ interface GameArtworkProps {
   forceAnimate?: boolean;
   /** When used as a full-bleed backdrop, softly blurs low-res (<1000px) or portrait fallbacks while keeping HD banners razor-sharp. */
   adaptiveBackdrop?: boolean;
+  /** Hide the top-left provider badge inside the fallback placeholder when the parent card renders its own. */
+  hidePlaceholderBadge?: boolean;
 }
 
 function initialsFromTitle(title: string): string {
@@ -43,6 +45,7 @@ export const GameArtwork = memo(function GameArtwork({
   kind,
   className = '',
   fallbackTitle = false,
+  hidePlaceholderBadge = false,
   fit,
   isHovered = false,
   forceAnimate = false,
@@ -142,11 +145,13 @@ export const GameArtwork = memo(function GameArtwork({
       className={`relative flex h-full w-full flex-col justify-between overflow-hidden bg-[#141925] p-4 ${className}`}
       aria-label={`Capa padrão de ${title}`}
     >
-      <div className="flex items-center justify-between">
-        <span className="rounded border border-[#232B3D] bg-[#0F131C]/90 px-2 py-0.5 text-[11px] font-medium text-[#94A0B8]">
-          {providerDisplayName(providerId)}
-        </span>
-      </div>
+      {!hidePlaceholderBadge && (
+        <div className="flex items-center justify-between">
+          <span className="rounded border border-[#232B3D] bg-[#0F131C]/90 px-2 py-0.5 text-[11px] font-medium text-[#94A0B8]">
+            {providerDisplayName(providerId)}
+          </span>
+        </div>
+      )}
       <div className="my-auto flex items-center justify-center">
         <span
           className="select-none font-bold tracking-tight text-[#27324A]"

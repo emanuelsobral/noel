@@ -2142,6 +2142,9 @@ impl NexusDatabase {
         if filter.favorites_only {
             qb.push(" AND g.is_favorite = 1");
         }
+        if filter.pinned_only {
+            qb.push(" AND g.is_pinned = 1");
+        }
         if let Some(status) = filter.backlog_status {
             qb.push(" AND g.backlog_status = ")
                 .push_bind(status.as_str());
@@ -2244,6 +2247,24 @@ impl NexusDatabase {
             )
             .push_bind(tag_id.to_string())
             .push(")");
+        }
+
+        if let Some(ref feat) = filter.feature {
+            let trimmed = feat.trim().to_ascii_lowercase();
+            if !trimmed.is_empty() {
+                if trimmed == "controller_support" || trimmed == "controller support" {
+                    qb.push(
+                        " AND (g.game_kind = 'emulated' OR EXISTS (SELECT 1 FROM provider_games pgft WHERE pgft.game_id = g.id AND (LOWER(COALESCE(pgft.source_metadata_json, '')) LIKE '%\"controller_support\":true%' OR LOWER(COALESCE(pgft.source_metadata_json, '')) LIKE '%controller support%' OR LOWER(COALESCE(pgft.source_metadata_json, '')) LIKE '%\"controller_support\":\"full\"%' OR LOWER(COALESCE(pgft.source_metadata_json, '')) LIKE '%\"controller_support\":\"partial\"%')))",
+                    );
+                } else {
+                    let pat = format!("%\"{trimmed}\"%");
+                    qb.push(
+                        " AND EXISTS (SELECT 1 FROM provider_games pgft WHERE pgft.game_id = g.id AND LOWER(COALESCE(pgft.source_metadata_json, '')) LIKE ",
+                    )
+                    .push_bind(pat)
+                    .push(")");
+                }
+            }
         }
 
         // Resolve manual vs dynamic collection filter
@@ -3853,6 +3874,101 @@ impl NexusDatabase {
                 .fetch_all(&self.pool)
                 .await?;
         Ok(rows.into_iter().collect())
+    }
+
+    pub async fn list_provider_external_id_to_game_id(
+        &self,
+        provider_id: &str,
+    ) -> Result<HashMap<String, Uuid>, DatabaseError> {
+        let rows = sqlx::query(
+            "SELECT external_id, game_id FROM provider_games WHERE provider_id = ?1",
+        )
+        .bind(provider_id)
+        .fetch_all(&self.pool)
+        .await?;
+        let mut map = HashMap::with_capacity(rows.len());
+        for row in rows {
+            let ext_id: String = row.try_get("external_id")?;
+            let gid_raw: String = row.try_get("game_id")?;
+            if let Ok(gid) = Uuid::parse_str(&gid_raw) {
+                map.insert(ext_id.to_ascii_lowercase(), gid);
+            }
+        }
+        Ok(map)
+    }
+
+    pub async fn mark_game_favorite(&self, game_id: Uuid) -> Result<bool, DatabaseError> {
+        let res = sqlx::query(
+            "UPDATE games SET is_favorite = 1, updated_at = ?2 WHERE id = ?1 AND is_favorite = 0",
+        )
+        .bind(game_id.to_string())
+        .bind(Utc::now().to_rfc3339())
+        .execute(&self.pool)
+        .await?;
+        Ok(res.rows_affected() > 0)
+    }
+
+    /// Merges `controller_support` and `features` (Single Player, Co-op, Multiplayer, etc.)
+    /// into the primary `provider_games.source_metadata_json` row of a game so feature filters
+    /// work uniformly across Steam, Epic, Hydra, GOG, Xbox, Ubisoft, EA, and Manual games.
+    pub async fn merge_game_feature_metadata(
+        &self,
+        game_id: Uuid,
+        controller_support: Option<&str>,
+        features: &[String],
+    ) -> Result<(), DatabaseError> {
+        let row = sqlx::query(
+            "SELECT id, source_metadata_json FROM provider_games WHERE game_id = ?1 ORDER BY last_seen_at DESC LIMIT 1",
+        )
+        .bind(game_id.to_string())
+        .fetch_optional(&self.pool)
+        .await?;
+        let Some(row) = row else {
+            return Ok(());
+        };
+        let pg_id: String = row.try_get("id")?;
+        let existing_raw: Option<String> = row.try_get("source_metadata_json")?;
+        let mut obj = existing_raw
+            .as_deref()
+            .and_then(|s| serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(s).ok())
+            .unwrap_or_default();
+
+        obj.insert("features_checked".into(), serde_json::Value::Bool(true));
+
+        if let Some(cs) = controller_support.map(str::trim).filter(|s| !s.is_empty()) {
+            obj.insert(
+                "controller_support".into(),
+                serde_json::Value::String(cs.to_string()),
+            );
+        }
+        if !features.is_empty() {
+            let mut merged: Vec<String> = obj
+                .get("features")
+                .and_then(|v| v.as_array())
+                .into_iter()
+                .flatten()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect();
+            for f in features {
+                if !merged.iter().any(|m| m.eq_ignore_ascii_case(f)) {
+                    merged.push(f.clone());
+                }
+            }
+            obj.insert(
+                "features".into(),
+                serde_json::Value::Array(
+                    merged.into_iter().map(serde_json::Value::String).collect(),
+                ),
+            );
+        }
+
+        let updated = serde_json::Value::Object(obj).to_string();
+        sqlx::query("UPDATE provider_games SET source_metadata_json = ?2 WHERE id = ?1")
+            .bind(pg_id)
+            .bind(updated)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
     }
 
     pub async fn get_preference(&self, key: &str) -> Result<Option<String>, DatabaseError> {

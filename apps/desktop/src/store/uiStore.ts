@@ -61,6 +61,7 @@ interface UiState {
   backlogFilter: BacklogStatus | null;
   collectionFilter: string | null;
   tagFilter: string | null;
+  featureFilter: string | null;
   selectedSplitGameId: string | null;
   installFilter: InstallFilterMode;
   favoritesOnly: boolean;
@@ -88,6 +89,7 @@ interface UiState {
   setBacklogFilter: (status: BacklogStatus | null) => void;
   setCollectionFilter: (id: string | null) => void;
   setTagFilter: (id: string | null) => void;
+  setFeatureFilter: (feature: string | null) => void;
   setSelectedSplitGameId: (id: string | null) => void;
   setInstallFilter: (mode: InstallFilterMode) => void;
   setFavoritesOnly: (value: boolean) => void;
@@ -118,6 +120,7 @@ export const useUiStore = create<UiState>((set) => ({
   backlogFilter: null,
   collectionFilter: null,
   tagFilter: null,
+  featureFilter: null,
   selectedSplitGameId: null,
   installFilter: 'all',
   favoritesOnly: false,
@@ -152,6 +155,7 @@ export const useUiStore = create<UiState>((set) => ({
   setBacklogFilter: (backlogFilter) => set({ backlogFilter }),
   setCollectionFilter: (collectionFilter) => set({ collectionFilter }),
   setTagFilter: (tagFilter) => set({ tagFilter }),
+  setFeatureFilter: (featureFilter) => set({ featureFilter }),
   setSelectedSplitGameId: (selectedSplitGameId) => set({ selectedSplitGameId }),
   setInstallFilter: (installFilter) => set({ installFilter }),
   setFavoritesOnly: (favoritesOnly) => set({ favoritesOnly }),
@@ -166,6 +170,7 @@ export const useUiStore = create<UiState>((set) => ({
       backlogFilter: null,
       collectionFilter: null,
       tagFilter: null,
+      featureFilter: null,
       installFilter: 'all',
       favoritesOnly: false,
       includeHidden: false,

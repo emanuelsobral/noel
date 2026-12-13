@@ -402,6 +402,7 @@ export interface LibraryFilter {
   installed_only: boolean;
   not_installed_only?: boolean;
   favorites_only: boolean;
+  pinned_only?: boolean;
   include_hidden: boolean;
   former_subscription_only?: boolean;
   include_former_subscriptions?: boolean;
@@ -409,7 +410,22 @@ export interface LibraryFilter {
   volume_root: string | null;
   collection_id?: string | null;
   tag_id?: string | null;
+  feature?: string | null;
   sort: LibrarySort;
+}
+
+export interface EpicCollectionImportSummary {
+  collections_imported: number;
+  favorites_marked: number;
+  games_linked: number;
+  collection_names: string[];
+}
+
+export interface GameScreenshotView {
+  filename: string;
+  source: string;
+  size_bytes: number;
+  modified_at: string | null;
 }
 
 export interface UpdateGameUserData {

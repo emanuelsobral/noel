@@ -250,7 +250,29 @@ fn parse_sstable(bytes: &[u8], key_prefix: &[u8]) -> Vec<LevelDbEntry> {
     };
 
     let mut out = Vec::new();
-    for (_, handle) in idx_entries {
+    let mut prev_sep_past_prefix = false;
+
+    for (sep_ikey, handle) in idx_entries {
+        if prev_sep_past_prefix {
+            // Since keys are strictly sorted across blocks and the previous block's separator
+            // was already strictly greater than `key_prefix` (and didn't start with it),
+            // no subsequent data block in this SSTable can contain keys matching `key_prefix`.
+            break;
+        }
+
+        if !key_prefix.is_empty() && sep_ikey.len() >= 8 {
+            let sep_user_key = &sep_ikey[..sep_ikey.len() - 8];
+            if sep_user_key < key_prefix {
+                // Entire data block is strictly before `key_prefix` — skip without Snappy decompression!
+                continue;
+            }
+            if !sep_user_key.starts_with(key_prefix) && sep_user_key > key_prefix {
+                // This block might still contain matching keys at its start, so we read it,
+                // then stop immediately before the next block.
+                prev_sep_past_prefix = true;
+            }
+        }
+
         let mut hp = 0usize;
         let (Some(b_off), Some(b_sz)) = (
             read_varint64(&handle, &mut hp).and_then(|v| usize::try_from(v).ok()),

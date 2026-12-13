@@ -5,17 +5,22 @@ import {
   CheckCircle2,
   ChevronRight,
   CircleDashed,
+  Cloud,
   Download,
+  Gamepad2,
   Heart,
   Lock,
   Pause,
   Play,
   RotateCcw,
   Settings,
+  Swords,
   Trophy,
+  User,
+  Users,
   XCircle,
 } from 'lucide-react';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useConsoleFocus } from '../hooks/useConsoleFocus';
 import { useConsoleGamepad } from '../hooks/useConsoleGamepad';
 import { consoleAchievementProvider, consoleAchievements } from '../lib/consoleAchievements';
@@ -36,6 +41,7 @@ import { DescriptionEditor, DescriptionSourceLabel } from './DescriptionEditor';
 import { GameArtwork } from './GameArtwork';
 import { GameDlcSection } from './GameDlcSection';
 import { GalleryOptions, GameMediaGallery } from './GameMediaGallery';
+import { ProviderIcon } from './ProviderIcon';
 import { RemoveRecompModal } from './RemoveRecompModal';
 import { RetroSystemArt } from './RetroSystemShelf';
 
@@ -83,6 +89,21 @@ export function ConsoleGameDetailOverlay({
     queryKey: ['game-detail', gameId],
     queryFn: () => nexusApi.getGameDetail(gameId),
   });
+
+  useEffect(() => {
+    let cancelled = false;
+    void nexusApi
+      .ensureGameFeatures(gameId)
+      .then((updated) => {
+        if (updated && !cancelled) {
+          void queryClient.invalidateQueries({ queryKey: ['game-detail', gameId] });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [gameId, queryClient]);
   const achievements = useQuery({
     queryKey: ['game-achievements', gameId],
     queryFn: () => nexusApi.getGameAchievements(gameId),
@@ -433,6 +454,99 @@ export function ConsoleGameDetailOverlay({
                       {game.is_favorite ? 'Favorito' : 'Favoritar'} <ControllerButton button="X" />
                     </button>
                   </div>
+                  {(() => {
+                    let ctrl = game.game_kind === 'emulated';
+                    let cloudSaves = false;
+                    const feats = new Set<string>();
+                    for (const pg of game.provider_games) {
+                      if (!pg.source_metadata_json) continue;
+                      try {
+                        const parsed = JSON.parse(pg.source_metadata_json) as {
+                          epic_cloud_saves?: boolean;
+                          controller_support?: boolean | string | null;
+                          features?: string[];
+                        };
+                        if (pg.provider_id === 'epic' && parsed.epic_cloud_saves) {
+                          cloudSaves = true;
+                        }
+                        if (
+                          parsed.controller_support === true ||
+                          (typeof parsed.controller_support === 'string' &&
+                            parsed.controller_support.trim().length > 0 &&
+                            parsed.controller_support.toLowerCase() !== 'none')
+                        ) {
+                          ctrl = true;
+                        }
+                        if (Array.isArray(parsed.features)) {
+                          for (const rawFeat of parsed.features) {
+                            const lower = rawFeat.trim().toLowerCase();
+                            if (lower.includes('controller')) ctrl = true;
+                            else if (lower === 'single player' || lower === 'single-player') {
+                              feats.add('Single Player');
+                            } else if (lower === 'co-op' || lower === 'coop') {
+                              feats.add('Co-op');
+                            } else if (lower === 'multiplayer' || lower === 'multi-player') {
+                              feats.add('Multiplayer');
+                            } else if (lower === 'competitive') {
+                              feats.add('Competitivo');
+                            }
+                          }
+                        }
+                      } catch {
+                        // ignore malformed metadata
+                      }
+                    }
+                    const pills = Array.from(feats);
+                    const pillClass =
+                      'inline-flex items-center gap-1.5 rounded-full border border-white/12 bg-black/35 px-3 py-1 text-xs font-medium tracking-wide text-white/90 backdrop-blur-md';
+                    const featureIcon = (feat: string) => {
+                      if (feat === 'Single Player') {
+                        return <User className="h-3.5 w-3.5 text-white/70" />;
+                      }
+                      if (feat === 'Co-op' || feat === 'Multiplayer') {
+                        return <Users className="h-3.5 w-3.5 text-white/70" />;
+                      }
+                      return <Swords className="h-3.5 w-3.5 text-white/70" />;
+                    };
+                    return (
+                      <div className="mt-3.5 flex flex-wrap items-center gap-2">
+                        <span className={pillClass}>
+                          <span
+                            className={`h-1.5 w-1.5 rounded-full ${
+                              installation
+                                ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]'
+                                : 'bg-white/40'
+                            }`}
+                          />
+                          {installation ? 'Instalado' : 'Na biblioteca'}
+                        </span>
+                        {stores.map((st) => (
+                          <span key={st} className={pillClass}>
+                            <ProviderIcon providerId={st} className="h-3.5 w-3.5 text-white/75" />
+                            {providerDisplayName(st)}
+                          </span>
+                        ))}
+                        {ctrl && (
+                          <span className={pillClass}>
+                            <Gamepad2 className="h-3.5 w-3.5 text-accent" />
+                            Suporte a Controle
+                          </span>
+                        )}
+                        {cloudSaves && (
+                          <span className={pillClass}>
+                            <Cloud className="h-3.5 w-3.5 text-sky-400" />
+                            Cloud Saves
+                          </span>
+                        )}
+                        {pills.map((feat) => (
+                          <span key={feat} className={pillClass}>
+                            {featureIcon(feat)}
+                            {feat}
+                          </span>
+                        ))}
+                      </div>
+                    );
+                  })()}
                   <div className="detail-facts">
                     <div>
                       <p className="text-xs text-ink-secondary">Tempo de jogo</p>

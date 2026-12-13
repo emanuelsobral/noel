@@ -760,18 +760,24 @@ impl AchievementService {
         candidate.is_file().then_some(candidate)
     }
 
-    /// Resolves Hydra 4.x LevelDB (`%APPDATA%\hydralauncher\hydra-db`) and legacy SQLite (`%APPDATA%\hydra\hydra.db`).
+    /// Resolves Hydra 5.0 (Hydra Neo: `%APPDATA%\hydralauncher-native\hydra-db`) with fallback
+    /// to Hydra 4.x (`%APPDATA%\hydralauncher\hydra-db`) and legacy SQLite (`%APPDATA%\hydra\hydra.db`).
     pub fn locate_hydra_achievement_sources() -> (Option<PathBuf>, Option<PathBuf>) {
         let Some(app_data) = std::env::var_os("APPDATA") else {
             return (None, None);
         };
         let base = PathBuf::from(app_data);
-        let leveldb = base.join("hydralauncher").join("hydra-db");
+        let leveldb_v5 = base.join("hydralauncher-native").join("hydra-db");
+        let leveldb_v4 = base.join("hydralauncher").join("hydra-db");
+        let leveldb = if leveldb_v5.is_dir() {
+            Some(leveldb_v5)
+        } else if leveldb_v4.is_dir() {
+            Some(leveldb_v4)
+        } else {
+            None
+        };
         let sqlite = base.join("hydra").join("hydra.db");
-        (
-            leveldb.is_dir().then_some(leveldb),
-            sqlite.is_file().then_some(sqlite),
-        )
+        (leveldb, sqlite.is_file().then_some(sqlite))
     }
 
     /// Imports official Xbox Live achievements directly from the native Microsoft Xbox App

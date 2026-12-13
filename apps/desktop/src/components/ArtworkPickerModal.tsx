@@ -35,6 +35,12 @@ const TABS: Array<{ kind: ArtworkKind; label: string; hint: string; aspectClass:
     hint: 'Logotipo transparente sobreposto ao banner do jogo',
     aspectClass: 'aspect-[16/9]',
   },
+  {
+    kind: 'icon',
+    label: 'Ícone',
+    hint: 'Ícone quadrado 1:1 exibido nos jogos fixados na barra superior',
+    aspectClass: 'aspect-square',
+  },
 ];
 
 const MEDIA_FILTERS = ['all', 'static', 'animated'] as const;

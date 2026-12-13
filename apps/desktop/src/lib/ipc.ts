@@ -27,6 +27,7 @@ import type {
   DiscoveryProgressEvent,
   DiscoverySummary,
   EmulatorView,
+  EpicCollectionImportSummary,
   ExportBackupResult,
   GameAchievementSummary,
   GameCardSummary,
@@ -34,6 +35,7 @@ import type {
   GameDlcsView,
   GameMedia,
   GamerStatisticsOverview,
+  GameScreenshotView,
   GameWaveCatalogView,
   ImportConflictView,
   LaunchStatusEvent,
@@ -86,6 +88,10 @@ export function buildGameArtworkUrl(gameId: string, kind: ArtworkKind, revision?
 export function buildShelfArtworkUrl(shelfKey: string, revision?: number): string {
   const base = `http://nexusart.localhost/shelf/${encodeURIComponent(shelfKey)}`;
   return revision ? `${base}?v=${revision}` : base;
+}
+
+export function buildGameScreenshotUrl(gameId: string, filename: string): string {
+  return `http://nexusart.localhost/screenshot/${encodeURIComponent(gameId)}/${encodeURIComponent(filename)}`;
 }
 
 export const nexusApi = {
@@ -448,6 +454,15 @@ export const nexusApi = {
 
   removeGameFromCollection: (collectionId: string, gameId: string): Promise<void> =>
     invoke<void>('remove_game_from_collection', { collectionId, gameId }),
+
+  importEpicV2Collections: (): Promise<EpicCollectionImportSummary> =>
+    invoke<EpicCollectionImportSummary>('import_epic_v2_collections'),
+
+  listGameScreenshots: (gameId: string): Promise<GameScreenshotView[]> =>
+    invoke<GameScreenshotView[]>('list_game_screenshots', { gameId }),
+
+  ensureGameFeatures: (gameId: string): Promise<boolean> =>
+    invoke<boolean>('ensure_game_features', { gameId }),
 
   listTags: (): Promise<TagView[]> => invoke<TagView[]>('list_tags'),
 

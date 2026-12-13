@@ -1443,6 +1443,43 @@ async fn remove_game_from_collection(
 }
 
 #[tauri::command]
+async fn import_epic_v2_collections(
+    state: State<'_, AppState>,
+) -> Result<nexus_domain::EpicCollectionImportSummary, String> {
+    state
+        .core
+        .import_epic_v2_collections()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn list_game_screenshots(
+    state: State<'_, AppState>,
+    game_id: String,
+) -> Result<Vec<nexus_domain::GameScreenshotView>, String> {
+    let gid = parse_uuid(&game_id)?;
+    state
+        .core
+        .list_game_screenshots(gid)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn ensure_game_features(
+    state: State<'_, AppState>,
+    game_id: String,
+) -> Result<bool, String> {
+    let gid = parse_uuid(&game_id)?;
+    state
+        .core
+        .ensure_game_features(gid)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn list_tags(state: State<'_, AppState>) -> Result<Vec<TagView>, String> {
     state.core.list_tags().await.map_err(|e| e.to_string())
 }
@@ -1677,6 +1714,49 @@ pub fn run() {
                     responder.respond(empty_response(StatusCode::BAD_REQUEST));
                     return;
                 };
+
+                if game_id_str == "screenshot" {
+                    let Some(filename) = parts.next() else {
+                        responder.respond(empty_response(StatusCode::BAD_REQUEST));
+                        return;
+                    };
+                    let Ok(gid) = Uuid::parse_str(kind) else {
+                        responder.respond(empty_response(StatusCode::BAD_REQUEST));
+                        return;
+                    };
+                    let Some(state) = app.try_state::<AppState>() else {
+                        responder.respond(empty_response(StatusCode::SERVICE_UNAVAILABLE));
+                        return;
+                    };
+                    let Ok(Some(path)) = state
+                        .core
+                        .resolve_game_screenshot_path(gid, filename)
+                        .await
+                    else {
+                        responder.respond(empty_response(StatusCode::NOT_FOUND));
+                        return;
+                    };
+                    let Some(mime) = mime_for_image_path(&path) else {
+                        responder.respond(empty_response(StatusCode::UNSUPPORTED_MEDIA_TYPE));
+                        return;
+                    };
+                    match tokio::fs::read(&path).await {
+                        Ok(bytes) => {
+                            responder.respond(
+                                Response::builder()
+                                    .status(StatusCode::OK)
+                                    .header("Content-Type", mime)
+                                    .header("Cache-Control", "public, max-age=3600")
+                                    .body(bytes)
+                                    .unwrap_or_else(|_| {
+                                        empty_response(StatusCode::INTERNAL_SERVER_ERROR)
+                                    }),
+                            );
+                        }
+                        Err(_) => responder.respond(empty_response(StatusCode::NOT_FOUND)),
+                    }
+                    return;
+                }
 
                 if game_id_str == "shelf" {
                     let valid_key = !kind.is_empty()
@@ -2087,6 +2167,9 @@ pub fn run() {
             delete_collection,
             add_game_to_collection,
             remove_game_from_collection,
+            import_epic_v2_collections,
+            list_game_screenshots,
+            ensure_game_features,
             list_tags,
             create_tag,
             delete_tag,

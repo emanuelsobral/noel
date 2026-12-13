@@ -23,6 +23,7 @@ import {
   Package,
   Pause,
   Pencil,
+  Pin,
   Play,
   Plus,
   RefreshCw,
@@ -64,6 +65,8 @@ import { GameAchievementsCard } from './GameAchievementsCard';
 import { GameArtwork } from './GameArtwork';
 import { GameDlcSection } from './GameDlcSection';
 import { GameMediaGallery } from './GameMediaGallery';
+import { GameScreenshotsSection } from './GameScreenshotsSection';
+import { ProviderIcon } from './ProviderIcon';
 import { RemoveRecompModal } from './RemoveRecompModal';
 import { RetroSystemArt } from './RetroSystemShelf';
 
@@ -541,6 +544,22 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
     enabled: Boolean(gameId),
   });
 
+  useEffect(() => {
+    if (!gameId) return;
+    let cancelled = false;
+    void nexusApi
+      .ensureGameFeatures(gameId)
+      .then((updated) => {
+        if (updated && !cancelled) {
+          void queryClient.invalidateQueries({ queryKey: ['game-detail', gameId] });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [gameId, queryClient]);
+
   const achievementsQuery = useQuery({
     queryKey: ['game-achievements', gameId],
     queryFn: () => nexusApi.getGameAchievements(gameId),
@@ -961,6 +980,66 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
   const hasFormerGamePass = game.provider_games.some(
     (pg) => pg.entitlement_type === 'former_subscription',
   );
+  const epicV2Badges = (() => {
+    let cloudSaves = false;
+    let acquisitionDate: string | null = null;
+    let controllerSupport = game.game_kind === 'emulated';
+    const featureSet = new Set<string>();
+
+    for (const pg of game.provider_games) {
+      if (!pg.source_metadata_json) continue;
+      try {
+        const parsed = JSON.parse(pg.source_metadata_json) as {
+          epic_cloud_saves?: boolean;
+          acquisition_date?: string | null;
+          controller_support?: boolean | string | null;
+          features?: string[];
+        };
+        if (pg.provider_id === 'epic') {
+          if (parsed.epic_cloud_saves) cloudSaves = true;
+          if (
+            !acquisitionDate &&
+            typeof parsed.acquisition_date === 'string' &&
+            parsed.acquisition_date.length >= 10
+          ) {
+            acquisitionDate = parsed.acquisition_date.slice(0, 10);
+          }
+        }
+        if (
+          parsed.controller_support === true ||
+          (typeof parsed.controller_support === 'string' &&
+            parsed.controller_support.trim().length > 0 &&
+            parsed.controller_support.toLowerCase() !== 'none')
+        ) {
+          controllerSupport = true;
+        }
+        if (Array.isArray(parsed.features)) {
+          for (const rawFeat of parsed.features) {
+            const lower = rawFeat.trim().toLowerCase();
+            if (lower.includes('controller')) {
+              controllerSupport = true;
+            } else if (lower === 'single player' || lower === 'single-player') {
+              featureSet.add('Single Player');
+            } else if (lower === 'co-op' || lower === 'coop') {
+              featureSet.add('Co-op');
+            } else if (lower === 'multiplayer' || lower === 'multi-player') {
+              featureSet.add('Multiplayer');
+            } else if (lower === 'competitive') {
+              featureSet.add('Competitivo');
+            }
+          }
+        }
+      } catch {
+        // ignore malformed provider metadata
+      }
+    }
+    return {
+      cloudSaves,
+      acquisitionDate,
+      controllerSupport,
+      features: Array.from(featureSet),
+    };
+  })();
   const ownedUninstalledProviders = game.provider_games.filter(
     (pg) =>
       pg.entitlement_type !== 'former_subscription' &&
@@ -1070,16 +1149,41 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
           </div>
 
           <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-ink-secondary">
+            {game.logo_cache_path ? (
+              <div className={`max-w-lg ${embedded ? 'h-16' : 'h-24'}`}>
+                <GameArtwork
+                  gameId={game.id}
+                  title={game.canonical_title}
+                  providerId={game.preferred_provider_id}
+                  hasArtwork={Boolean(game.logo_cache_path)}
+                  artworkPath={game.logo_cache_path}
+                  kind="logo"
+                  forceAnimate
+                  className="object-left"
+                />
+              </div>
+            ) : (
+              <h1
+                className={`truncate font-extrabold tracking-tight text-ink-primary drop-shadow ${
+                  embedded ? 'text-2xl' : 'text-4xl'
+                }`}
+                style={{ fontFamily: 'var(--font-display)' }}
+              >
+                {game.canonical_title}
+              </h1>
+            )}
+
+            <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[11px] text-ink-secondary">
               {game.provider_games.map((pg) => (
                 <span
                   key={pg.id}
-                  className={`rounded-lg border px-2.5 py-0.5 font-semibold backdrop-blur-md ${
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-0.5 font-semibold backdrop-blur-md ${
                     pg.provider_id === game.preferred_provider_id
                       ? 'border-accent/60 bg-accent/20 text-ink-primary'
                       : 'border-subtle-border bg-surface/85 text-ink-secondary'
                   }`}
                 >
+                  <ProviderIcon providerId={pg.provider_id} className="h-3.5 w-3.5 shrink-0" />
                   {providerDisplayName(pg.provider_id)}
                 </span>
               ))}
@@ -1097,6 +1201,38 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
               {hasFormerGamePass && (
                 <span className="rounded-lg border border-amber-400/40 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-medium text-amber-300">
                   Jogado no Game Pass (não adquirido)
+                </span>
+              )}
+              {epicV2Badges.cloudSaves && (
+                <span
+                  title="Cloud Saves sincronizados no Epic Games Launcher v2"
+                  className="rounded-lg border border-sky-400/40 bg-sky-500/15 px-2.5 py-0.5 text-[11px] font-medium text-sky-300"
+                >
+                  Cloud Saves (Epic)
+                </span>
+              )}
+              {epicV2Badges.controllerSupport && (
+                <span
+                  title="Compatível com controle"
+                  className="rounded-lg border border-emerald-400/35 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300"
+                >
+                  Suporte a Controle
+                </span>
+              )}
+              {epicV2Badges.features.map((feat) => (
+                <span
+                  key={feat}
+                  className="rounded-lg border border-subtle-border bg-surface/85 px-2.5 py-0.5 text-[11px] font-medium text-ink-secondary"
+                >
+                  {feat}
+                </span>
+              ))}
+              {epicV2Badges.acquisitionDate && (
+                <span
+                  title={`Adquirido na Epic em ${epicV2Badges.acquisitionDate}`}
+                  className="rounded-lg border border-subtle-border bg-surface/85 px-2.5 py-0.5 text-[11px] text-ink-secondary"
+                >
+                  Na biblioteca desde {epicV2Badges.acquisitionDate.split('-').reverse().join('/')}
                 </span>
               )}
               {game.editions?.map((ed) => (
@@ -1122,30 +1258,6 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                 </span>
               ))}
             </div>
-
-            {game.logo_cache_path ? (
-              <div className={`mt-2.5 max-w-lg ${embedded ? 'h-16' : 'h-24'}`}>
-                <GameArtwork
-                  gameId={game.id}
-                  title={game.canonical_title}
-                  providerId={game.preferred_provider_id}
-                  hasArtwork={Boolean(game.logo_cache_path)}
-                  artworkPath={game.logo_cache_path}
-                  kind="logo"
-                  forceAnimate
-                  className="object-left"
-                />
-              </div>
-            ) : (
-              <h1
-                className={`mt-2.5 truncate font-extrabold tracking-tight text-ink-primary drop-shadow ${
-                  embedded ? 'text-2xl' : 'text-4xl'
-                }`}
-                style={{ fontFamily: 'var(--font-display)' }}
-              >
-                {game.canonical_title}
-              </h1>
-            )}
           </div>
         </div>
       </div>
@@ -1269,6 +1381,26 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
               }`}
             >
               <Star className={`h-4 w-4 ${game.is_favorite ? 'fill-current' : ''}`} />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => updateMutation.mutate({ is_pinned: !game.is_pinned })}
+              aria-label={
+                game.is_pinned ? 'Desafixar da barra superior' : 'Fixar na barra superior'
+              }
+              title={
+                game.is_pinned
+                  ? 'Desafixar da barra superior'
+                  : 'Fixar na barra superior (acesso rápido em 1 clique)'
+              }
+              className={`rounded-lg border p-2 transition ${
+                game.is_pinned
+                  ? 'border-accent/60 bg-accent/15 text-accent'
+                  : 'border-subtle-border bg-elevated text-ink-secondary hover:text-ink-primary'
+              }`}
+            >
+              <Pin className={`h-4 w-4 ${game.is_pinned ? 'fill-current' : ''}`} />
             </button>
 
             <div ref={collectionsRef} className="relative">
@@ -1760,6 +1892,7 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
             </button>
             <DescriptionSourceLabel gameId={game.id} />
             <GameMediaGallery gameId={game.id} onChooseReference={() => setDescriptionOpen(true)} />
+            <GameScreenshotsSection gameId={game.id} />
             <GameDlcSection
               gameId={game.id}
               providerId={game.preferred_provider_id ?? game.provider_games[0]?.provider_id ?? null}

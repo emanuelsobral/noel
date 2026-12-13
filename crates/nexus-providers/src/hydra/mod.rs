@@ -19,7 +19,7 @@ use tracing::{debug, warn};
 
 use crate::{DiscoveryContext, GameProvider, OperationOutcome, ProviderError};
 
-/// Minimal read-only projection of a Hydra 4.x LevelDB `!games!*` entry.
+/// Minimal read-only projection of a Hydra 4.x/5.0 (Hydra Neo) LevelDB `!games!*` entry.
 /// Explicitly omits download sources, repacks, magnets, torrents, and auth credentials.
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -30,9 +30,44 @@ struct Hydra4GameRecord {
     executable_path: Option<String>,
     is_deleted: Option<bool>,
     play_time_in_milliseconds: Option<f64>,
+    unsynced_delta_play_time_in_milliseconds: Option<f64>,
     last_time_played: Option<String>,
     file_size: Option<i64>,
+    installed_size_in_bytes: Option<i64>,
     launch_options: Option<String>,
+    custom_cover_image_url: Option<String>,
+    custom_hero_image_url: Option<String>,
+    custom_logo_image_url: Option<String>,
+    library_hero_image_url: Option<String>,
+    logo_image_url: Option<String>,
+    added_to_library_at: Option<String>,
+    platform: Option<String>,
+}
+
+/// Offline catalog metadata cached by Hydra 5.0 under `!gameShopCache!<shop>:<objectId>:<lang>`.
+#[derive(Debug, Default, Deserialize)]
+struct HydraShopCacheEntry {
+    short_description: Option<String>,
+    #[serde(default)]
+    developers: Vec<String>,
+    #[serde(default)]
+    publishers: Vec<String>,
+    release_date: Option<HydraShopReleaseDate>,
+    #[serde(default)]
+    genres: Vec<HydraShopGenre>,
+    controller_support: Option<String>,
+    #[serde(rename = "retroAchievementsGameId")]
+    retro_achievements_game_id: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct HydraShopReleaseDate {
+    date: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct HydraShopGenre {
+    description: Option<String>,
 }
 
 /// Ignored non-game helper executables when scanning a local Hydra games folder.
@@ -117,6 +152,7 @@ impl HydraProvider {
             use winreg::RegKey;
             use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ};
 
+            let mut legacy_exe: Option<(PathBuf, String)> = None;
             for (root_name, hive) in [
                 ("HKCU", RegKey::predef(HKEY_CURRENT_USER)),
                 ("HKLM", RegKey::predef(HKEY_LOCAL_MACHINE)),
@@ -137,8 +173,10 @@ impl HydraProvider {
                     let display_name = sub
                         .get_value::<String, _>("DisplayName")
                         .unwrap_or_default();
-                    if (display_name.eq_ignore_ascii_case("Hydra")
-                        || display_name.eq_ignore_ascii_case("Hydra Launcher"))
+                    let is_neo = display_name.eq_ignore_ascii_case("Hydra Neo");
+                    let is_legacy = display_name.eq_ignore_ascii_case("Hydra")
+                        || display_name.eq_ignore_ascii_case("Hydra Launcher");
+                    if (is_neo || is_legacy)
                         && let Ok(icon_raw) = sub.get_value::<String, _>("DisplayIcon")
                     {
                         let cleaned = icon_raw
@@ -149,41 +187,71 @@ impl HydraProvider {
                             .trim_matches('"');
                         let cand = PathBuf::from(cleaned);
                         if cand.is_file() {
-                            exe_path = Some(cand);
-                            sources.push(format!("registry:{root_name}\\Uninstall\\{sub_name}"));
-                            break;
+                            let src = format!("registry:{root_name}\\Uninstall\\{sub_name}");
+                            if is_neo {
+                                exe_path = Some(cand);
+                                sources.push(src);
+                                break;
+                            } else if legacy_exe.is_none() {
+                                legacy_exe = Some((cand, src));
+                            }
                         }
                     }
                 }
+            }
+            if exe_path.is_none()
+                && let Some((cand, src)) = legacy_exe
+            {
+                exe_path = Some(cand);
+                sources.push(src);
             }
         }
 
         if exe_path.is_none() {
-            for env_var in ["ProgramFiles", "LOCALAPPDATA"] {
+            for (env_var, rel) in [
+                ("LOCALAPPDATA", "Programs\\Hydra Neo\\Hydra Neo.exe"),
+                ("ProgramFiles", "Hydra Neo\\Hydra Neo.exe"),
+                ("ProgramFiles", "Hydra\\Hydra.exe"),
+                ("LOCALAPPDATA", "Programs\\Hydra\\Hydra.exe"),
+            ] {
                 if let Ok(base) = std::env::var(env_var) {
-                    for rel in ["Hydra\\Hydra.exe", "Programs\\Hydra\\Hydra.exe"] {
-                        let cand = PathBuf::from(&base).join(rel);
-                        if cand.is_file() {
-                            exe_path = Some(cand);
-                            sources.push(format!("env:{env_var}\\{rel}"));
-                            break;
-                        }
+                    let cand = PathBuf::from(&base).join(rel);
+                    if cand.is_file() {
+                        exe_path = Some(cand);
+                        sources.push(format!("env:{env_var}\\{rel}"));
+                        break;
                     }
-                }
-                if exe_path.is_some() {
-                    break;
                 }
             }
         }
 
-        // Prefer active Hydra 4.x LevelDB (`%APPDATA%\hydralauncher\hydra-db`) over legacy 2025 SQLite
-        let leveldb_dir = std::env::var("APPDATA")
+        // Prefer Hydra 5.0 (Hydra Neo: `%APPDATA%\hydralauncher-native\hydra-db`)
+        // over Hydra 4.x (`%APPDATA%\hydralauncher\hydra-db`) and legacy 2025 SQLite
+        let leveldb_native = std::env::var("APPDATA")
             .ok()
-            .map(|ad| PathBuf::from(ad).join("hydralauncher").join("hydra-db"))
+            .map(|ad| {
+                PathBuf::from(ad)
+                    .join("hydralauncher-native")
+                    .join("hydra-db")
+            })
             .filter(|p| p.is_dir());
 
-        if leveldb_dir.is_some() {
-            sources.push("leveldb:%APPDATA%\\hydralauncher\\hydra-db".into());
+        let leveldb_legacy = if leveldb_native.is_none() {
+            std::env::var("APPDATA")
+                .ok()
+                .map(|ad| PathBuf::from(ad).join("hydralauncher").join("hydra-db"))
+                .filter(|p| p.is_dir())
+        } else {
+            None
+        };
+
+        let leveldb_dir = leveldb_native.or(leveldb_legacy);
+        if let Some(ref ldb) = leveldb_dir {
+            if ldb.to_string_lossy().contains("hydralauncher-native") {
+                sources.push("leveldb5:%APPDATA%\\hydralauncher-native\\hydra-db".into());
+            } else {
+                sources.push("leveldb4:%APPDATA%\\hydralauncher\\hydra-db".into());
+            }
         }
 
         let db_path = if leveldb_dir.is_none() {
@@ -614,6 +682,31 @@ impl HydraProvider {
                 }
             })?;
 
+        // Offline catalog metadata cache (`!gameShopCache!<shop>:<objectId>:<lang>`),
+        // pruned via SSTable Index Block so it reads in <5ms without decompressing `!repacks!`.
+        let mut shop_cache: std::collections::HashMap<String, HydraShopCacheEntry> =
+            std::collections::HashMap::new();
+        if let Ok(cache_entries) =
+            leveldb::read_latest_prefix_values(leveldb_dir, b"!gameShopCache!")
+        {
+            for (k, raw) in cache_entries {
+                let Some(rest) = k.strip_prefix("!gameShopCache!") else {
+                    continue;
+                };
+                // Key format: `<shop>:<objectId>:<lang>` (e.g. `steam:1030300:pt-BR`)
+                let Some((base_key, lang)) = rest.rsplit_once(':') else {
+                    continue;
+                };
+                let is_ptbr = lang.eq_ignore_ascii_case("pt-br") || lang.eq_ignore_ascii_case("pt");
+                let norm_base = base_key.to_ascii_lowercase();
+                if (is_ptbr || !shop_cache.contains_key(&norm_base))
+                    && let Ok(parsed) = serde_json::from_slice::<HydraShopCacheEntry>(&raw)
+                {
+                    shop_cache.insert(norm_base, parsed);
+                }
+            }
+        }
+
         let mut results = Vec::new();
         for (key, raw_bytes) in entries {
             if cancel.is_cancelled() {
@@ -649,10 +742,13 @@ impl HydraProvider {
                 .and_then(|p| validate_executable_path(p).ok())
                 .filter(|p| p.is_file());
 
-            let playtime_seconds = rec
-                .play_time_in_milliseconds
-                .filter(|&ms| ms >= 1000.0)
-                .map(|ms| (ms / 1000.0).round() as i64);
+            let total_playtime_ms = rec.play_time_in_milliseconds.unwrap_or(0.0)
+                + rec
+                    .unsynced_delta_play_time_in_milliseconds
+                    .unwrap_or(0.0)
+                    .max(0.0);
+            let playtime_seconds = (total_playtime_ms >= 1000.0)
+                .then_some((total_playtime_ms / 1000.0).round() as i64);
             let last_played_at = rec
                 .last_time_played
                 .as_deref()
@@ -702,6 +798,58 @@ impl HydraProvider {
                     )
                 };
 
+            let shop_meta = shop_cache.get(&key_suffix.to_ascii_lowercase());
+            let description = shop_meta
+                .and_then(|m| m.short_description.as_deref())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let developer = shop_meta
+                .and_then(|m| m.developers.first())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            let publisher = shop_meta
+                .and_then(|m| m.publishers.first())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            let release_date = shop_meta
+                .and_then(|m| m.release_date.as_ref())
+                .and_then(|rd| rd.date.as_deref())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let genres: Vec<String> = shop_meta
+                .map(|m| {
+                    m.genres
+                        .iter()
+                        .filter_map(|g| g.description.as_deref().map(str::trim))
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let controller_support = shop_meta
+                .and_then(|m| m.controller_support.as_deref())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let retro_achievements_id = shop_meta.and_then(|m| m.retro_achievements_game_id.clone());
+
+            let size_bytes = rec
+                .installed_size_in_bytes
+                .or(rec.file_size)
+                .filter(|&sz| install_state == InstallState::Installed && sz > 0);
+
+            let cover_url = rec.custom_cover_image_url.clone();
+            let banner_url = rec
+                .custom_hero_image_url
+                .clone()
+                .or_else(|| rec.library_hero_image_url.clone());
+            let logo_url = rec
+                .custom_logo_image_url
+                .clone()
+                .or_else(|| rec.logo_image_url.clone());
+
             results.push(DiscoveredInstallation {
                 provider_id: "hydra".into(),
                 external_id: ext_id,
@@ -711,19 +859,17 @@ impl HydraProvider {
                 entitlement_type: EntitlementType::LocalUnmanaged,
                 install_path,
                 volume_root,
-                size_bytes: rec
-                    .file_size
-                    .filter(|&sz| install_state == InstallState::Installed && sz > 0),
+                size_bytes,
                 install_state,
-                discovery_source: "hydra4_leveldb:!games!".into(),
+                discovery_source: "hydra5_leveldb:!games!".into(),
                 cover_local_path: None,
                 banner_local_path: None,
                 icon_local_path: None,
-                description: None,
-                developer: None,
-                publisher: None,
-                release_date: None,
-                genres: vec![],
+                description,
+                developer,
+                publisher,
+                release_date,
+                genres,
                 playtime_seconds,
                 cross_platform_aliases: vec![],
                 last_played_at,
@@ -732,7 +878,14 @@ impl HydraProvider {
                     "hydra_key": key_suffix,
                     "hydra_object_id": rec.object_id,
                     "hydra_shop": rec.shop,
-                    "entitlement_note": "Organização local autorizada (Hydra 4.x LevelDB — não comprova licença comercial)",
+                    "hydra_platform": rec.platform,
+                    "added_to_library_at": rec.added_to_library_at,
+                    "controller_support": controller_support,
+                    "retro_achievements_game_id": retro_achievements_id,
+                    "hydra_cover_url": cover_url,
+                    "hydra_banner_url": banner_url,
+                    "hydra_logo_url": logo_url,
+                    "entitlement_note": "Organização local autorizada (Hydra 5.0/4.x LevelDB — não comprova licença comercial)",
                 })
                 .to_string(),
             });
@@ -762,19 +915,19 @@ impl GameProvider for HydraProvider {
             id: "hydra".into(),
             display_name: "Hydra Launcher".into(),
             category: ProviderCategory::Specialized,
-            adapter_version: "0.3.0".into(),
+            adapter_version: "0.4.0".into(),
             implementation_status: ImplementationStatus::Implemented,
             validation_status: ValidationStatus::ValidatedWithRealData,
             capabilities: vec![
                 ProviderCapability {
                     key: CapabilityKey::DetectClient,
                     status: CapabilityStatus::Supported,
-                    notes: Some("Registro Uninstall, Hydra.exe e %APPDATA%\\hydralauncher\\hydra-db".into()),
+                    notes: Some("Suporte nativo ao Hydra 5.0 (Hydra Neo: %APPDATA%\\hydralauncher-native\\hydra-db) com fallback Hydra 4.x".into()),
                 },
                 ProviderCapability {
                     key: CapabilityKey::DiscoverInstalled,
                     status: CapabilityStatus::Supported,
-                    notes: Some("Organização local somente leitura do LevelDB Hydra 4.x (fallback SQLite legado; LocalUnmanaged)".into()),
+                    notes: Some("Organização local somente leitura do LevelDB Hydra 5.0/4.x com metadados !gameShopCache! (LocalUnmanaged)".into()),
                 },
                 ProviderCapability {
                     key: CapabilityKey::Launch,

@@ -1,5 +1,5 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
+import { memo, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { formatPlaytime, providerDisplayName } from '../lib/format';
 import type { GameCardSummary } from '../types/ipc';
 import { ConsoleHomeGameCard } from './ConsoleCards';
@@ -18,7 +18,7 @@ export function libraryNeighbor(
   return index - column + columns < count ? Math.min(index + columns, count - 1) : index;
 }
 
-export function ConsoleLibraryGrid({
+export const ConsoleLibraryGrid = memo(function ConsoleLibraryGrid({
   games,
   selected,
   filter,
@@ -58,16 +58,50 @@ export function ConsoleLibraryGrid({
   });
   const rowsRef = useRef(rows);
   rowsRef.current = rows;
+  const onColumnsRef = useRef(onColumns);
+  onColumnsRef.current = onColumns;
   useLayoutEffect(() => {
-    onColumns(columns);
+    onColumnsRef.current(columns);
     if (height > 0) rowsRef.current.measure();
-  }, [columns, height, onColumns]);
+  }, [columns, height]);
+
   const row = Math.floor(selected / columns);
-  const selectionKey = games[selected]?.id;
-  useLayoutEffect(() => {
-    if (selectionKey && filter && width) rowsRef.current.scrollToIndex(row, { align: 'auto' });
-  }, [row, width, filter, selectionKey]);
-  const game = games[selected];
+  const lastScrolledRef = useRef<{ filter: string; row: number }>({ filter: '', row: -1 });
+  useEffect(() => {
+    const el = viewport.current;
+    if (!el || !filter || !width || height <= 0 || games.length === 0) return;
+    if (lastScrolledRef.current.filter === filter && lastScrolledRef.current.row === row) {
+      return;
+    }
+    lastScrolledRef.current = { filter, row };
+    const rowTop = row * height;
+    const rowBottom = rowTop + height;
+    const viewTop = el.scrollTop;
+    const viewBottom = viewTop + el.clientHeight;
+    if (rowTop < viewTop) {
+      el.scrollTop = rowTop;
+    } else if (rowBottom > viewBottom) {
+      el.scrollTop = Math.max(0, rowBottom - el.clientHeight);
+    }
+  }, [row, width, height, filter, games.length]);
+
+  // Debounce the side identity logo by 100ms (keyed on primitive game id) so rapid Up/Down
+  // scrolling never decodes intermediate logos while moving across rows.
+  const activeGame = games[selected];
+  const activeGameId = activeGame?.id ?? '';
+  const activeGameRef = useRef<GameCardSummary | undefined>(activeGame);
+  activeGameRef.current = activeGame;
+  const [settledGame, setSettledGame] = useState<GameCardSummary | undefined>(activeGame);
+  useEffect(() => {
+    if (!activeGameId) {
+      setSettledGame(undefined);
+      return;
+    }
+    const timer = window.setTimeout(() => setSettledGame(activeGameRef.current), 100);
+    return () => window.clearTimeout(timer);
+  }, [activeGameId]);
+  const game = settledGame ?? activeGame;
+
   return (
     <div className="console-library-layout">
       {game && (
@@ -123,12 +157,12 @@ export function ConsoleLibraryGrid({
                 contain: 'layout style paint',
               }}
             >
-              {games.slice(item.index * columns, (item.index + 1) * columns).map((game, col) => {
+              {games.slice(item.index * columns, (item.index + 1) * columns).map((g, col) => {
                 const index = item.index * columns + col;
                 return (
                   <ConsoleHomeGameCard
-                    key={game.id}
-                    game={game}
+                    key={g.id}
+                    game={g}
                     focused={!platformIdentity && index === selected}
                     onSelect={() => onOpen(index)}
                   />
@@ -140,4 +174,4 @@ export function ConsoleLibraryGrid({
       </section>
     </div>
   );
-}
+});

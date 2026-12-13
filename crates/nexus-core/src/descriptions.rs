@@ -637,7 +637,7 @@ pub async fn fill_missing_description(
                 .query(&[
                     ("appids", external_id.as_str()),
                     ("l", "brazilian"),
-                    ("filters", "basic"),
+                    ("filters", "basic,categories"),
                 ])
         } else {
             client
@@ -652,6 +652,40 @@ pub async fn fill_missing_description(
             }
         };
         let description = if provider == "steam" {
+            if let Some(data) = payload.get(&external_id).and_then(|v| v.get("data")) {
+                let mut steam_features: Vec<String> = Vec::new();
+                let mut ctrl = data
+                    .get("controller_support")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
+                if let Some(cats) = data.get("categories").and_then(Value::as_array) {
+                    for cat in cats {
+                        match cat.get("id").and_then(Value::as_u64) {
+                            Some(28) => {
+                                ctrl = Some("full".into());
+                                steam_features.push("Controller Support".into());
+                            }
+                            Some(18) => {
+                                if ctrl.is_none() {
+                                    ctrl = Some("partial".into());
+                                }
+                                steam_features.push("Controller Support".into());
+                            }
+                            Some(2) => steam_features.push("Single Player".into()),
+                            Some(9 | 38 | 39) => steam_features.push("Co-op".into()),
+                            Some(1 | 36 | 37 | 49) => steam_features.push("Multiplayer".into()),
+                            _ => {}
+                        }
+                    }
+                }
+                if ctrl.is_some() || !steam_features.is_empty() {
+                    let _ = db
+                        .merge_game_feature_metadata(id, ctrl.as_deref(), &steam_features)
+                        .await;
+                }
+            }
             steam_description(&payload, &external_id)
         } else {
             gog_description(&payload, &external_id)

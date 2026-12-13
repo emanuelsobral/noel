@@ -72,6 +72,7 @@ export const ConsoleGamePosterCard = memo(function ConsoleGamePosterCard({
           kind="cover"
           fit="cover"
           isHovered={focused}
+          hidePlaceholderBadge
           className="h-full w-full object-cover"
         />
 

@@ -965,7 +965,7 @@ impl ArtworkService {
 
         let missing_ids: Vec<Uuid> = cards
             .into_iter()
-            .filter(|c| c.cover_cache_path.is_none())
+            .filter(|c| c.cover_cache_path.is_none() || c.banner_cache_path.is_none())
             .map(|c| c.id)
             .collect();
 
@@ -1074,7 +1074,7 @@ impl ArtworkService {
 
         let missing_ids: Vec<Uuid> = cards
             .into_iter()
-            .filter(|c| c.cover_cache_path.is_none())
+            .filter(|c| c.cover_cache_path.is_none() || c.banner_cache_path.is_none())
             .map(|c| c.id)
             .collect();
 
@@ -1110,10 +1110,12 @@ impl ArtworkService {
                 for (kind, field, meta_key) in [
                     (ArtworkKind::Cover, "cover_cache_path", "epic_cover_url"),
                     (ArtworkKind::Banner, "banner_cache_path", "epic_banner_url"),
+                    (ArtworkKind::Logo, "logo_cache_path", "epic_logo_url"),
                 ] {
                     let already_set = match kind {
                         ArtworkKind::Cover => detail.cover_cache_path.is_some(),
                         ArtworkKind::Banner => detail.banner_cache_path.is_some(),
+                        ArtworkKind::Logo => detail.logo_cache_path.is_some(),
                         _ => true,
                     };
                     if already_set || detail.locked_fields.iter().any(|f| f == field) {
