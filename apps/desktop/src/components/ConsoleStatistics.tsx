@@ -1,7 +1,9 @@
 import { Play, Trophy } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { Loading, Notice } from '../components/Feedback';
 import { useConsoleGamepad } from '../hooks/useConsoleGamepad';
 import { formatDateTimePtBr, formatPlaytime, providerDisplayName } from '../lib/format';
+import { navigationScroll } from '../lib/motion';
 import type { DashboardSummary, GamerStatisticsOverview, TopPlayedGameItem } from '../types/ipc';
 import { libraryNeighbor } from './ConsoleLibraryGrid';
 import { ControllerButton } from './ControllerButton';
@@ -80,8 +82,9 @@ export function ConsoleStatistics({
         setReplayIndex(Math.max(0, Math.min(Math.min(top.length, 5) - 1, selection + delta)));
       else if (!vertical)
         setChapter((current) => Math.max(0, Math.min(CHAPTERS.length - 1, current + delta)));
-      else content.current?.scrollBy({ top: delta * 180, behavior: 'smooth' });
-    } else if (section === 2) content.current?.scrollBy({ top: delta * 180, behavior: 'smooth' });
+      else content.current?.scrollBy({ top: delta * 180, behavior: navigationScroll() });
+    } else if (section === 2)
+      content.current?.scrollBy({ top: delta * 180, behavior: navigationScroll() });
     else setWeekIndex(Math.max(0, Math.min(weekly.length, selection + delta)));
   };
   useConsoleGamepad(
@@ -149,14 +152,14 @@ export function ConsoleStatistics({
         </span>
       </nav>
       {loading ? (
-        <p role="status">Carregando seu histórico…</p>
+        <Loading>Carregando seu histórico…</Loading>
       ) : error || !data ? (
-        <p role="alert">
+        <Notice tone="error">
           Não foi possível carregar as estatísticas.{' '}
           <button type="button" className="console-button" onClick={onRetry}>
             <ControllerButton button="A" /> Tentar novamente
           </button>
-        </p>
+        </Notice>
       ) : (
         <div ref={content} className="min-h-0 flex-1 overflow-y-auto p-3">
           {section === 0 && (

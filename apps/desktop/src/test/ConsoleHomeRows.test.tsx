@@ -11,7 +11,10 @@ vi.mock('../components/ConsoleCards', () => ({
   ),
   ConsoleHomeGameCard: () => null,
 }));
+const originalScrollTo = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollTo');
 afterEach(() => {
+  if (originalScrollTo) Object.defineProperty(HTMLElement.prototype, 'scrollTo', originalScrollTo);
+  else Reflect.deleteProperty(HTMLElement.prototype, 'scrollTo');
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });

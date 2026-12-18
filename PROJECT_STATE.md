@@ -1,5 +1,138 @@
 # PROJECT_STATE.md — Estado Vivo do Projeto
 
+## Revisão da Home e navegação · 18/12/2026
+
+Revisão de P2, P3, P4 e P6 no frontend. Build, TypeScript, Biome nos arquivos alterados e 89 testes aprovados. Conferidos em Chromium com dados simulados os layouts de 1366 × 768 e 1920 × 1080, retorno, posição intermediária do indicador e modais. Alterações posteriores ao pacote v0.1.5.
+
+## P6 · Ambientação dinâmica · 15/12/2026
+
+P6 implementado com amostras de 24 × 14 pixels e cache de 128 artes. Biome, TypeScript, build, oito testes direcionados, cargo check e formatação de nexus-desktop passaram. Chromium com IPC simulado cobriu hover, troca de seleção, sagas, persistência, movimento reduzido e fallback sem acesso aos pixels. Validação nativa no D5.
+
+## P4 · Busca global · 15/12/2026
+
+P4 implementado. Biome nos sete arquivos, TypeScript, build e cinco testes de navegação aprovados. Chromium com IPC simulado cobriu pesquisa, coleção, histórico, instalação, abertura, filtros e configurações. Controle simulado abriu teclado e ficha. Cabeçalho do Console conferido em 1280 e 1366 px. Validação nativa pendente.
+
+## P3 · Início personalizável · 15/12/2026
+
+Preferências locais versionadas por modo. Biome nos sete arquivos, TypeScript e build aprovados. Chromium com dados simulados confirmou ordem, fileira de coleção, jogos fixados, banner, recarga, cancelamento, restauração e salvamento independente no Console via controle simulado. Validação nativa no D5.
+
+## P2 · Microinterações e transições · 15/12/2026
+
+Biome nos oito arquivos, TypeScript e build aprovados. Chromium com IPC simulado confirmou a origem da transição da ficha, navegação no Console, Escape e retorno de foco na grade, além de movimento reduzido na navegação. Validação nativa prevista no D5.
+
+## P1.1 · Avisos e carregamentos · 14/12/2026
+
+Padronização ampliada no PC e Console. Em Chromium com IPC simulado, a mudança de tema gerou um aviso de sucesso e a Biblioteca se recuperou após nova tentativa. Validação nativa pendente.
+
+## P1 · Abertura e avisos · 14/12/2026
+
+P1 implementado no frontend. Biome, TypeScript e build passaram. Chromium com IPC simulado cobriu abertura, salto, movimento reduzido, aviso no Console e nova tentativa na Biblioteca. Validação nativa pendente.
+
+## Apresentação · Marca e instalador · 14/12/2026
+
+Frontend, Biome e cargo check offline aprovados. Fluxos de instalação, atualização, erro e remoção simulados. Gerar o instalador nativo com NOEL_PAYLOAD_EXE apontando para o novo launcher antes de distribuir. A versão instalada e os instaladores antigos permanecem inalterados.
+
+## C4 · Revisão visual · 14/12/2026
+
+C4 revisado em Chromium com IPC simulado. Fluxo da saga, menus Gerenciar e Coleções, WebM, teclado virtual e controle simulado. Conferir matriz em docs/design-2026-12/NOEL-C4.md.
+
+## C3 · Temas personalizados · 14/12/2026
+
+Catálogo personalizado em nexus.customThemes.v1 no armazenamento local da WebView. A preferência theme_palette mantém o ID selecionado. Dados sem paleta correspondente usam o padrão. Validação em Chromium com IPC simulado. Falta conferir a experiência nativa em TV e controle físico.
+
+## C3 · Temas e personalização · 14/12/2026
+
+C3 no frontend. Verificação em Chromium com dados simulados nos modos PC e Console em 1280×720 e 1600×900. Tema, fundo da saga e símbolos de controle preservados ao recarregar. Validação nativa ainda pendente.
+
+## C2 · Tipografia e leitura · 14/12/2026
+
+C2 aplicado no frontend. Base Segoe UI Variable com fallback Segoe UI. Revisão em Chromium com dados simulados em 1280×720, 1536×864 e 1920×1080. Escala nativa do Windows e TV física pendentes.
+
+## C1 · Cor funcional · 14/12/2026
+
+C1 aplicado no frontend. Amostras com CSS compilado no Chromium em dez paletas, duas variantes e cinco estados. Contraste mínimo de 5,57:1. Teste de regressão em ThemeContrast.test.js. Ainda falta revisão em TV física.
+
+## D4 · Console e telas utilitárias · 14/12/2026
+
+D4 implementado. 76 testes passaram, TypeScript e Vite concluídos. Fluxo de fundo e retorno à seleção validado com dados simulados no Chromium em 1600×900 com gamepad simulado e 1280×720 com teclado e movimento reduzido. Falta conferir na TV com controle físico.
+
+## D3.3 · Ficha, coleções, conquistas e Replay · 14/12/2026
+
+Ficha com navegação entre seções, edição identificada, galeria 16:9 com foco restaurado e filtros de DLC por loja, nome e instalação. Hall da Fama com capas completas em Estatísticas e Perfil Gamer. Revisados capítulos do Replay e diálogo de conquistas.
+TypeScript, Vite, Biome e 75 testes offline aprovados. O teste de navegação emitiu aviso sobre o elemento HTML search. Chromium com dados simulados confirmou o filtro da coleção, galeria, DLCs, seções, Hall da Fama, Replay e conquistas. Falta verificar o aplicativo nativo e o controle físico.
+
+## D3.2 · Complementos por plataforma e capas · 14/12/2026
+
+Na Biblioteca, os servidores de teste, trilhas sonoras e ferramentas com um jogo principal identificável na mesma loja ficam em Plataformas e instalações → Ferramentas e complementos. O botão principal ignora as instalações auxiliares. O agrupamento é calculado sem excluir cadastros. As capas da linha do tempo, do Início e da grade usam a imagem completa sobre um fundo desfocado.
+Verificação em cópia da biblioteca com Hades e Galactic Civilizations III na Epic, Rainbow Six Siege e Fallout 76 na Steam. A identificação usa sufixos conhecidos e título normalizado. Sem correspondência inequívoca na mesma loja, o cadastro continua acessível separadamente.
+
+## D3.2 · Linha do tempo das franquias · 14/12/2026
+
+Linha por lançamento com datas desconhecidas ao final e categorias com texto e cor. Emuladores pode ser combinado com a categoria. O PC permite ordenar por nome e tempo jogado e recupera a seleção ao voltar da ficha.
+O catálogo fornece ano e subséries, mas nem sempre informa o tipo de edição. A interface usa as divisões existentes, o ano e indícios no título. Série principal é a classificação padrão. Discos avulsos dependem de marcação explícita e sistema conhecido. Nenhum registro foi alterado. Validar no WebView2 e com controle físico.
+
+## D3.1 · Franquias e capas · 14/12/2026
+
+Cartões horizontais com capas em leque e fundo personalizável por franquia no PC e no modo Console. Ajustado o preenchimento das capas e o hover no Início e na grade da Biblioteca.
+Frontend validado com TypeScript, Vite, Biome e 69 testes. Chromium com dados simulados confirmou a escolha de fundo. Falta validar no WebView2 instalado.
+
+## D2 · Início, Biblioteca e cadastro manual · 14/12/2026
+
+Implementado no código, sem atualização da versão instalada. A fileira Continuar jogando precede as franquias. Grade com densidades P/M/G, lista, painel dividido, atalhos e diálogo de filtros. Cadastro manual com Jogo e Aplicativo, mudança de categoria e seleção da aba correspondente. D3.1 é o próximo lote previsto. Preservar o seletor de wallpaper e as tags de plataforma e controle.
+
+- TypeScript, Vite e 67 testes do frontend em 20 arquivos aprovados. Biome verificou 101 arquivos sem erros nem avisos. A reorganização dos seletores resolveu os seis avisos do D1.
+- Chromium com dados de demonstração em 1280 × 720 e 1600 × 900. Confirmados fileira completa a 720p, troca de densidade, retorno da ficha na posição de origem, lista, painel dividido, favoritos, filtro de plataforma, busca sem resultado e retorno de foco com Esc. Cadastro validado no navegador com IPC simulado.
+- Rust com 122 testes aprovados e 13 ignorados. O teste de integração em SQLite temporário confirmou cadastro de aplicativo e troca de categoria nos dois sentidos sem mudar o ID. Nenhum jogo ou aplicativo foi executado. Permanecem a validação nativa no WebView2, diferenças de rustfmt fora das alterações do D2 e o aviso de manifestos do instalador.
+
+## D1 · Navegação desktop · 14/12/2026
+
+Implementação no frontend, sem instalação. Barra superior com quatro destinos principais, dez links em Mais, ações rápidas e faixa condicional para fixados e atividade. O Esc limpa a busca e devolve o foco à origem ou à navegação disponível. Sem mudanças no seletor de wallpaper.
+
+- TypeScript, build Vite e 55 testes em 18 arquivos aprovados. Biome sem erros e com seis avisos anteriores de especificidade. Executáveis locais usados porque o pnpm não conseguiu resolver a versão 10.24.0 pelo registro.
+- Chromium com dados de demonstração, larguras de 480, 640, 800, 1000, 1280 e 1600 px. Barra e menu sem cortes horizontais. Tab percorreu os dez links, Esc fechou o menu e Ctrl+K abriu a Biblioteca. Contrastes calculados nos dez temas para texto secundário sobre superfície elevada (mínimo 7,36:1) e borda da busca sobre a superfície (4,07:1).
+- Rust com 122 testes aprovados e 13 ignorados. Pendências anteriores de rustfmt, Clippy estrito nos scripts de build do desktop e instalador e cargo-audit ausente. Falta conferir o aplicativo nativo no WebView2. D2 a D4 e lote 5 pendentes.
+
+## Auditoria de design · 14/12/2026
+
+[Diagnóstico, imagens e plano](docs/design-2026-12/NOEL-Auditoria.md) disponíveis. Início e Biblioteca inspecionados em Chromium com dados de demonstração e artes locais. Cinco propostas visuais para avaliação. D1 implementado posteriormente. D2 a D4 pendentes. Lote 5 em espera para validação conjunta de design, estabilidade e desempenho.
+
+## Estabilização · lote 4 · 14/12/2026
+
+Implementados 4A, 4B e 4C. Home e biblioteca recuperam a rolagem por entrada de navegação. Coleções da Home aplicam o filtro selecionado. A interface agrupa atualizações, controla vídeos por visibilidade e suspende a leitura contínua do controle sem dispositivo conectado ou com a página oculta. Sessões preservam frações entre leituras e rejeitam alterações tardias após encerramento ou recuperação.
+
+- 122 testes automáticos Rust passaram e 13 ficaram ignorados. Clippy estrito aprovado nos quatro crates do núcleo. TypeScript, 50 testes em 17 arquivos e build Vite aprovados. Biome sem erros, com seis avisos de especificidade CSS anteriores.
+- Permanecem diferenças anteriores do rustfmt no shell desktop, instalador e Hydra, aviso de manifestos no instalador e cargo-audit indisponível.
+- Cópia temporária com 1.876 jogos e 28 sessões íntegra. Não havia coleções pessoais nessa cópia. O teste de navegação usou uma coleção sintética. Nenhum jogo foi aberto e nenhuma versão instalada.
+- Lote 5 pendente. Medir a janela real, latência, uso de recursos e comportamento em partida, incluindo minimizar, suspender e retornar.
+
+## Estabilização · lote 3 · 14/12/2026
+
+Implementados abertura orientada aos dados locais, manutenção adiada, cache paginado, monitoramento por PID durante a partida e pausa cooperativa do trabalho automático. A primeira limpeza bem-sucedida de ícones antigos grava a preferência interna `icon_cleanup_v1`.
+
+- Workspace Rust com 121 testes automáticos aprovados. Após os ajustes finais, 56 testes de núcleo e integração passaram novamente. Validações adicionais do catálogo Epic, lotes Steam e abertura em cópia local aprovadas.
+- 44 testes de interface aprovados em 16 arquivos com um trabalhador compartilhado. Corrigido o isolamento do DOM e da simulação de rolagem entre testes. TypeScript, build Vite e Clippy estrito dos quatro crates do núcleo aprovados.
+- Continuam seis avisos CSS, diferenças preexistentes de rustfmt no desktop, instalador e Hydra, aviso de manifestos do linker do instalador e ausência do cargo-audit.
+- Medianas até o painel local de 658 e 688 ms em debug. Detalhes em PERFORMANCE.md. Não houve instalação, autenticação ou abertura de jogos. Falta validar janela e consumo em partida real. Próximo lote previsto para fluidez da interface e precisão das sessões.
+
+## Estabilização · lote 2 · 14/12/2026
+
+Implementado sobre os arquivos do lote 1. A migração 0013 adiciona índice de softwares, assinaturas de importação e prazos de consulta Steam. O núcleo grava até 32 itens por transação e reprocessa individualmente em caso de falha. A atualização local de conquistas e a verificação de Recomps acontecem uma vez no fluxo de abertura.
+
+- Passaram 118 testes automáticos Rust do workspace e duas validações locais executadas separadamente. Dez testes opcionais ficaram fora desta rodada. Clippy estrito aprovado nos quatro crates do núcleo. O instalador mantém o aviso de manifestos do linker. Persistem diferenças de formatação fora dos arquivos do lote e cargo-audit está indisponível.
+- Catálogo local Epic v2 com 552 registros lidos e 488 jogos-base. O erro histórico não se repetiu. Cache truncado e BOM UTF-8 cobertos por teste.
+- Cópia temporária preservou 1.876 jogos, 2.171 vínculos, 55 instalações, 42.663 conquistas e 28 sessões. Integridade e chaves estrangeiras aprovadas. Benchmark e limites em PERFORMANCE.md.
+- Nenhuma autenticação ou instalação realizada. A próxima validação deve medir abertura e trabalho em segundo plano na aplicação em execução. Lote 3 pendente.
+
+## Estabilização · lote 1 · 13/12/2026
+
+Implementado sobre a versão 0.1.4. A migração 0012 arquiva vínculos sem apagar o cadastro. O núcleo reserva a escrita antes de consultar dados em transações de gravação, limita novas tentativas a importações idempotentes e preserva o controle de cancelamento da operação mais recente. A tela de Integrações diferencia execução parcial e cancelada. A fusão automática no início foi desativada. Um catálogo local vazio de Hydra ou GameWave mantém a última lista conhecida.
+
+- Testes Rust do workspace em modo offline com WinLibs no PATH e diretório de compilação sem espaços. 114 aprovados e 10 ignorados, incluindo validações de máquina. Desktop e instalador compilaram em perfil de teste. O linker GNU avisou sobre múltiplos manifestos no instalador. Nenhuma distribuição foi instalada.
+- TypeScript, Vite e 41 testes Vitest aprovados com um worker e isolamento. Biome com seis avisos globais. Clippy estrito aprovado nos quatro crates Rust. Rustfmt aprovado em nexus-core e nexus-database, com divergências preexistentes em outros módulos. cargo-audit indisponível.
+- Testes de regressão cobrem escritores WAL independentes, restauração de favoritos e sessões, falha SQLite injetada durante descoberta, substituição da operação ativa, cancelamento durante requisição e resultados parciais.
+- Migração testada em cópia temporária. Permaneceram 1.876 jogos, 2.171 vínculos, 54 instalações, 42.663 conquistas e 28 sessões. Verificações de integridade e chaves estrangeiras aprovadas. O banco em uso não foi alterado.
+- Pendências de validação em execução real incluem sincronização autenticada e medição de conflitos sob carga. O lote 2 não foi iniciado.
+
 ## Big Picture (9/9 etapas) + Modo PC (9/9 etapas) + Otimização · 09/12/2026
 
 - **Big Picture concluído (Etapas 1–9):** Galeria Cinema 16:9 + Filmstrip centralizado + Lightbox tela cheia (`92vw × 88vh`), configurações do jogo com carrosséis de plataformas/consoles (GameCube/Wii separados, PS5, Switch 2, Xbox One / Series X|S) e status com ícones, Etapa 7 (Wishlist sincronizada com Steam `IWishlistService` + Steam Store BRL + IsThereAnyDeal API v2 + capas SteamGridDB editáveis + itens manuais) e Etapa 9 (Configurações com credenciais unificadas no cofre do Windows e preview ao vivo de temas).

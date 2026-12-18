@@ -9,7 +9,8 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
+import { usePageScroll } from '../hooks/usePageScroll';
 
 import { nexusApi } from '../lib/ipc';
 import type { CollectionView, GameCardSummary } from '../types/ipc';
@@ -38,7 +39,7 @@ export function SteamSplitView({
   onOpenNewCollection,
 }: SteamSplitViewProps) {
   const queryClient = useQueryClient();
-  const listContainerRef = useRef<HTMLDivElement | null>(null);
+  const listContainerRef = usePageScroll<HTMLDivElement>('split-list');
   const [collectionsExpanded, setCollectionsExpanded] = useState(true);
 
   const activeGame =
@@ -58,6 +59,7 @@ export function SteamSplitView({
         onSelectCollection(null);
       }
       void queryClient.invalidateQueries({ queryKey: ['collections'] });
+      void queryClient.invalidateQueries({ queryKey: ['home-personal-collections'] });
       void queryClient.invalidateQueries({ queryKey: ['games'] });
     },
   });

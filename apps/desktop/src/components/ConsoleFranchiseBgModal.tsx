@@ -1,16 +1,19 @@
 import { Check, ImageIcon, ImagePlus, Loader2, RotateCcw, Search, Sparkles } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { Notice } from '../components/Feedback';
 import {
   type FranchiseBackgroundChoice,
   saveFranchiseBackground,
 } from '../lib/franchiseBackground';
 import { nexusApi } from '../lib/ipc';
 import type { FranchiseShelf, SteamGridDbAsset } from '../types/ipc';
+import { ArtworkMedia } from './ArtworkMedia';
 import { ConsoleModalControls } from './ConsoleModalControls';
 import { ControllerButton } from './ControllerButton';
 import { GameArtwork } from './GameArtwork';
 
 interface ConsoleFranchiseBgModalProps {
+  desktop?: boolean;
   shelf: FranchiseShelf;
   currentChoice?: FranchiseBackgroundChoice;
   onSelect: (choice: FranchiseBackgroundChoice | null) => void;
@@ -18,16 +21,26 @@ interface ConsoleFranchiseBgModalProps {
 }
 
 export function ConsoleFranchiseBgModal({
+  desktop = false,
   shelf,
   currentChoice,
   onSelect,
   onClose,
 }: ConsoleFranchiseBgModalProps) {
   const [searchQuery, setSearchQuery] = useState(shelf.name);
+  const [saveError, setSaveError] = useState(false);
+  useEffect(() => {
+    const origin = document.activeElement;
+    return () => {
+      if (origin instanceof HTMLElement && origin.isConnected)
+        origin.focus({ preventScroll: true });
+    };
+  }, []);
   const [localUploading, setLocalUploading] = useState(false);
   const [sgdbLoading, setSgdbLoading] = useState(false);
   const [sgdbError, setSgdbError] = useState<string | null>(null);
   const [sgdbAssets, setSgdbAssets] = useState<SteamGridDbAsset[]>([]);
+  const [animated, setAnimated] = useState(false);
   const [searchedOnce, setSearchedOnce] = useState(false);
 
   const gamesWithArt = shelf.games.filter((g) => g.banner_cache_path || g.cover_cache_path);
@@ -60,7 +73,11 @@ export function ConsoleFranchiseBgModal({
         setSgdbError('Nenhum resultado encontrado no SteamGridDB para esse termo.');
         return;
       }
-      const heroes = await nexusApi.listSteamGridDbAssets(matches[0].id, 'banner', 'all');
+      const heroes = await nexusApi.listSteamGridDbAssets(
+        matches[0].id,
+        'banner',
+        animated ? 'animated' : 'all',
+      );
       setSgdbAssets(heroes.slice(0, 12));
       if (!heroes.length) {
         setSgdbError('Nenhum banner (Hero) disponível no SteamGridDB para esse título.');
@@ -81,10 +98,14 @@ export function ConsoleFranchiseBgModal({
   }, [shelf.name]);
 
   const applyChoice = (choice: FranchiseBackgroundChoice | null) => {
+    if (!saveFranchiseBackground(shelf.id, choice)) {
+      setSaveError(true);
+      return;
+    }
     if (choice === null) {
       void nexusApi.clearShelfLocalArtwork(shelf.id).catch(() => {});
     }
-    saveFranchiseBackground(shelf.id, choice);
+
     onSelect(choice);
     onClose();
   };
@@ -120,7 +141,7 @@ export function ConsoleFranchiseBgModal({
                 className="console-button console-primary text-xs"
               >
                 {localUploading ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <Loader2 className="h-3.5 w-3.5 motion-safe:animate-spin" />
                 ) : (
                   <ImagePlus className="h-3.5 w-3.5" />
                 )}
@@ -137,12 +158,17 @@ export function ConsoleFranchiseBgModal({
                 </button>
               )}
               <button type="button" onClick={onClose} className="console-button text-xs">
-                <ControllerButton button="B" /> Voltar
+                {!desktop && <ControllerButton button="B" />} Voltar
               </button>
             </div>
           </div>
 
           <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-6 py-5">
+            {saveError && (
+              <Notice tone="error">
+                Não foi possível salvar o fundo. Verifique o armazenamento local e tente novamente.
+              </Notice>
+            )}
             {/* Section 1: Games in this franchise */}
             <div>
               <p className="mb-3 text-xs font-semibold uppercase tracking-wider text-ink-secondary">
@@ -172,6 +198,7 @@ export function ConsoleFranchiseBgModal({
                       >
                         <div className="relative aspect-[16/7] w-full overflow-hidden bg-elevated">
                           <GameArtwork
+                            forceAnimate
                             gameId={game.id}
                             title={game.canonical_title}
                             providerId={game.primary_provider_id}
@@ -181,7 +208,7 @@ export function ConsoleFranchiseBgModal({
                             fit="cover"
                           />
                           {selected && (
-                            <span className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-full bg-accent px-2 py-0.5 text-[10px] font-bold text-canvas">
+                            <span className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-full bg-accent px-2 py-0.5 text-[10px] font-bold text-on-accent">
                               <Check className="h-3 w-3" /> Ativo
                             </span>
                           )}
@@ -208,6 +235,20 @@ export function ConsoleFranchiseBgModal({
                 Buscar fundo (Hero) no SteamGridDB
               </p>
               <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  className="saga-filter"
+                  aria-pressed={animated}
+                  disabled={sgdbLoading}
+                  onClick={() => {
+                    setAnimated(!animated);
+                    setSgdbAssets([]);
+                    setSearchedOnce(false);
+                    setSgdbError(null);
+                  }}
+                >
+                  Só animados
+                </button>
                 <div className="relative flex min-w-[220px] flex-1 items-center">
                   <Search className="pointer-events-none absolute left-3 h-4 w-4 text-ink-secondary" />
                   <input
@@ -226,7 +267,7 @@ export function ConsoleFranchiseBgModal({
                   className="console-button console-primary text-xs"
                 >
                   {sgdbLoading ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <Loader2 className="h-3.5 w-3.5 motion-safe:animate-spin" />
                   ) : (
                     <Sparkles className="h-3.5 w-3.5" />
                   )}
@@ -235,9 +276,9 @@ export function ConsoleFranchiseBgModal({
               </div>
 
               {sgdbError && (
-                <p className="mt-3 rounded-xl border border-[#F05D6C]/40 bg-[#F05D6C]/10 px-3 py-2 text-xs text-[#F7A3AC]">
+                <Notice className="my-2" tone="error">
                   {sgdbError}
-                </p>
+                </Notice>
               )}
 
               {sgdbAssets.length > 0 && (
@@ -257,15 +298,15 @@ export function ConsoleFranchiseBgModal({
                         }`}
                       >
                         <div className="relative aspect-[16/6] w-full overflow-hidden bg-elevated">
-                          <img
-                            src={asset.thumb}
+                          <ArtworkMedia
+                            src={asset.url}
+                            thumb={asset.thumb}
+                            mime={asset.mime}
                             alt={`Banner ${asset.width}×${asset.height}`}
-                            loading="lazy"
-                            decoding="async"
                             className="h-full w-full object-cover"
                           />
                           {selected && (
-                            <span className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-full bg-accent px-2 py-0.5 text-[10px] font-bold text-canvas">
+                            <span className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-full bg-accent px-2 py-0.5 text-[10px] font-bold text-on-accent">
                               <Check className="h-3 w-3" /> Ativo
                             </span>
                           )}

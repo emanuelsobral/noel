@@ -43,6 +43,24 @@ Paleta escura padrão baseada em grafite profundo com subtom azul-ardósia frio 
 
 ## 3. Tipografia
 
+### C2 · Referência implementada em 14/12/2026
+
+A interface usa Segoe UI Variable Display para destaques e Segoe UI Variable Text para leitura, com Segoe UI e system-ui como alternativas locais. A escala de index.css é definida por função. Valores abaixo em px equivalentes com raiz de 16 px.
+
+| Função | PC | Console |
+|---|---:|---:|
+| type-hero | 24–40 | 32–52, limitado pela altura disponível na Home |
+| type-section | 22 | 22–28 |
+| type-action | 16 | 18–20 |
+| type-body | 16 | 18–20 |
+| type-meta | 13 | 16–18 |
+| type-data | 14 | 16–18 |
+
+Títulos de capas podem ocupar duas linhas. Na grade virtualizada, reservar a altura do texto no cálculo da linha. Manter os números tabulares para tempo, datas e armazenamento.
+
+### Referência inicial para comparação, anterior ao C2
+
+
 Duas famílias complementares com papéis claros (carregadas localmente sem depender de CDN em runtime offline):
 
 1. **Display / Títulos:** `Plus Jakarta Sans` (pesos `600`, `700`; tracking levemente fechado `-0.02em` em cabeçalhos de destaque). Transmite precisão moderna sem parecer genérica nem excessivamente geométrica.

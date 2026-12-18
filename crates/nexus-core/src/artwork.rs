@@ -292,6 +292,7 @@ impl ArtworkService {
             .fetch_all(self.db.pool()).await.map_err(nexus_database::DatabaseError::from)?;
         let recent: std::collections::HashSet<_> = attempts.into_iter().collect();
         for card in games {
+            crate::background::checkpoint().await;
             if card.logo_cache_path.is_some() || recent.contains(&card.id.to_string()) {
                 continue;
             }
@@ -484,10 +485,12 @@ impl ArtworkService {
     /// and clears `games.icon_cache_path` in SQLite.
     pub async fn purge_cached_icons(&self) -> Result<usize, CoreError> {
         let mut removed = 0usize;
-        if let Ok(entries) = std::fs::read_dir(&self.paths.icons_dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.is_file() && std::fs::remove_file(&path).is_ok() {
+        if self.paths.icons_dir.try_exists()? {
+            for entry in std::fs::read_dir(&self.paths.icons_dir)? {
+                crate::background::checkpoint().await;
+                let entry = entry?;
+                if entry.file_type()?.is_file() {
+                    std::fs::remove_file(entry.path())?;
                     removed += 1;
                 }
             }
@@ -798,7 +801,7 @@ impl ArtworkService {
         let mut updated = 0usize;
 
         for card in cards.into_iter().take(25) {
-            if cancel.is_cancelled() {
+            if !crate::background::proceed(cancel).await {
                 break;
             }
             let Ok(detail) = self.db.get_game_detail(card.id).await else {
@@ -973,16 +976,19 @@ impl ArtworkService {
             return 0;
         }
 
-        let semaphore = Arc::new(tokio::sync::Semaphore::new(6));
+        let semaphore = Arc::new(tokio::sync::Semaphore::new(crate::background::concurrency(
+            6,
+        )));
         let mut handles = Vec::with_capacity(missing_ids.len());
 
         for game_id in missing_ids {
             let sem = Arc::clone(&semaphore);
             let svc = self.clone();
-            handles.push(tokio::spawn(async move {
+            handles.push(tokio::spawn(crate::background::inherit(async move {
                 let Ok(_permit) = sem.acquire().await else {
                     return false;
                 };
+                crate::background::checkpoint().await;
                 let Ok(detail) = svc.db.get_game_detail(game_id).await else {
                     return false;
                 };
@@ -1038,7 +1044,7 @@ impl ArtworkService {
                     .set_game_artwork(game_id, ArtworkKind::Cover, Some(&dest_str), false)
                     .await
                     .is_ok()
-            }));
+            })));
         }
 
         let mut updated = 0usize;
@@ -1082,16 +1088,19 @@ impl ArtworkService {
             return 0;
         }
 
-        let semaphore = Arc::new(tokio::sync::Semaphore::new(6));
+        let semaphore = Arc::new(tokio::sync::Semaphore::new(crate::background::concurrency(
+            6,
+        )));
         let mut handles = Vec::with_capacity(missing_ids.len());
 
         for game_id in missing_ids {
             let sem = Arc::clone(&semaphore);
             let svc = self.clone();
-            handles.push(tokio::spawn(async move {
+            handles.push(tokio::spawn(crate::background::inherit(async move {
                 let Ok(_permit) = sem.acquire().await else {
                     return false;
                 };
+                crate::background::checkpoint().await;
                 let Ok(detail) = svc.db.get_game_detail(game_id).await else {
                     return false;
                 };
@@ -1162,7 +1171,7 @@ impl ArtworkService {
                     }
                 }
                 any_saved
-            }));
+            })));
         }
 
         let mut updated = 0usize;
@@ -1206,16 +1215,19 @@ impl ArtworkService {
             return 0;
         }
 
-        let semaphore = Arc::new(tokio::sync::Semaphore::new(6));
+        let semaphore = Arc::new(tokio::sync::Semaphore::new(crate::background::concurrency(
+            6,
+        )));
         let mut handles = Vec::with_capacity(missing_ids.len());
 
         for game_id in missing_ids {
             let sem = Arc::clone(&semaphore);
             let svc = self.clone();
-            handles.push(tokio::spawn(async move {
+            handles.push(tokio::spawn(crate::background::inherit(async move {
                 let Ok(_permit) = sem.acquire().await else {
                     return false;
                 };
+                crate::background::checkpoint().await;
                 let Ok(detail) = svc.db.get_game_detail(game_id).await else {
                     return false;
                 };
@@ -1288,7 +1300,7 @@ impl ArtworkService {
                     }
                 }
                 any_saved
-            }));
+            })));
         }
 
         let mut updated = 0usize;
@@ -1332,16 +1344,19 @@ impl ArtworkService {
             return 0;
         }
 
-        let semaphore = Arc::new(tokio::sync::Semaphore::new(6));
+        let semaphore = Arc::new(tokio::sync::Semaphore::new(crate::background::concurrency(
+            6,
+        )));
         let mut handles = Vec::with_capacity(missing_ids.len());
 
         for game_id in missing_ids {
             let sem = Arc::clone(&semaphore);
             let svc = self.clone();
-            handles.push(tokio::spawn(async move {
+            handles.push(tokio::spawn(crate::background::inherit(async move {
                 let Ok(_permit) = sem.acquire().await else {
                     return false;
                 };
+                crate::background::checkpoint().await;
                 let Ok(detail) = svc.db.get_game_detail(game_id).await else {
                     return false;
                 };
@@ -1410,7 +1425,7 @@ impl ArtworkService {
                     }
                 }
                 any_saved
-            }));
+            })));
         }
 
         let mut updated = 0usize;

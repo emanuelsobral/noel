@@ -184,8 +184,8 @@ export const nexusApi = {
       installationId: installationId ?? null,
     }),
 
-  requestInstallGame: (gameId: string, providerId: string): Promise<string> =>
-    invoke<string>('request_install_game', { gameId, providerId }),
+  requestInstallGame: (gameId: string, providerId: string, extraId?: string): Promise<string> =>
+    invoke<string>('request_install_game', { gameId, providerId, extraId }),
 
   requestUninstallGame: (gameId: string, providerId: string): Promise<string> =>
     invoke<string>('request_uninstall_game', { gameId, providerId }),

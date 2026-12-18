@@ -5,22 +5,20 @@ import {
   CheckCircle2,
   ChevronRight,
   CircleDashed,
-  Cloud,
   Download,
-  Gamepad2,
   Heart,
   Lock,
   Pause,
   Play,
   RotateCcw,
   Settings,
-  Swords,
   Trophy,
-  User,
-  Users,
   XCircle,
 } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { AmbientWash } from '../components/Ambient';
+import { Loading, Notice } from '../components/Feedback';
+import { dismissPanel, usePageMotion } from '../components/usePageMotion';
 import { useConsoleFocus } from '../hooks/useConsoleFocus';
 import { useConsoleGamepad } from '../hooks/useConsoleGamepad';
 import { consoleAchievementProvider, consoleAchievements } from '../lib/consoleAchievements';
@@ -40,8 +38,8 @@ import { ControllerButton } from './ControllerButton';
 import { DescriptionEditor, DescriptionSourceLabel } from './DescriptionEditor';
 import { GameArtwork } from './GameArtwork';
 import { GameDlcSection } from './GameDlcSection';
+import { GameInfoBadges } from './GameInfoBadges';
 import { GalleryOptions, GameMediaGallery } from './GameMediaGallery';
-import { ProviderIcon } from './ProviderIcon';
 import { RemoveRecompModal } from './RemoveRecompModal';
 import { RetroSystemArt } from './RetroSystemShelf';
 
@@ -68,7 +66,7 @@ export function ConsoleGameDetailOverlay({
 }: {
   gameId: string;
   onClose: () => void;
-  onNotify: (message: string) => void;
+  onNotify?: (message: string) => void;
   initialTab?: number;
   achievementStore?: string;
 }) {
@@ -83,7 +81,10 @@ export function ConsoleGameDetailOverlay({
   const [filter, setFilter] = useState(0);
   const focusAchievementList = useRef(initialTab === 1);
   const [provider, setProvider] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState('');
+  const [feedback, setFeedback] = useState<{
+    message: string;
+    tone: 'success' | 'error' | 'warning';
+  } | null>(null);
   const [selectedAchievement, setSelectedAchievement] = useState<string | null>(null);
   const detail = useQuery({
     queryKey: ['game-detail', gameId],
@@ -112,6 +113,7 @@ export function ConsoleGameDetailOverlay({
   const tab = requestedTab === 1 && achievements.isSuccess && !hasAchievements ? 0 : requestedTab;
   const sections = hasAchievements ? [0, 1, 2, 3] : [0, 2, 3];
   const previousSection = useRef(0);
+  usePageMotion(tab, scrollArea);
   const openSection = (index: number) => {
     focusAchievementList.current = index === 1;
     if (index === 3 && tab !== 3) previousSection.current = tab;
@@ -166,9 +168,9 @@ export function ConsoleGameDetailOverlay({
     (item) => filter === 0 || (filter === 1 ? item.is_unlocked : !item.is_unlocked),
   );
   const selected = visible.find((item) => item.id === selectedAchievement) ?? visible[0];
-  const report = (message: string) => {
-    setFeedback(message);
-    onNotify(message);
+  const report = (message: string, tone: 'success' | 'error' | 'warning' = 'success') => {
+    if (onNotify) onNotify(message);
+    else setFeedback({ message, tone });
   };
   const refresh = () => {
     for (const key of [['game-detail', gameId], ['games'], ['dashboard'], ['gamer-statistics']])
@@ -200,13 +202,13 @@ export function ConsoleGameDetailOverlay({
       report(message);
       refresh();
     },
-    onError: (error) => report(String(error)),
+    onError: (error) => report(String(error), 'error'),
   });
   const updateStatus = useMutation({
     mutationFn: (status: BacklogStatus) =>
       nexusApi.updateGameUserData(gameId, { backlog_status: status }),
     onSuccess: refresh,
-    onError: (error) => report(String(error)),
+    onError: (error) => report(String(error), 'error'),
   });
   const sync = useMutation({
     mutationFn: () => nexusApi.syncSteamGameAchievements(gameId),
@@ -214,11 +216,12 @@ export function ConsoleGameDetailOverlay({
       report(
         result.warning ??
           `${result.achievements_upserted} conquistas atualizadas. Tradução conforme disponibilidade na Steam.`,
+        result.warning ? 'warning' : 'success',
       );
       void queryClient.invalidateQueries({ queryKey: ['game-achievements', gameId] });
       void queryClient.invalidateQueries({ queryKey: ['achievements-overview'] });
     },
-    onError: (error) => report(String(error)),
+    onError: (error) => report(String(error), 'error'),
   });
   const removal = useMutation({
     mutationFn: (deleteHistory: boolean) =>
@@ -237,7 +240,7 @@ export function ConsoleGameDetailOverlay({
     },
     onError: (error) => {
       setModal(null);
-      report(String(error));
+      report(String(error), 'error');
     },
   });
   const focus = useConsoleFocus(
@@ -291,7 +294,8 @@ export function ConsoleGameDetailOverlay({
       onUp: () => moveVertically('up'),
       onDown: () => moveVertically('down'),
       onConfirm: focus.confirm,
-      onBack: () => (tab === 3 ? openSection(previousSection.current) : onClose()),
+      onBack: () =>
+        tab === 3 ? openSection(previousSection.current) : dismissPanel(root.current, onClose),
       onActionY: () => {
         if (game) openSection(tab === 3 ? previousSection.current : 3);
       },
@@ -323,7 +327,9 @@ export function ConsoleGameDetailOverlay({
           type="button"
           data-console-action
           className="console-button"
-          onClick={() => (tab === 3 ? openSection(previousSection.current) : onClose())}
+          onClick={() =>
+            tab === 3 ? openSection(previousSection.current) : dismissPanel(root.current, onClose)
+          }
         >
           <ArrowLeft className="h-4 w-4" /> Voltar <ControllerButton button="B" />
         </button>
@@ -364,16 +370,14 @@ export function ConsoleGameDetailOverlay({
       </header>
       <div ref={scrollArea} className="min-h-0 flex-1 overflow-y-auto">
         {detail.isError ? (
-          <p role="alert" className="p-10">
+          <Notice tone="error" className="mx-10 my-3">
             Não foi possível carregar o jogo.{' '}
             <button type="button" data-console-action onClick={() => void detail.refetch()}>
               Tentar novamente
             </button>
-          </p>
+          </Notice>
         ) : !game ? (
-          <p role="status" className="p-10">
-            Carregando jogo…
-          </p>
+          <Loading>Carregando jogo…</Loading>
         ) : (
           <>
             {tab !== 3 && (
@@ -390,9 +394,10 @@ export function ConsoleGameDetailOverlay({
                       fit="cover"
                     />
                   )}
+                  <AmbientWash source={game.id} />
                 </div>
                 <div className="detail-identity">
-                  <p className="text-sm text-ink-secondary">
+                  <p className="type-meta text-ink-secondary">
                     {[providerDisplayName(currentProvider), game.developer, game.release_date]
                       .filter(Boolean)
                       .join(' · ')}
@@ -438,7 +443,7 @@ export function ConsoleGameDetailOverlay({
                         Instalar no {providerDisplayName(currentProvider)}
                       </button>
                     ) : (
-                      <p className="text-sm text-ink-secondary">
+                      <p className="type-meta text-ink-secondary">
                         Instalação pelo launcher original.
                       </p>
                     )}
@@ -450,111 +455,27 @@ export function ConsoleGameDetailOverlay({
                       className="console-button detail-favorite"
                       onClick={() => action.mutate('favorite')}
                     >
-                      <Heart className={`h-5 w-5 ${game.is_favorite ? 'fill-current' : ''}`} />
+                      <Heart
+                        data-favorite={game.is_favorite}
+                        className={`h-5 w-5 ${game.is_favorite ? 'fill-current' : ''}`}
+                      />
                       {game.is_favorite ? 'Favorito' : 'Favoritar'} <ControllerButton button="X" />
                     </button>
                   </div>
-                  {(() => {
-                    let ctrl = game.game_kind === 'emulated';
-                    let cloudSaves = false;
-                    const feats = new Set<string>();
-                    for (const pg of game.provider_games) {
-                      if (!pg.source_metadata_json) continue;
-                      try {
-                        const parsed = JSON.parse(pg.source_metadata_json) as {
-                          epic_cloud_saves?: boolean;
-                          controller_support?: boolean | string | null;
-                          features?: string[];
-                        };
-                        if (pg.provider_id === 'epic' && parsed.epic_cloud_saves) {
-                          cloudSaves = true;
-                        }
-                        if (
-                          parsed.controller_support === true ||
-                          (typeof parsed.controller_support === 'string' &&
-                            parsed.controller_support.trim().length > 0 &&
-                            parsed.controller_support.toLowerCase() !== 'none')
-                        ) {
-                          ctrl = true;
-                        }
-                        if (Array.isArray(parsed.features)) {
-                          for (const rawFeat of parsed.features) {
-                            const lower = rawFeat.trim().toLowerCase();
-                            if (lower.includes('controller')) ctrl = true;
-                            else if (lower === 'single player' || lower === 'single-player') {
-                              feats.add('Single Player');
-                            } else if (lower === 'co-op' || lower === 'coop') {
-                              feats.add('Co-op');
-                            } else if (lower === 'multiplayer' || lower === 'multi-player') {
-                              feats.add('Multiplayer');
-                            } else if (lower === 'competitive') {
-                              feats.add('Competitivo');
-                            }
-                          }
-                        }
-                      } catch {
-                        // ignore malformed metadata
-                      }
-                    }
-                    const pills = Array.from(feats);
-                    const pillClass =
-                      'inline-flex items-center gap-1.5 rounded-full border border-white/12 bg-black/35 px-3 py-1 text-xs font-medium tracking-wide text-white/90 backdrop-blur-md';
-                    const featureIcon = (feat: string) => {
-                      if (feat === 'Single Player') {
-                        return <User className="h-3.5 w-3.5 text-white/70" />;
-                      }
-                      if (feat === 'Co-op' || feat === 'Multiplayer') {
-                        return <Users className="h-3.5 w-3.5 text-white/70" />;
-                      }
-                      return <Swords className="h-3.5 w-3.5 text-white/70" />;
-                    };
-                    return (
-                      <div className="mt-3.5 flex flex-wrap items-center gap-2">
-                        <span className={pillClass}>
-                          <span
-                            className={`h-1.5 w-1.5 rounded-full ${
-                              installation
-                                ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]'
-                                : 'bg-white/40'
-                            }`}
-                          />
-                          {installation ? 'Instalado' : 'Na biblioteca'}
-                        </span>
-                        {stores.map((st) => (
-                          <span key={st} className={pillClass}>
-                            <ProviderIcon providerId={st} className="h-3.5 w-3.5 text-white/75" />
-                            {providerDisplayName(st)}
-                          </span>
-                        ))}
-                        {ctrl && (
-                          <span className={pillClass}>
-                            <Gamepad2 className="h-3.5 w-3.5 text-accent" />
-                            Suporte a Controle
-                          </span>
-                        )}
-                        {cloudSaves && (
-                          <span className={pillClass}>
-                            <Cloud className="h-3.5 w-3.5 text-sky-400" />
-                            Cloud Saves
-                          </span>
-                        )}
-                        {pills.map((feat) => (
-                          <span key={feat} className={pillClass}>
-                            {featureIcon(feat)}
-                            {feat}
-                          </span>
-                        ))}
-                      </div>
-                    );
-                  })()}
+                  <div className="mt-3.5 flex flex-wrap items-center gap-2 text-base">
+                    <span className="rounded-lg bg-canvas/90 px-3 py-1">
+                      {installation ? 'Instalado' : 'Na biblioteca'}
+                    </span>
+                    <GameInfoBadges sources={game.provider_games} selected={currentProvider} tv />
+                  </div>
                   <div className="detail-facts">
                     <div>
-                      <p className="text-xs text-ink-secondary">Tempo de jogo</p>
+                      <p className="type-meta text-ink-secondary">Tempo de jogo</p>
                       <strong>{formatPlaytime(game.total_playtime_seconds)}</strong>
                     </div>
                     {hasAchievements && (
                       <div>
-                        <p className="text-xs text-ink-secondary">
+                        <p className="type-meta text-ink-secondary">
                           Conquistas · {providerDisplayName(achievementProvider)}
                         </p>
                         <strong>
@@ -566,7 +487,7 @@ export function ConsoleGameDetailOverlay({
                     )}
                     {installation?.size_bytes != null && (
                       <div>
-                        <p className="text-xs text-ink-secondary">Armazenamento</p>
+                        <p className="type-meta text-ink-secondary">Armazenamento</p>
                         <strong>{formatBytes(installation.size_bytes)}</strong>
                       </div>
                     )}
@@ -575,9 +496,9 @@ export function ConsoleGameDetailOverlay({
               </div>
             )}
             {feedback && (
-              <p role="status" className="px-10 py-3 text-accent">
-                {feedback}
-              </p>
+              <Notice tone={feedback.tone} className="mx-10 my-3">
+                {feedback.message}
+              </Notice>
             )}
 
             <div className="detail-content">
@@ -594,7 +515,7 @@ export function ConsoleGameDetailOverlay({
                   <div>
                     <h2 className="mb-4 text-2xl font-bold">Sobre o jogo</h2>
 
-                    <p className="max-w-3xl whitespace-pre-line text-lg leading-relaxed text-ink-secondary">
+                    <p className="whitespace-pre-line type-body text-ink-secondary">
                       {game.description?.trim() ||
                         (description.isFetching
                           ? 'Buscando descrição na loja…'
@@ -657,15 +578,15 @@ export function ConsoleGameDetailOverlay({
                       </button>
                     )}
                   </div>
-                  <p className="mb-5 text-sm text-ink-secondary">
+                  <p className="mb-5 type-meta text-ink-secondary">
                     Somente {providerDisplayName(achievementProvider)} ·{' '}
                     <ControllerButton button="LT" /> / <ControllerButton button="RT" /> para filtrar
                     · idioma conforme tradução disponível no jogo.
                   </p>
                   {achievements.isLoading ? (
-                    <p role="status">Carregando conquistas…</p>
+                    <Loading>Carregando conquistas…</Loading>
                   ) : achievements.isError ? (
-                    <p role="alert">
+                    <Notice tone="error">
                       Não foi possível carregar as conquistas.{' '}
                       <button
                         type="button"
@@ -675,7 +596,7 @@ export function ConsoleGameDetailOverlay({
                       >
                         Tentar novamente
                       </button>
-                    </p>
+                    </Notice>
                   ) : !visible.length ? (
                     <p>Nenhuma conquista disponível neste filtro.</p>
                   ) : (
@@ -688,6 +609,7 @@ export function ConsoleGameDetailOverlay({
                           return (
                             <button
                               key={item.id}
+                              data-unlocked={item.is_unlocked}
                               data-console-primary={item === visible[0] || undefined}
                               onFocus={() => setSelectedAchievement(item.id)}
                               type="button"
@@ -709,7 +631,7 @@ export function ConsoleGameDetailOverlay({
                               )}
                               <div>
                                 <p className="font-bold">{item.name}</p>
-                                <p className="mt-1 text-sm text-ink-secondary">
+                                <p className="mt-1 type-meta text-ink-secondary">
                                   {item.is_unlocked ? 'Desbloqueada' : 'Pendente'}
                                 </p>
                               </div>
@@ -751,9 +673,9 @@ export function ConsoleGameDetailOverlay({
                 <>
                   <h2 className="mb-5 text-2xl font-bold">Seu histórico neste jogo</h2>
                   {sessions.isLoading ? (
-                    <p>Carregando sessões…</p>
+                    <Loading>Carregando sessões…</Loading>
                   ) : sessions.isError ? (
-                    <p role="alert">Não foi possível carregar as sessões.</p>
+                    <Notice tone="error">Não foi possível carregar as sessões.</Notice>
                   ) : sessions.data?.length ? (
                     sessions.data.map((session) => (
                       <div
@@ -773,10 +695,10 @@ export function ConsoleGameDetailOverlay({
                 <div className="mx-auto max-w-4xl space-y-5">
                   <header className="flex flex-wrap items-end justify-between gap-2 border-b border-subtle-border/60 pb-3">
                     <div>
-                      <p className="text-sm text-ink-secondary">{game.canonical_title}</p>
+                      <p className="type-meta text-ink-secondary">{game.canonical_title}</p>
                       <h2 className="text-2xl font-bold">Configurações do jogo</h2>
                     </div>
-                    <p className="text-xs text-ink-secondary">
+                    <p className="type-meta text-ink-secondary">
                       <ControllerButton button="A" /> confirmar · <ControllerButton button="B" />{' '}
                       voltar · <ControllerButton button="LB" />/<ControllerButton button="RB" />{' '}
                       seções
@@ -845,7 +767,7 @@ export function ConsoleGameDetailOverlay({
                           <h3 className="text-base font-bold text-ink-primary">
                             Plataforma / Console
                           </h3>
-                          <div className="mt-1.5 flex items-center gap-2 text-xs text-ink-secondary">
+                          <div className="mt-1.5 flex items-center gap-2 type-meta text-ink-secondary">
                             {currentSys && (
                               <span className="inline-block h-5 w-7 shrink-0">
                                 <RetroSystemArt system={currentSysKey} kind="color" />
@@ -870,7 +792,7 @@ export function ConsoleGameDetailOverlay({
                                 <div key={family.id}>
                                   <div className="mb-1 flex items-center justify-between gap-2">
                                     <p
-                                      className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider"
+                                      className="flex items-center gap-2 type-meta font-bold uppercase tracking-wider"
                                       style={{ color: family.accent }}
                                     >
                                       <span
@@ -879,7 +801,7 @@ export function ConsoleGameDetailOverlay({
                                       />
                                       {family.label}
                                     </p>
-                                    <span className="inline-flex items-center gap-1 text-[10px] font-medium text-ink-secondary">
+                                    <span className="inline-flex items-center gap-1 type-meta font-medium text-ink-secondary">
                                       ← → rolar
                                       <ChevronRight className="h-3 w-3" />
                                     </span>
@@ -899,7 +821,7 @@ export function ConsoleGameDetailOverlay({
                                               .updateGameUserData(gameId, { system_name: sys })
                                               .then(() => {
                                                 setPlatformPickerOpen(false);
-                                                onNotify(`Plataforma alterada para ${sys}.`);
+                                                report(`Plataforma alterada para ${sys}.`);
                                                 void queryClient.invalidateQueries({
                                                   queryKey: ['game-detail', gameId],
                                                 });
@@ -922,7 +844,7 @@ export function ConsoleGameDetailOverlay({
                                           <span className="inline-block h-6 w-8 shrink-0">
                                             <RetroSystemArt system={sysKey} kind="color" />
                                           </span>
-                                          <span className="text-xs font-semibold">{sys}</span>
+                                          <span className="type-meta font-semibold">{sys}</span>
                                         </button>
                                       );
                                     })}
@@ -962,7 +884,7 @@ export function ConsoleGameDetailOverlay({
 
                     {stores.length > 1 && (
                       <div>
-                        <p className="mb-2 text-xs font-semibold text-ink-secondary">
+                        <p className="mb-2 type-meta font-semibold text-ink-secondary">
                           Jogar ou instalar por
                         </p>
                         <div className="flex flex-wrap gap-2">
@@ -1028,7 +950,7 @@ export function ConsoleGameDetailOverlay({
                         <h3 className="text-base font-bold text-ink-primary">
                           Status na biblioteca
                         </h3>
-                        <p className="mt-1 flex items-center gap-1.5 text-xs text-ink-secondary">
+                        <p className="mt-1 flex items-center gap-1.5 type-meta text-ink-secondary">
                           <CurrentStatusIcon
                             className="h-3.5 w-3.5"
                             style={{ color: currentStatusColor }}
@@ -1049,7 +971,7 @@ export function ConsoleGameDetailOverlay({
                         {statusPickerOpen && (
                           <div className="animate-console-row-down mt-3">
                             <div className="mb-1 flex items-center justify-end">
-                              <span className="inline-flex items-center gap-1 text-[10px] font-medium text-ink-secondary">
+                              <span className="inline-flex items-center gap-1 type-meta font-medium text-ink-secondary">
                                 ← → rolar
                                 <ChevronRight className="h-3 w-3" />
                               </span>
@@ -1074,7 +996,7 @@ export function ConsoleGameDetailOverlay({
                                     className={`console-button flex shrink-0 scroll-mx-6 items-center gap-2 whitespace-nowrap rounded-xl px-4 py-2.5 transition-all duration-200 hover:-translate-y-0.5 hover:scale-[1.03] hover:shadow-lg data-[console-focused=true]:-translate-y-0.5 data-[console-focused=true]:scale-[1.04] data-[console-focused=true]:shadow-lg ${selected ? 'console-selected' : ''}`}
                                   >
                                     <StatusIcon className="h-4 w-4" style={{ color }} />
-                                    <span className="text-xs font-semibold">{label}</span>
+                                    <span className="type-meta font-semibold">{label}</span>
                                   </button>
                                 );
                               })}

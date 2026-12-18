@@ -1,5 +1,21 @@
 # CAPABILITIES.md — Matriz Obrigatória de Capacidades dos Provedores
 
+## D2 · Cadastro manual · 14/12/2026
+
+O provedor manual aceita jogos e aplicativos, inclusive a mudança de tipo em registros exclusivamente manuais. A seleção de executáveis e atalhos mantém as validações existentes. O cadastro não abre o programa.
+
+## 14/12/2026 · Lote 3
+
+O monitor passivo sinaliza partidas ao agendador local. A pausa depende de uma sessão reconhecida. Consultas manuais continuam disponíveis. Nenhum novo provedor, permissão ou comando IPC.
+
+## Lote 2 · 14/12/2026
+
+Steam e GOG passam a gravar grupos de registros. A fila automática de conquistas Steam respeita prazos por conta. A leitura da Epic v2 possui validação de JSON e nova tentativa. Essas mudanças locais não alteram o estado das contas nem comprovam sincronização autenticada.
+
+## Integridade na descoberta e sincronização · 13/12/2026
+
+Hydra, GameWave, GOG e Epic têm arquivamento reversível de vínculos implementado e testado em fixtures. Steam e GOG propagam importações parciais. Nenhum estado de conexão ou de validação online mudou nesta revisão.
+
 **Data da verificação empírica:** `2026-11-30`  
 **Ambiente verificado:** Windows 11 Enterprise Insider Preview x64 (Build `26320`)  
 **Escopo:** 13 launchers reais presentes na máquina + Manual Provider + Custom Provider Engine.

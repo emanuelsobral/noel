@@ -2,7 +2,6 @@ import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/rea
 import {
   BarChart3,
   Bookmark,
-  CheckCircle2,
   Dices,
   Filter,
   Gamepad2,
@@ -15,13 +14,16 @@ import {
   Palette,
   RefreshCw,
   Rocket,
+  Search,
   Settings,
   Trophy,
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { AmbientSettings, AmbientWash, levels, useAmbient } from '../components/Ambient';
+import { ArtworkMedia } from '../components/ArtworkMedia';
 import { ConsoleAchievementGallery } from '../components/ConsoleAchievementGallery';
 import { ConsoleAddRecompModal } from '../components/ConsoleAddRecompModal';
 import { ConsoleFranchiseBgModal } from '../components/ConsoleFranchiseBgModal';
@@ -42,9 +44,16 @@ import {
   readControllerPreference,
 } from '../components/ControllerButton';
 import { DescriptionApiSettings } from '../components/DescriptionApiSettings';
+import { Loading, Notice } from '../components/Feedback';
 import { GameArtwork } from '../components/GameArtwork';
+import { GlobalSearch } from '../components/GlobalSearch';
+import { LayoutButton, LayoutEditor, useHomeLayout } from '../components/HomeLayout';
 import { ManualGameMerger } from '../components/ManualGameMerger';
+import { NoelBrand } from '../components/NoelBrand';
 import { RetroSystemArt, RetroSystemShelf } from '../components/RetroSystemShelf';
+import { ThemeEditor } from '../components/ThemeEditor';
+import { ThemePreview } from '../components/ThemePreview';
+import { useNavIndicator, usePageMotion } from '../components/usePageMotion';
 import { useConsoleGamepad } from '../hooks/useConsoleGamepad';
 import { prioritizeSteamRollups } from '../lib/consoleAchievements';
 import {
@@ -63,7 +72,9 @@ import {
   resolveFranchiseBackdrop,
 } from '../lib/franchiseBackground';
 import { isTauriRuntime, nexusApi } from '../lib/ipc';
-import { THEME_PALETTES } from '../lib/themes';
+import { navigationScroll } from '../lib/motion';
+import { type Entry, ordered, timeline } from '../lib/sagaTimeline';
+import { useThemeCatalog } from '../lib/themes';
 import { useUiStore } from '../store/uiStore';
 import type { BacklogStatus, FranchiseShelf, GameCardSummary } from '../types/ipc';
 
@@ -154,26 +165,38 @@ function TriggerBar({
   activeIdx: number;
   onSelect: (idx: number) => void;
 }) {
+  const filters = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const strip = filters.current;
+    const selected = strip?.querySelectorAll<HTMLButtonElement>('button')[activeIdx];
+    if (!strip || !selected) return;
+    strip.scrollLeft = selected.offsetLeft - (strip.clientWidth - selected.offsetWidth) / 2;
+  }, [activeIdx]);
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="console-filter-bar flex min-w-0 items-center gap-2">
       <span className="rounded-md border border-white/15 bg-white/10 px-2 py-0.5 text-[10px] font-extrabold text-ink-primary">
         <ControllerButton button="LT" />
       </span>
-      {items.map((item, idx) => (
-        <button
-          key={item.id}
-          type="button"
-          aria-pressed={idx === activeIdx}
-          onClick={() => onSelect(idx)}
-          className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
-            idx === activeIdx
-              ? 'bg-accent text-white shadow-md shadow-accent/30'
-              : 'border border-subtle-border bg-surface text-ink-secondary hover:text-white'
-          }`}
-        >
-          {item.label}
-        </button>
-      ))}
+      <div
+        ref={filters}
+        className="relative flex min-w-0 items-center gap-2 overflow-x-auto py-1 [scrollbar-width:none]"
+      >
+        {items.map((item, idx) => (
+          <button
+            key={item.id}
+            type="button"
+            aria-pressed={idx === activeIdx}
+            onClick={() => onSelect(idx)}
+            className={`shrink-0 rounded-lg px-3 py-1.5 type-meta font-bold transition ${
+              idx === activeIdx
+                ? 'action-accent shadow-md shadow-accent/30'
+                : 'border border-subtle-border bg-surface text-ink-secondary hover:text-white'
+            }`}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
       <span className="rounded-md border border-white/15 bg-white/10 px-2 py-0.5 text-[10px] font-extrabold text-ink-primary">
         <ControllerButton button="RT" />
       </span>
@@ -246,9 +269,12 @@ function formatPriceCents(cents: number | null, currency?: string | null): strin
 }
 
 export function ConsoleModePage() {
+  const home = useHomeLayout('console');
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
+  const palettes = useThemeCatalog();
+  const [editingTheme, setEditingTheme] = useState<'new' | 'edit' | null>(null);
   const themePalette = useUiStore((s) => s.themePalette);
   const setThemePalette = useUiStore((s) => s.setThemePalette);
 
@@ -256,6 +282,9 @@ export function ConsoleModePage() {
   const [activeTab, setActiveTab] = useState<ConsoleTabId>('home');
   const [homeRowIdx, setHomeRowIdx] = useState(0);
   const [homeColumns, setHomeColumns] = useState<Record<string, number>>({});
+  const main = useRef<HTMLElement>(null);
+  usePageMotion(activeTab, main);
+  const navRef = useNavIndicator(activeTab);
   const homeReturnRow = useRef(0);
   const [wishlistIdx, setWishlistIdx] = useState(0);
   const [selectedWishlistId, setSelectedWishlistId] = useState<string | null>(null);
@@ -302,9 +331,15 @@ export function ConsoleModePage() {
   const [gridIdx, setGridIdx] = useState(0);
   const [settingsIdx, setSettingsIdx] = useState(0);
 
+  const [searchOpen, setSearchOpen] = useState(false);
   const [detailGameId, setDetailGameId] = useState<string | null>(null);
   const [suggestionOpen, setSuggestionOpen] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
+  type Toast = { message: string; tone: 'success' | 'error' | 'warning' | 'info' };
+  const [toast, updateToast] = useState<Toast | null>(null);
+  const setToast = useCallback(
+    (message: string, tone: Toast['tone'] = 'success') => updateToast({ message, tone }),
+    [],
+  );
   const [clockText, setClockText] = useState(() =>
     new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
   );
@@ -488,8 +523,8 @@ export function ConsoleModePage() {
       playConsoleSound('launch');
       return nexusApi.launchGame(gameId);
     },
-    onSuccess: (res) => setToast(res.message || 'Iniciando jogo...'),
-    onError: (err) => setToast(err instanceof Error ? err.message : String(err)),
+    onSuccess: (res) => setToast(res.message || 'Iniciando jogo…', 'info'),
+    onError: (err) => setToast(err instanceof Error ? err.message : String(err), 'error'),
   });
 
   const toggleFavMutation = useMutation({
@@ -525,7 +560,7 @@ export function ConsoleModePage() {
 
   useEffect(() => {
     if (!toast) return;
-    const t = window.setTimeout(() => setToast(null), 3500);
+    const t = window.setTimeout(() => updateToast(null), toast.tone === 'error' ? 6500 : 3500);
     return () => window.clearTimeout(t);
   }, [toast]);
 
@@ -539,23 +574,43 @@ export function ConsoleModePage() {
   // Home Rows
   type HomeRow =
     | { kind: 'franchises'; id: string; label: string; shelves: FranchiseShelf[] }
-    | { kind: 'games'; id: string; label: string; games: GameCardSummary[] };
+    | { kind: 'games'; id: string; label: string; games: GameCardSummary[]; entries?: Entry[] };
 
+  const sagaTabs = useMemo(() => {
+    if (!expandedFranchise) return [];
+    const { filters } = timeline(expandedFranchise);
+    return filters
+      .flatMap(({ label, items }, i) => {
+        const emulated = items.filter((e) => e.emulated);
+        return [
+          { id: String(i), label: `${label} · ${items.length}`, items },
+          ...(emulated.length && (!i || emulated.length !== items.length)
+            ? [
+                {
+                  id: `emu${i}`,
+                  label: `${i ? `${label} · ` : ''}Emuladores · ${emulated.length}`,
+                  items: emulated,
+                },
+              ]
+            : []),
+        ];
+      })
+      .filter((tab) => tab.items.length);
+  }, [expandedFranchise]);
   let homeRows: HomeRow[] = useMemo(() => {
     const list: HomeRow[] = [];
     const dash = dashQuery.data;
     const installed = installedQuery.data ?? [];
 
     if (expandedFranchise) {
-      const sub =
-        expandedFranchise.sub_series.length >= 2 && expandedSubIdx > 0
-          ? expandedFranchise.sub_series[expandedSubIdx - 1]
-          : null;
+      const sub = sagaTabs[expandedSubIdx] ?? sagaTabs[0];
+      const entries = ordered(sub?.items ?? [], 'year');
       list.push({
         kind: 'games',
         id: `franchise-${expandedFranchise.id}-${expandedSubIdx}`,
-        label: sub ? `${expandedFranchise.name} · ${sub.name}` : expandedFranchise.name,
-        games: sub ? sub.games : expandedFranchise.games,
+        label: `Linha do tempo · ${expandedFranchise.name}`,
+        entries,
+        games: entries.map((e) => e.game),
       });
       return list;
     }
@@ -596,7 +651,7 @@ export function ConsoleModePage() {
       });
     }
     return list;
-  }, [dashQuery.data, installedQuery.data, expandedFranchise, expandedSubIdx]);
+  }, [dashQuery.data, installedQuery.data, expandedFranchise, expandedSubIdx, sagaTabs]);
 
   const personalRow = useMemo<ConsoleHomeRow | null>(() => {
     if (expandedFranchise || !collections.length) return null;
@@ -622,6 +677,32 @@ export function ConsoleModePage() {
     homeRows = [...homeRows, personalRow];
   }
 
+  const homeShelves = personalRow?.kind === 'franchises' ? personalRow.shelves : [];
+  if (!expandedFranchise) {
+    const available = new Map(homeRows.map((row) => [row.id, row]));
+    for (const shelf of homeShelves)
+      if (shelf.games.length)
+        available.set(shelf.id, {
+          kind: 'games',
+          id: shelf.id,
+          label: shelf.name,
+          games: shelf.games,
+        });
+    if (home.pins.length)
+      available.set('pins', {
+        kind: 'games',
+        id: 'pins',
+        label: 'Jogos fixados',
+        games: home.pins,
+      });
+    homeRows = home.arrange(homeShelves).flatMap((id): HomeRow[] => {
+      const row = available.get(id);
+      if (!row) return [];
+      if (row.kind === 'franchises' && id === 'franchises')
+        return [{ ...row, shelves: home.prioritize(row.shelves) }];
+      return [row];
+    });
+  }
   const safeHomeRowIdx = homeRows.length > 0 ? Math.min(homeRowIdx, homeRows.length - 1) : 0;
   const activeHomeRow = homeRows[safeHomeRowIdx];
   const activeHomeLen = activeHomeRow
@@ -745,7 +826,7 @@ export function ConsoleModePage() {
       setToast('Item removido da Wishlist.');
       void queryClient.invalidateQueries({ queryKey: ['wishlist'] });
     },
-    onError: (err) => setToast(String(err)),
+    onError: (err) => setToast(String(err), 'error'),
   });
   const createWishlistMutation = useMutation({
     mutationFn: () =>
@@ -764,7 +845,7 @@ export function ConsoleModePage() {
       setToast('Jogo adicionado à Wishlist!');
       void queryClient.invalidateQueries({ queryKey: ['wishlist'] });
     },
-    onError: (err) => setToast(String(err)),
+    onError: (err) => setToast(String(err), 'error'),
   });
   const loadWishlistSgdbArt = async (title: string) => {
     const queryText = title.trim();
@@ -776,7 +857,7 @@ export function ConsoleModePage() {
     try {
       const games = await nexusApi.searchSteamGridDbGames(queryText);
       if (!games.length) {
-        setToast('Nenhum jogo encontrado no SteamGridDB. Tente outro nome.');
+        setToast('Nenhum jogo encontrado no SteamGridDB. Tente outro nome.', 'warning');
         return;
       }
       let assets = await nexusApi.listSteamGridDbAssets(games[0].id, 'banner');
@@ -786,9 +867,9 @@ export function ConsoleModePage() {
       setSgdbWishAssets(
         assets.slice(0, 8).map((a) => ({ id: a.id, url: a.url, thumb: a.thumb || a.url })),
       );
-      if (!assets.length) setToast('Nenhuma arte disponível no SteamGridDB.');
+      if (!assets.length) setToast('Nenhuma arte disponível no SteamGridDB.', 'warning');
     } catch (err) {
-      setToast(String(err));
+      setToast(String(err), 'error');
     } finally {
       setSgdbWishLoading(false);
     }
@@ -815,14 +896,17 @@ export function ConsoleModePage() {
       setToast(msg);
       void queryClient.invalidateQueries({ queryKey: ['wishlist'] });
     },
-    onError: (err) => setToast(String(err)),
+    onError: (err) => setToast(String(err), 'error'),
   });
 
   // Settings
   const trayCloseOn = (trayCloseQuery.data ?? 'false').trim().toLowerCase() === 'true';
   const trayLaunchOn = (trayLaunchQuery.data ?? 'false').trim().toLowerCase() === 'true';
   const hideMacOn = (hideMacQuery.data ?? 'true').trim().toLowerCase() !== 'false';
-  const activeThemeDef = THEME_PALETTES.find((t) => t.id === themePalette) ?? THEME_PALETTES[0];
+  const revealTheme = useCallback((node: HTMLButtonElement | null) => {
+    node?.scrollIntoView({ block: 'nearest' });
+  }, []);
+  const activeThemeDef = palettes.find((t) => t.id === themePalette) ?? palettes[0];
 
   const [promptPreference, setPromptPreference] =
     useState<ControllerPreference>(readControllerPreference);
@@ -839,17 +923,18 @@ export function ConsoleModePage() {
     setToast(`Sons do Big Picture: ${CONSOLE_SOUND_LABELS[next]}.`);
   };
   const settingNames = { auto: 'Automático', xbox: 'Xbox', playstation: 'PlayStation' };
+  const ambient = useAmbient();
   const settingsActions = [
     {
       id: 'theme',
       icon: Palette,
       title: 'Tema e Paleta de Cores',
-      subtitle: `Ativo: ${activeThemeDef.name} · selecione para alternar.`,
+      subtitle: `Ativo: ${activeThemeDef.name} · ← → para alternar.`,
       toggle: null as boolean | null,
       badge: activeThemeDef.name,
       run: () => {
-        const cur = THEME_PALETTES.findIndex((t) => t.id === themePalette);
-        const next = THEME_PALETTES[(cur + 1) % THEME_PALETTES.length];
+        const cur = palettes.findIndex((t) => t.id === themePalette);
+        const next = palettes[(cur + 1) % palettes.length];
         setThemePalette(next.id);
         if (isTauriRuntime()) {
           void nexusApi.setPreference('theme_palette', JSON.stringify(next.id));
@@ -857,6 +942,28 @@ export function ConsoleModePage() {
         setToast(`Tema alterado para ${next.name}!`);
       },
     },
+    {
+      id: 'create-theme',
+      icon: Palette,
+      title: 'Criar tema',
+      subtitle: 'Use o tema ativo como base para uma nova paleta.',
+      toggle: null as boolean | null,
+      badge: 'Novo',
+      run: () => setEditingTheme('new'),
+    },
+    ...(themePalette.startsWith('custom-')
+      ? [
+          {
+            id: 'edit-theme',
+            icon: Palette,
+            title: 'Editar tema',
+            subtitle: 'Altere as cores e o nome ou exclua o tema ativo.',
+            toggle: null as boolean | null,
+            badge: 'Editar',
+            run: () => setEditingTheme('edit'),
+          },
+        ]
+      : []),
     {
       id: 'controller-prompts',
       icon: Gamepad2,
@@ -878,6 +985,15 @@ export function ConsoleModePage() {
           /* Keep the current session preference. */
         }
       },
+    },
+    {
+      id: 'ambient',
+      icon: Palette,
+      title: 'Iluminação ambiente',
+      subtitle: 'Cores das capas e dos banners no PC e no Console. Use ← → para ajustar.',
+      toggle: null,
+      badge: levels[ambient.level],
+      run: () => ambient.change((ambient.level + 1) % 4),
     },
     {
       id: 'navigation-sounds',
@@ -988,7 +1104,7 @@ export function ConsoleModePage() {
           : `${activeTab}:${gridIdx}`;
     const el = itemRefs.current[key];
     if (el) {
-      el.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+      el.scrollIntoView({ behavior: navigationScroll(), inline: 'center', block: 'nearest' });
     }
   }, [activeTab, gridIdx, settingsIdx, safeWishlistIdx]);
 
@@ -1005,8 +1121,8 @@ export function ConsoleModePage() {
   };
 
   const switchSubTab = (delta: number) => {
-    if (activeTab === 'home' && expandedFranchise && expandedFranchise.sub_series.length >= 2) {
-      const total = expandedFranchise.sub_series.length + 1;
+    if (activeTab === 'home' && expandedFranchise && sagaTabs.length > 1) {
+      const total = sagaTabs.length;
       setExpandedSubIdx((i) => (i + delta + total) % total);
       return;
     }
@@ -1042,6 +1158,9 @@ export function ConsoleModePage() {
       onNextTab: () => switchTab(1),
       onPrevSubTab: () => switchSubTab(-1),
       onNextSubTab: () => switchSubTab(1),
+      onView: activeTab === 'home' ? () => setSearchOpen(true) : undefined,
+      onRightStickPress:
+        activeTab === 'home' && !expandedFranchise ? () => home.setEditing(true) : undefined,
       onLeftStickPress: activeTab === 'home' ? () => setSuggestionOpen(true) : undefined,
       onMenu: () => setSectionsOpen(true),
       onLeft: () => {
@@ -1051,8 +1170,8 @@ export function ConsoleModePage() {
           setHomeColIdx((c) => Math.max(0, c - 1));
         } else if (activeTab === 'settings') {
           if (focusedSetting.id === 'theme') {
-            const cur = THEME_PALETTES.findIndex((t) => t.id === themePalette);
-            const prev = THEME_PALETTES[(cur - 1 + THEME_PALETTES.length) % THEME_PALETTES.length];
+            const cur = palettes.findIndex((t) => t.id === themePalette);
+            const prev = palettes[(cur - 1 + palettes.length) % palettes.length];
             setThemePalette(prev.id);
             if (isTauriRuntime()) {
               void nexusApi.setPreference('theme_palette', JSON.stringify(prev.id));
@@ -1067,6 +1186,8 @@ export function ConsoleModePage() {
             } catch {
               /* Keep the current session preference. */
             }
+          } else if (focusedSetting.id === 'ambient') {
+            ambient.change((ambient.level + 3) % 4);
           } else if (focusedSetting.id === 'navigation-sounds') {
             stepSoundLevel(-1);
           }
@@ -1083,7 +1204,8 @@ export function ConsoleModePage() {
           if (
             focusedSetting.id === 'theme' ||
             focusedSetting.id === 'controller-prompts' ||
-            focusedSetting.id === 'navigation-sounds'
+            focusedSetting.id === 'navigation-sounds' ||
+            focusedSetting.id === 'ambient'
           ) {
             focusedSetting.run();
           }
@@ -1172,8 +1294,8 @@ export function ConsoleModePage() {
           setAddWishlistOpen(true);
           return;
         }
-        if (activeTab === 'home' && focusedHomeFranchise) {
-          setFranchiseBgModalShelf(focusedHomeFranchise);
+        if (activeTab === 'home' && (expandedFranchise || focusedHomeFranchise)) {
+          setFranchiseBgModalShelf(expandedFranchise ?? focusedHomeFranchise);
           return;
         }
         if (activeTab === 'home' && focusedHomeGame) {
@@ -1218,10 +1340,13 @@ export function ConsoleModePage() {
       },
     },
     sectionsOpen ||
+      home.editing ||
+      searchOpen ||
       suggestionOpen ||
       Boolean(detailGameId) ||
       retroToolsOpen ||
       addRecompOpen ||
+      editingTheme !== null ||
       apiSettingsOpen ||
       mergeModalOpen ||
       Boolean(selectedWishlistItem) ||
@@ -1233,7 +1358,9 @@ export function ConsoleModePage() {
 
   const heroGame =
     activeTab === 'home'
-      ? focusedHomeGame
+      ? home.banner?.banner_cache_path || home.banner?.cover_cache_path
+        ? home.banner
+        : focusedHomeGame
       : activeTab === 'library' || browsingRetro
         ? catalogGames[catalogIndex]
         : null;
@@ -1243,9 +1370,10 @@ export function ConsoleModePage() {
     | { kind: 'url'; url: string }
     | null;
 
+  const backdropShelf = expandedFranchise ?? focusedHomeFranchise;
   const targetBackdrop: BackdropTarget =
-    activeTab === 'home' && focusedHomeFranchise
-      ? resolveFranchiseBackdrop(focusedHomeFranchise, franchiseBgMap)
+    activeTab === 'home' && backdropShelf
+      ? resolveFranchiseBackdrop(backdropShelf, franchiseBgMap)
       : heroGame && (heroGame.banner_cache_path || heroGame.cover_cache_path)
         ? { kind: 'game', game: heroGame }
         : null;
@@ -1274,7 +1402,10 @@ export function ConsoleModePage() {
 
   return (
     <ControllerContext.Provider value={controllerFamily(promptPreference, gamepadName)}>
-      <div className="console-mode relative flex h-screen w-screen flex-col overflow-hidden bg-canvas text-ink-primary select-none">
+      <div
+        data-ambient-stage=""
+        className="noel-mode-entry console-mode relative flex h-screen w-screen flex-col overflow-hidden bg-canvas text-ink-primary select-none"
+      >
         <ConsoleKeyboard />
         {addWishlistOpen && (
           <ConsoleModalControls onClose={() => setAddWishlistOpen(false)}>
@@ -1494,7 +1625,7 @@ export function ConsoleModePage() {
                         onClick={() =>
                           void nexusApi
                             .openExternalUrl(selectedWishlistItem.best_deal_url ?? '')
-                            .catch((err) => setToast(String(err)))
+                            .catch((err) => setToast(String(err), 'error'))
                         }
                       >
                         Abrir melhor oferta ({selectedWishlistItem.best_deal_store ?? 'ITAD'})
@@ -1507,7 +1638,7 @@ export function ConsoleModePage() {
                         onClick={() =>
                           void nexusApi
                             .openExternalUrl(selectedWishlistItem.store_url ?? '')
-                            .catch((err) => setToast(String(err)))
+                            .catch((err) => setToast(String(err), 'error'))
                         }
                       >
                         Abrir na loja
@@ -1565,7 +1696,7 @@ export function ConsoleModePage() {
                         Selecione uma arte do SteamGridDB:
                       </p>
                       {sgdbWishLoading ? (
-                        <p className="text-xs text-ink-secondary">Carregando artes…</p>
+                        <Loading>Carregando artes…</Loading>
                       ) : (
                         <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                           {sgdbWishAssets.map((asset) => (
@@ -1592,6 +1723,20 @@ export function ConsoleModePage() {
               </div>
             </div>
           </ConsoleModalControls>
+        )}
+        {editingTheme && (
+          <ThemeEditor
+            tv
+            base={activeThemeDef}
+            copy={editingTheme === 'new'}
+            close={() => setEditingTheme(null)}
+            select={(id) => {
+              setThemePalette(id);
+              if (isTauriRuntime())
+                void nexusApi.setPreference('theme_palette', JSON.stringify(id));
+              setSettingsIdx(0);
+            }}
+          />
         )}
         {apiSettingsOpen && (
           <ConsoleModalControls onClose={() => setApiSettingsOpen(false)}>
@@ -1643,14 +1788,23 @@ export function ConsoleModePage() {
             <div className="relative aspect-[16/6] max-h-[66vh] min-h-[380px] w-full overflow-hidden">
               <div className="h-full w-full opacity-95 transition-opacity duration-300">
                 {backdropState.kind === 'url' ? (
-                  <img
+                  <ArtworkMedia
                     src={backdropState.url}
+                    onError={() => {
+                      if (
+                        backdropShelf &&
+                        targetBackdropRef.current?.kind === 'url' &&
+                        targetBackdropRef.current.url === backdropState.url
+                      ) {
+                        setBackdropState(resolveFranchiseBackdrop(backdropShelf, {}));
+                      }
+                    }}
                     alt=""
-                    decoding="async"
                     className="h-full w-full object-cover object-top"
                   />
                 ) : (
                   <GameArtwork
+                    forceAnimate
                     gameId={backdropState.game.id}
                     title={backdropState.game.canonical_title}
                     providerId={backdropState.game.primary_provider_id}
@@ -1665,24 +1819,30 @@ export function ConsoleModePage() {
                     className="object-top"
                   />
                 )}
+                {backdropState.kind === 'game' && !backdropShelf && (
+                  <AmbientWash source={backdropState.game.id} />
+                )}
               </div>
               {/* Smooth downward fade into deep dark canvas (zero hard edge) */}
               <div
                 className="absolute inset-0"
                 style={{
                   background:
-                    'linear-gradient(to bottom, rgba(0,0,0,0.42) 0%, transparent 22%, rgba(0,0,0,0.32) 58%, rgba(0,0,0,0.82) 84%, var(--color-canvas) 100%)',
+                    'linear-gradient(to bottom, rgba(0,0,0,0.45) 0%, rgba(0,0,0,0.14) 22%, rgba(0,0,0,0.48) 58%, rgba(0,0,0,0.82) 84%, var(--color-canvas) 100%)',
                 }}
               />
               {/* Left vignette for hero logo/title legibility */}
-              <div className="absolute inset-0 bg-gradient-to-r from-canvas/85 via-canvas/25 to-transparent" />
+              <div className="absolute inset-0 bg-gradient-to-r from-canvas/90 via-canvas/45 to-canvas/10" />
             </div>
           </div>
         )}
 
         <header className="nexus-topbar relative z-10">
-          <b className="nexus-brand">N.o.e.L</b>
-          <nav aria-label="Seções do Modo Console">
+          <span className="nexus-brand">
+            <span className="sr-only">NOEL</span>
+            <NoelBrand />
+          </span>
+          <nav ref={navRef} aria-label="Seções do Modo Console">
             {CONSOLE_TABS.map((tab) => (
               <button
                 key={tab.id}
@@ -1695,6 +1855,18 @@ export function ConsoleModePage() {
             ))}
           </nav>
           <span className="ml-auto flex items-center gap-3">
+            {activeTab === 'home' && (
+              <button
+                type="button"
+                className="console-button"
+                aria-label="Busca global"
+                title="Buscar · View / Create"
+                onClick={() => setSearchOpen(true)}
+              >
+                <Search size={18} />
+              </button>
+            )}
+            {activeTab === 'home' && !expandedFranchise && <LayoutButton home={home} />}
             <Gamepad2 aria-label={gamepadName ?? 'Teclado'} size={17} />
             {clockText}
           </span>
@@ -1743,6 +1915,7 @@ export function ConsoleModePage() {
         )}
         {/* Main Content Area */}
         <main
+          ref={main}
           data-section={activeTab}
           className="nexus-page relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden"
         >
@@ -1755,7 +1928,7 @@ export function ConsoleModePage() {
           {activeTab === 'home' && (
             <div className="flex min-h-0 flex-1 flex-col">
               <div className="console-home-hero">
-                <p className="text-sm font-medium text-ink-secondary">
+                <p className="type-meta font-medium text-ink-secondary">
                   {focusedHomeFranchise
                     ? `${focusedHomeFranchise.games_count} jogos na coleção`
                     : focusedHomeGame
@@ -1786,7 +1959,7 @@ export function ConsoleModePage() {
               </div>
 
               {expandedFranchise && (
-                <div className="flex items-center gap-4 px-10 py-2">
+                <div className="console-saga-actions flex items-center gap-4 px-10 py-2">
                   <button
                     type="button"
                     className="console-button"
@@ -1803,17 +1976,11 @@ export function ConsoleModePage() {
                     className="console-button text-xs"
                     onClick={() => setFranchiseBgModalShelf(expandedFranchise)}
                   >
-                    Fundo da franquia
+                    <ControllerButton button="X" /> Fundo da franquia
                   </button>
-                  {expandedFranchise.sub_series.length >= 2 && (
+                  {sagaTabs.length > 1 && (
                     <TriggerBar
-                      items={[
-                        { id: 'all', label: 'Todos' },
-                        ...expandedFranchise.sub_series.map((sub) => ({
-                          id: sub.name,
-                          label: sub.name,
-                        })),
-                      ]}
+                      items={sagaTabs}
                       activeIdx={expandedSubIdx}
                       onSelect={setExpandedSubIdx}
                     />
@@ -1821,15 +1988,23 @@ export function ConsoleModePage() {
                 </div>
               )}
               {personalIndex >= 0 && !collectionGames?.length && (
-                <p role="status" className="px-10 text-ink-secondary">
-                  {personalGames[personalIndex]?.isError
-                    ? 'Falha ao carregar os jogos da coleção.'
-                    : collectionGames
-                      ? 'Esta coleção ainda não tem jogos.'
-                      : 'Carregando coleção…'}
-                </p>
+                <div className="px-10">
+                  {personalGames[personalIndex]?.isError ? (
+                    <Notice tone="error">Falha ao carregar os jogos da coleção.</Notice>
+                  ) : collectionGames ? (
+                    <Notice>Esta coleção ainda não tem jogos.</Notice>
+                  ) : (
+                    <Loading>Carregando coleção…</Loading>
+                  )}
+                </div>
+              )}
+              {!homeRows.length && !expandedFranchise && dashQuery.isSuccess && (
+                <Notice>
+                  As fileiras visíveis estão vazias. Use Personalizar para escolher outras.
+                </Notice>
               )}
               <ConsoleHomeRows
+                size={home.value.size}
                 rows={homeRows}
                 activeRow={safeHomeRowIdx}
                 columns={homeColumns}
@@ -1893,7 +2068,7 @@ export function ConsoleModePage() {
                 />
               )}
               {catalogQuery.isPending ? (
-                <p role="status">Carregando biblioteca…</p>
+                <Loading>Carregando biblioteca…</Loading>
               ) : catalogQuery.isError ? (
                 <button
                   type="button"
@@ -1960,7 +2135,7 @@ export function ConsoleModePage() {
               </div>
 
               {achOverviewQuery.isPending ? (
-                <p role="status">Carregando conquistas…</p>
+                <Loading>Carregando conquistas…</Loading>
               ) : achOverviewQuery.isError ? (
                 <button
                   type="button"
@@ -2026,7 +2201,7 @@ export function ConsoleModePage() {
 
           {/* ================= WISHLIST TAB ================= */}
           {activeTab === 'wishlist' && (
-            <div className="grid min-h-0 flex-1 grid-cols-1 gap-8 overflow-hidden px-10 py-7 lg:grid-cols-12">
+            <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 overflow-y-auto px-6 py-4 md:grid-cols-12">
               <div className="flex flex-col space-y-3 overflow-y-auto p-3 pb-8 [scroll-padding:1rem] lg:col-span-7">
                 <div className="mb-1 flex flex-wrap items-center justify-between gap-3">
                   <h2
@@ -2232,9 +2407,9 @@ export function ConsoleModePage() {
 
           {/* ================= SETTINGS TAB (Sleek 2-Column SteamOS / PS5 Redesign) ================= */}
           {activeTab === 'settings' && (
-            <div className="grid min-h-0 flex-1 grid-cols-1 gap-8 overflow-hidden px-10 py-7 lg:grid-cols-12">
+            <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 overflow-y-auto px-6 py-4 md:grid-cols-12">
               {/* Left: Focusable Settings List */}
-              <div className="flex flex-col space-y-3 overflow-y-auto p-3 pb-8 [scroll-padding:1rem] lg:col-span-7">
+              <div className="flex flex-col space-y-3 overflow-y-auto p-3 pb-8 [scroll-padding:1rem] md:col-span-4 min-h-56">
                 <h2
                   className="mb-1 text-xl font-extrabold text-white"
                   style={{ fontFamily: 'var(--font-display)' }}
@@ -2302,7 +2477,7 @@ export function ConsoleModePage() {
               </div>
 
               {/* Right: Live Visual Preview Panel */}
-              <div className="hidden flex-col justify-between rounded-3xl border border-white/10 bg-gradient-to-b from-surface to-canvas p-7 lg:col-span-5 lg:flex">
+              <div className="flex min-h-0 flex-col gap-4 overflow-y-auto rounded-3xl border border-subtle-border bg-surface p-5 md:col-span-8">
                 <div>
                   <span className="inline-flex items-center gap-1.5 rounded-full border border-accent/40 bg-accent/15 px-3 py-1 text-[11px] font-bold text-ink-primary">
                     Pré-visualização
@@ -2317,6 +2492,12 @@ export function ConsoleModePage() {
                     {focusedSetting.subtitle}
                   </p>
 
+                  {(focusedSetting.id === 'create-theme' || focusedSetting.id === 'edit-theme') && (
+                    <div className="mt-6 max-w-sm">
+                      <ThemePreview theme={activeThemeDef} active />
+                    </div>
+                  )}
+                  {focusedSetting.id === 'ambient' && <AmbientSettings />}
                   {focusedSetting.id === 'navigation-sounds' && (
                     <div className="mt-6 space-y-3 rounded-2xl border border-subtle-border bg-canvas/80 p-4">
                       <div className="flex items-center justify-between text-xs">
@@ -2354,8 +2535,8 @@ export function ConsoleModePage() {
                     </div>
                   )}
                   {focusedSetting.id === 'theme' && (
-                    <div className="mt-6 max-h-[32vh] space-y-2.5 overflow-y-auto p-1">
-                      {THEME_PALETTES.map((t) => {
+                    <div className="mt-4 grid grid-cols-2 gap-2.5 p-1 md:grid-cols-3 xl:grid-cols-5">
+                      {palettes.map((t) => {
                         const active = t.id === themePalette;
                         return (
                           <button
@@ -2366,33 +2547,11 @@ export function ConsoleModePage() {
                                 void nexusApi.setPreference('theme_palette', JSON.stringify(t.id));
                             }}
                             key={t.id}
-                            ref={(node) => {
-                              if (active && node) node.scrollIntoView({ block: 'nearest' });
-                            }}
-                            className={`flex w-full items-center justify-between rounded-xl border px-4 py-2.5 ${
-                              active
-                                ? 'border-accent bg-elevated'
-                                : 'border-subtle-border bg-canvas/80 opacity-70'
-                            }`}
+                            ref={active ? revealTheme : undefined}
+                            aria-pressed={active}
+                            className={`theme-choice flex min-w-0 flex-col items-start rounded-xl border p-2 text-left transition hover:border-accent ${active ? 'border-accent bg-elevated ring-2 ring-accent' : 'border-subtle-border bg-canvas'}`}
                           >
-                            <div className="flex items-center gap-3">
-                              <div className="flex items-center gap-1">
-                                <span
-                                  className="h-4 w-4 rounded-full border border-white/20"
-                                  style={{ backgroundColor: t.canvas }}
-                                />
-                                <span
-                                  className="h-4 w-4 rounded-full border border-white/20"
-                                  style={{ backgroundColor: t.surface }}
-                                />
-                                <span
-                                  className="h-4 w-4 rounded-full border border-white/25"
-                                  style={{ backgroundColor: t.accent }}
-                                />
-                              </div>
-                              <span className="text-xs font-bold text-white">{t.name}</span>
-                            </div>
-                            {active && <CheckCircle2 className="h-4 w-4 text-accent" />}
+                            <ThemePreview theme={t} active={active} />
                           </button>
                         );
                       })}
@@ -2407,7 +2566,7 @@ export function ConsoleModePage() {
                         <span className="rounded-lg border border-subtle-border bg-elevated px-2.5 py-1 text-xs font-semibold text-ink-primary">
                           Q
                         </span>
-                        <span className="rounded-lg border border-accent bg-accent px-2.5 py-1 text-xs font-bold text-canvas outline-2 outline-offset-1 outline-accent">
+                        <span className="rounded-lg border border-accent bg-accent px-2.5 py-1 text-xs font-bold text-on-accent outline-2 outline-offset-1 outline-accent">
                           W
                         </span>
                         <span className="rounded-lg border border-subtle-border bg-elevated px-2.5 py-1 text-xs font-semibold text-ink-primary">
@@ -2435,13 +2594,13 @@ export function ConsoleModePage() {
         </main>
 
         {/* Bottom Controller Legend Bar */}
-        <footer className="relative z-10 flex items-center justify-between border-t border-white/10 bg-canvas/90 px-10 py-2.5 text-[11px] text-ink-secondary backdrop-blur-xl">
-          <div className="flex flex-wrap items-center gap-6 text-sm">
+        <footer className="relative z-10 flex items-center justify-between border-t border-white/10 bg-canvas/90 px-6 py-2.5 type-meta text-ink-secondary backdrop-blur-xl">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 type-meta">
             <span>
               <b>
                 <ControllerButton button="A" />
               </b>{' '}
-              {activeTab === 'home' && !focusedHomeFranchise ? 'Abrir jogo' : 'Selecionar'}
+              {activeTab === 'home' && !focusedHomeFranchise ? 'Detalhes' : 'Selecionar'}
             </span>
             {activeTab === 'home' && focusedHomeFranchise && (
               <button
@@ -2451,6 +2610,12 @@ export function ConsoleModePage() {
               >
                 <ControllerButton button="X" /> Fundo da franquia
               </button>
+            )}
+            {activeTab === 'home' && !backdropShelf && focusedHomeGame && (
+              <span>
+                <ControllerButton button="X" />{' '}
+                {focusedHomeGame.is_favorite ? 'Desfavoritar' : 'Favoritar'}
+              </span>
             )}
             {activeTab === 'home' && !focusedHomeFranchise && focusedHomeGame?.is_installed && (
               <span>
@@ -2483,9 +2648,13 @@ export function ConsoleModePage() {
             )}
           </div>
           {toast && (
-            <span className="rounded-lg border border-accent/50 bg-surface px-3 py-1 font-semibold text-ink-primary">
-              {toast}
-            </span>
+            <Notice
+              key={toast.message}
+              tone={toast.tone}
+              className="absolute bottom-full right-6 mb-3 max-w-md shadow-lg"
+            >
+              {toast.message}
+            </Notice>
           )}
         </footer>
 
@@ -2507,6 +2676,21 @@ export function ConsoleModePage() {
               );
             }}
             onClose={() => setFranchiseBgModalShelf(null)}
+          />
+        )}
+        {searchOpen && (
+          <GlobalSearch onClose={() => setSearchOpen(false)} onGame={setDetailGameId} />
+        )}
+        {home.editing && (
+          <LayoutEditor
+            home={home}
+            shelves={homeShelves}
+            sagas={dashQuery.data?.franchise_shelves ?? []}
+            afterSave={() => {
+              setHomeRowIdx(0);
+              setHomeColumns({});
+              setToast('Início personalizado.');
+            }}
           />
         )}
         {suggestionOpen && (
@@ -2535,7 +2719,6 @@ export function ConsoleModePage() {
             }
             initialTab={activeTab === 'achievements' ? 1 : 0}
             onClose={() => setDetailGameId(null)}
-            onNotify={(msg) => setToast(msg)}
           />
         )}
       </div>

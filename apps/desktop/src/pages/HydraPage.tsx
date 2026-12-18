@@ -1,4 +1,4 @@
-﻿import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Check,
   ExternalLink,
@@ -17,8 +17,8 @@ import {
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-
 import { ArtworkPickerModal } from '../components/ArtworkPickerModal';
+import { Notice } from '../components/Feedback';
 import { GameGrid } from '../components/GameGrid';
 import { formatBytes } from '../lib/format';
 import { nexusApi } from '../lib/ipc';
@@ -330,10 +330,10 @@ export function HydraPage() {
             type="button"
             disabled={rescanMutation.isPending}
             onClick={() => rescanMutation.mutate()}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-lg action-accent px-3 py-1.5 text-xs font-semibold"
           >
             <RefreshCw
-              className={`h-3.5 w-3.5 ${rescanMutation.isPending ? 'animate-spin' : ''}`}
+              className={`h-3.5 w-3.5 ${rescanMutation.isPending ? 'motion-safe:animate-spin' : ''}`}
             />
             Atualizar Hydra
           </button>
@@ -341,20 +341,21 @@ export function HydraPage() {
       </div>
 
       {feedback && (
-        <div
-          role="status"
-          className="flex items-center justify-between border-b border-accent/30 bg-elevated px-6 py-2 text-xs text-ink-primary"
+        <Notice
+          className="noel-banner"
+          action={
+            <button
+              type="button"
+              onClick={() => setFeedback(null)}
+              className="rounded p-1 hover:bg-[#1E2B48]"
+              aria-label="Fechar aviso"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          }
         >
-          <span>{feedback}</span>
-          <button
-            type="button"
-            onClick={() => setFeedback(null)}
-            className="rounded p-1 hover:bg-[#1E2B48]"
-            aria-label="Fechar aviso"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
+          {feedback}
+        </Notice>
       )}
 
       {/* Pinned & Quick Launch Control Strip */}
@@ -633,7 +634,7 @@ export function HydraPage() {
                     batchCandidates.filter((c) => c.selected).length === 0
                   }
                   onClick={() => importBatchMutation.mutate()}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-lg action-accent px-4 py-2 text-xs font-semibold"
                 >
                   <Check className="h-3.5 w-3.5" />
                   {importBatchMutation.isPending ? 'Importando...' : 'Importar selecionados'}
@@ -744,7 +745,7 @@ export function HydraPage() {
                 type="button"
                 disabled={!editExe.trim() || saveQuickEditMutation.isPending}
                 onClick={() => saveQuickEditMutation.mutate()}
-                className="rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
+                className="rounded-lg action-accent px-4 py-2 text-xs font-semibold"
               >
                 {saveQuickEditMutation.isPending ? 'Salvando...' : 'Salvar alterações'}
               </button>

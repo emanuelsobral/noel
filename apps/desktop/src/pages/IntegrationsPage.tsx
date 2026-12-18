@@ -1,4 +1,4 @@
-﻿import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { Notice } from '../components/Feedback';
 
 import {
   CAPABILITY_STATUS_LABELS,
@@ -83,6 +84,7 @@ export function IntegrationsPage() {
   const [feedback, setFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
   const [gogCodeOpen, setGogCodeOpen] = useState(false);
   const [gogAuthUrl, setGogAuthUrl] = useState<string | null>(null);
+  const [providerTerm, setProviderTerm] = useState('');
   const [gogCodeDraft, setGogCodeDraft] = useState('');
   const [bnetManualOpen, setBnetManualOpen] = useState(false);
   const [bnetJsonDraft, setBnetJsonDraft] = useState('');
@@ -120,9 +122,16 @@ export function IntegrationsPage() {
   const refreshProvider = useMutation({
     mutationFn: (providerId?: string) => nexusApi.runDiscovery(providerId),
     onSuccess: (summary) => {
+      const complete = summary.status === 'completed';
+      const heading = complete
+        ? 'Descoberta local concluída'
+        : summary.status === 'cancelled'
+          ? 'Descoberta local cancelada'
+          : 'Descoberta local incompleta';
+      const failure = summary.providers.find((provider) => provider.error)?.error;
       setFeedback({
-        kind: 'ok',
-        text: `Descoberta local concluída (${summary.total_discovered} registros processados em ${(summary.duration_ms / 1000).toFixed(1)} s).`,
+        kind: complete ? 'ok' : 'err',
+        text: `${heading} (${summary.total_discovered} registros em ${(summary.duration_ms / 1000).toFixed(1)} s).${failure ? ` ${failure}` : ''}`,
       });
       invalidateAll();
     },
@@ -135,11 +144,11 @@ export function IntegrationsPage() {
     mutationFn: () => nexusApi.syncAllAccounts(),
     onSuccess: (summary) => {
       setFeedback({
-        kind: summary.status === 'failed' ? 'err' : 'ok',
+        kind: summary.status === 'completed' ? 'ok' : 'err',
         text:
           summary.providers.length === 0
             ? 'Nenhuma conta online conectada para sincronizar.'
-            : `Sincronização concluída (${SYNC_STATUS_LABELS[summary.status]}): ${summary.total_synced} jogos verificados, ${summary.total_added} novos.`,
+            : `${SYNC_STATUS_LABELS[summary.status]} · ${summary.total_synced} jogos verificados, ${summary.total_added} novos.`,
       });
       invalidateAll();
     },
@@ -152,11 +161,11 @@ export function IntegrationsPage() {
     mutationFn: (providerId: string) => nexusApi.syncProvider(providerId),
     onSuccess: (res) => {
       setFeedback({
-        kind: res.error ? 'err' : 'ok',
+        kind: res.status === 'completed' && !res.error ? 'ok' : 'err',
         text:
           res.error ??
           res.warning ??
-          `${providerDisplayName(res.provider_id)}: ${res.items_synced} jogos sincronizados (${res.items_added} novos, ${res.attempts} tentativa${res.attempts > 1 ? 's' : ''}).`,
+          `${providerDisplayName(res.provider_id)} · ${SYNC_STATUS_LABELS[res.status]} · ${res.items_synced} jogos sincronizados (${res.items_added} novos, ${res.attempts} tentativa${res.attempts > 1 ? 's' : ''}).`,
       });
       invalidateAll();
     },
@@ -277,6 +286,9 @@ export function IntegrationsPage() {
 
   const providers = providersQuery.data ?? [];
   const implemented = providers.filter((p) => p.implementation_status !== 'planned');
+  const filteredProviders = implemented.filter((p) =>
+    p.display_name.toLowerCase().includes(providerTerm.trim().toLowerCase()),
+  );
   const planned = providers.filter((p) => p.implementation_status === 'planned');
   const accounts = accountsQuery.data ?? [];
   const syncRuns = syncRunsQuery.data ?? [];
@@ -287,7 +299,7 @@ export function IntegrationsPage() {
   const steamWebConfigured = Boolean(steamWebQuery.data?.configured);
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden p-6">
+    <div className="utility-screen min-h-0 flex-1 overflow-y-auto overflow-x-hidden p-6">
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-subtle-border pb-4">
         <div>
           <h1
@@ -319,10 +331,10 @@ export function IntegrationsPage() {
             type="button"
             disabled={refreshProvider.isPending}
             onClick={() => refreshProvider.mutate(undefined)}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-lg action-accent px-3.5 py-2 text-xs font-semibold"
           >
             <RefreshCw
-              className={`h-3.5 w-3.5 ${refreshProvider.isPending ? 'animate-spin' : ''}`}
+              className={`h-3.5 w-3.5 ${refreshProvider.isPending ? 'motion-safe:animate-spin' : ''}`}
             />
             Detectar todos locais
           </button>
@@ -330,23 +342,22 @@ export function IntegrationsPage() {
       </div>
 
       {feedback && (
-        <div
-          className={`mt-4 flex items-center justify-between gap-3 rounded-lg border px-4 py-2.5 text-xs ${
-            feedback.kind === 'ok'
-              ? 'border-[#2FD187]/40 bg-[#2FD187]/10 text-[#BCEFD6]'
-              : 'border-[#F05D6C]/40 bg-[#F05D6C]/10 text-[#F7A3AC]'
-          }`}
+        <Notice
+          className="mt-3"
+          tone={feedback.kind === 'ok' ? 'success' : 'error'}
+          action={
+            <button
+              type="button"
+              aria-label="Fechar aviso"
+              onClick={() => setFeedback(null)}
+              className="rounded p-0.5 hover:bg-white/10"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          }
         >
-          <span>{feedback.text}</span>
-          <button
-            type="button"
-            aria-label="Fechar aviso"
-            onClick={() => setFeedback(null)}
-            className="rounded p-0.5 hover:bg-white/10"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
+          {feedback.text}
+        </Notice>
       )}
 
       {/* Phase 3: Connected Accounts & Official OAuth2/PKCE + OpenID */}
@@ -408,7 +419,7 @@ export function IntegrationsPage() {
                   type="button"
                   disabled={connectSteamMutation.isPending}
                   onClick={() => connectSteamMutation.mutate()}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-lg action-accent px-3 py-1.5 text-xs font-semibold"
                 >
                   <ExternalLink className="h-3.5 w-3.5" />
                   {connectSteamMutation.isPending
@@ -523,7 +534,7 @@ export function IntegrationsPage() {
                   <button
                     type="submit"
                     disabled={completeGogMutation.isPending || !gogCodeDraft.trim()}
-                    className="rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
+                    className="rounded-md action-accent px-3 py-1.5 text-xs font-semibold"
                   >
                     {completeGogMutation.isPending ? 'Validando...' : 'Concluir conexão GOG'}
                   </button>
@@ -561,7 +572,7 @@ export function IntegrationsPage() {
                 type="button"
                 disabled={startGogMutation.isPending}
                 onClick={() => startGogMutation.mutate()}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-lg action-accent px-3 py-1.5 text-xs font-semibold"
               >
                 <ExternalLink className="h-3.5 w-3.5" />
                 {gogAccount ? 'Reconectar GOG' : 'Conectar com GOG (OAuth)'}
@@ -644,7 +655,7 @@ export function IntegrationsPage() {
                   <button
                     type="submit"
                     disabled={importBattleNetJsonMutation.isPending || !bnetJsonDraft.trim()}
-                    className="rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
+                    className="rounded-md action-accent px-3 py-1.5 text-xs font-semibold"
                   >
                     {importBattleNetJsonMutation.isPending ? 'Importando...' : 'Importar JSON'}
                   </button>
@@ -678,7 +689,7 @@ export function IntegrationsPage() {
                 type="button"
                 disabled={connectBattleNetMutation.isPending}
                 onClick={() => connectBattleNetMutation.mutate()}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-lg action-accent px-3.5 py-1.5 text-xs font-semibold"
               >
                 <CloudDownload className="h-3.5 w-3.5" />
                 {connectBattleNetMutation.isPending
@@ -700,11 +711,30 @@ export function IntegrationsPage() {
 
       {/* All 14 Providers Matrix */}
       <section className="mt-8">
-        <h2 className="text-sm font-semibold text-ink-primary">
-          Provedores implementados ({implemented.length})
-        </h2>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-sm font-semibold text-ink-primary">
+            Plataformas disponíveis ({filteredProviders.length})
+          </h2>
+          <input
+            type="search"
+            aria-label="Buscar plataforma"
+            placeholder="Buscar plataforma"
+            value={providerTerm}
+            onChange={(e) => setProviderTerm(e.target.value)}
+            className="rounded-xl border border-subtle-border bg-surface px-4 py-2 text-sm"
+          />
+        </div>
+        {providerTerm && !filteredProviders.length && (
+          <button
+            type="button"
+            onClick={() => setProviderTerm('')}
+            className="mt-3 text-sm text-accent"
+          >
+            Nenhuma plataforma encontrada. Limpar busca
+          </button>
+        )}
         <div className="mt-3 grid grid-cols-1 gap-4 lg:grid-cols-2">
-          {implemented.map((p) => (
+          {filteredProviders.map((p) => (
             <article key={p.id} className="rounded-xl border border-subtle-border bg-surface p-5">
               <div className="flex items-start justify-between gap-3">
                 <div>
@@ -764,9 +794,9 @@ export function IntegrationsPage() {
               )}
 
               {p.last_error && (
-                <p className="mt-2 rounded bg-[#F05D6C]/10 px-2.5 py-1.5 text-xs text-[#F7A3AC]">
+                <Notice className="my-2" tone="error">
                   {p.last_error}
-                </p>
+                </Notice>
               )}
 
               <div className="mt-4 flex flex-wrap gap-1.5">
@@ -791,10 +821,10 @@ export function IntegrationsPage() {
         <section className="mt-8">
           <h2 className="inline-flex items-center gap-2 text-sm font-semibold text-ink-primary">
             <History className="h-4 w-4 text-accent" />
-            Histórico recente do Sync Manager ({syncRuns.length})
+            Histórico de sincronizações ({syncRuns.length})
           </h2>
           <div className="mt-3 overflow-x-auto rounded-xl border border-subtle-border bg-surface">
-            <table className="w-full text-left text-xs">
+            <table aria-label="Histórico de sincronizações" className="w-full text-left text-sm">
               <thead className="border-b border-subtle-border bg-canvas text-[11px] text-ink-secondary">
                 <tr>
                   <th className="px-4 py-2.5 font-medium">Provedor</th>

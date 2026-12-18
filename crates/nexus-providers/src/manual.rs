@@ -24,9 +24,7 @@ impl ManualProvider {
     ) -> Result<DiscoveredInstallation, DomainError> {
         let title = input.title.trim();
         if title.is_empty() {
-            return Err(DomainError::Validation(
-                "o nome do jogo é obrigatório".into(),
-            ));
+            return Err(DomainError::Validation("o nome é obrigatório".into()));
         }
 
         let exe_path = validate_executable_path(&input.executable_path)?;
@@ -86,7 +84,11 @@ impl ManualProvider {
             provider_id: "manual".into(),
             external_id: format!("manual-{}", Uuid::new_v4()),
             title: title.to_string(),
-            game_kind: GameKind::Manual,
+            game_kind: if input.is_software {
+                GameKind::Software
+            } else {
+                GameKind::Manual
+            },
             commercial_origin: input
                 .origin_label
                 .as_deref()
@@ -185,6 +187,7 @@ mod tests {
         std::fs::write(&exe, b"MZ")?;
 
         let built = ManualProvider::build_manual_installation(&ManualGameInput {
+            is_software: false,
             title: "Meu Indie DRM-Free".into(),
             executable_path: exe.to_string_lossy().to_string(),
             working_dir: None,
@@ -200,6 +203,7 @@ mod tests {
         let bat = dir.path().join("bad.bat");
         std::fs::write(&bat, b"echo hi")?;
         let rejected = ManualProvider::build_manual_installation(&ManualGameInput {
+            is_software: true,
             title: "Script".into(),
             executable_path: bat.to_string_lossy().to_string(),
             working_dir: None,

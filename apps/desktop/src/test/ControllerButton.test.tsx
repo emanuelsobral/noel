@@ -40,6 +40,6 @@ it('updates face symbols and shoulder labels together with accessible names', ()
   expect(screen.getByRole('button', { name: 'A Abrir' })).toBeTruthy();
   rerender(view('playstation'));
   expect(screen.getByRole('button', { name: 'Cruz Abrir' })).toBeTruthy();
-  expect(screen.getByText('×')).toBeTruthy();
+  expect(screen.getByRole('button').querySelector('svg[aria-hidden="true"]')).toBeTruthy();
   expect(screen.getAllByText('R2')).toHaveLength(2);
 });

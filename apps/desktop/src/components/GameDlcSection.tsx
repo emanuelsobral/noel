@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { CheckCircle2, ExternalLink, Package } from 'lucide-react';
 import { useState } from 'react';
+import { Loading, Notice } from '../components/Feedback';
 import { nexusApi } from '../lib/ipc';
 
 function DlcArt({
@@ -56,12 +57,62 @@ function formatPrice(cents: number | null, currency?: string | null): string | n
 export function GameDlcSection({
   gameId,
   providerId,
+  providers = [],
+  consoleMode = false,
+}: {
+  gameId: string;
+  providerId?: string | null;
+  providers?: string[];
+  consoleMode?: boolean;
+}) {
+  const stores = ['steam', 'epic'].filter((store) => providers.includes(store));
+  const [choice, setChoice] = useState('');
+  const current = stores.includes(choice)
+    ? choice
+    : providerId && stores.includes(providerId)
+      ? providerId
+      : (stores[0] ?? providerId);
+  return (
+    <>
+      {stores.length > 1 && (
+        <nav aria-label="Loja das DLCs" className="flex flex-wrap items-center gap-2">
+          <span className="mr-2 text-sm font-semibold">DLCs por loja</span>
+          {stores.map((store) => (
+            <button
+              type="button"
+              key={store}
+              aria-pressed={store === current}
+              className="saga-filter"
+              onClick={() => setChoice(store)}
+            >
+              {store === 'steam' ? 'Steam' : 'Epic Games'}
+            </button>
+          ))}
+        </nav>
+      )}
+      <StoreDlcList
+        key={current}
+        gameId={gameId}
+        providerId={current}
+        consoleMode={consoleMode}
+        showStatus={stores.length > 1}
+      />
+    </>
+  );
+}
+function StoreDlcList({
+  showStatus,
+  gameId,
+  providerId,
   consoleMode = false,
 }: {
   gameId: string;
   providerId?: string | null;
   consoleMode?: boolean;
+  showStatus: boolean;
 }) {
+  const [term, setTerm] = useState('');
+  const [installed, setInstalled] = useState(false);
   const query = useQuery({
     queryKey: ['game-dlcs', gameId, providerId ?? 'auto'],
     queryFn: () => nexusApi.getGameDlcs(gameId, providerId ?? null),
@@ -70,9 +121,21 @@ export function GameDlcSection({
 
   const data = query.data;
   if (query.isPending || query.isError || !data || !data.supported || data.total_count === 0) {
+    if (showStatus)
+      return query.isPending ? (
+        <Loading>Consultando DLCs…</Loading>
+      ) : query.isError ? (
+        <Notice tone="error">Não foi possível consultar esta loja.</Notice>
+      ) : (
+        <p className="text-sm text-ink-secondary">Nenhuma DLC disponível para exibir nesta loja.</p>
+      );
     return null;
   }
 
+  const items = data.items.filter(
+    (item) =>
+      (!installed || item.installed) && item.name.toLowerCase().includes(term.trim().toLowerCase()),
+  );
   const isEpic = data.provider_id === 'epic';
   const heading = isEpic
     ? data.installed_count > 0
@@ -84,9 +147,7 @@ export function GameDlcSection({
 
   return (
     <section
-      className={
-        consoleMode ? 'mt-8' : 'mt-8 rounded-xl border border-subtle-border bg-surface p-5'
-      }
+      className={consoleMode ? 'mt-8' : 'rounded-2xl border border-subtle-border bg-surface p-5'}
     >
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
@@ -101,8 +162,45 @@ export function GameDlcSection({
         </p>
       </div>
 
+      {!consoleMode && data.items.length > 3 && (
+        <div className="mb-4 flex flex-wrap items-center gap-3">
+          <input
+            type="search"
+            placeholder="Buscar DLC"
+            aria-label="Buscar DLC"
+            className="min-w-36 flex-1 rounded-xl border border-subtle-border bg-canvas px-3 py-2 text-sm"
+            value={term}
+            onChange={(e) => setTerm(e.target.value)}
+          />
+          {data.installed_count > 0 && (
+            <button
+              type="button"
+              className="saga-filter"
+              aria-pressed={installed}
+              onClick={() => setInstalled(!installed)}
+            >
+              Só instaladas
+            </button>
+          )}
+          <span role="status" className="text-xs text-ink-secondary">
+            {items.length} de {data.items.length}
+          </span>
+        </div>
+      )}
+      {items.length === 0 && (
+        <button
+          type="button"
+          className="text-sm text-accent"
+          onClick={() => {
+            setTerm('');
+            setInstalled(false);
+          }}
+        >
+          Nenhum resultado. Limpar filtros
+        </button>
+      )}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        {data.items.map((dlc) => {
+        {items.map((dlc) => {
           const price = formatPrice(dlc.price_cents, dlc.currency);
           return (
             <button

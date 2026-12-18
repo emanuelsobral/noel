@@ -1,6 +1,7 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { HardDrive } from 'lucide-react';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Loading, Notice } from '../components/Feedback';
 import { useConsoleGamepad } from '../hooks/useConsoleGamepad';
 import { formatBytes, providerDisplayName } from '../lib/format';
 import { buildProviderSegments, formatDriveLabel } from '../lib/storage';
@@ -104,20 +105,15 @@ export function ConsoleStorage({
     },
     disabled,
   );
-  if (loading)
-    return (
-      <p role="status" className="px-10 py-5">
-        Carregando armazenamento…
-      </p>
-    );
+  if (loading) return <Loading>Carregando armazenamento…</Loading>;
   if (error || !data)
     return (
-      <div role="alert" className="px-10 py-5">
+      <Notice tone="error" className="mx-10 my-3">
         Não foi possível carregar as unidades.{' '}
         <button type="button" className="console-button" onClick={onRetry}>
           <ControllerButton button="A" /> Tentar novamente
         </button>
-      </div>
+      </Notice>
     );
   if (!data.volumes.length)
     return <p className="px-10 py-5">Nenhuma instalação registrada na biblioteca.</p>;

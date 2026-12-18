@@ -144,6 +144,11 @@ fn metacritic(data: &Value) -> (Option<u64>, Option<String>) {
 }
 pub async fn get(db: &NexusDatabase, id: Uuid) -> Result<Option<GameMedia>, CoreError> {
     db.get_game_detail(id).await?;
+    cached_media(db, id).await
+}
+
+// Internal callers already obtained the ID from the local catalog.
+async fn cached_media(db: &NexusDatabase, id: Uuid) -> Result<Option<GameMedia>, CoreError> {
     let json: Option<String> =
         sqlx::query_scalar("SELECT payload_json FROM game_media WHERE game_id=?1")
             .bind(id.to_string())
@@ -481,6 +486,14 @@ mod tests {
             .execute(db.pool())
             .await?;
         let cached = get(&db, id).await?.ok_or("missing cache")?;
+        assert!(media_fresh(&cached, &[], false));
+        assert!(!media_fresh(&cached, &["changed".into()], false));
+        let mut stale = cached.clone();
+        stale.fetched_at = (chrono::Utc::now() - chrono::Duration::hours(25)).to_rfc3339();
+        assert!(!media_fresh(&stale, &[], false));
+        stale.reference.source = "Steam".into();
+        stale.fetched_at = cached.fetched_at.clone();
+        assert!(!media_fresh(&stale, &[], false));
         assert_eq!(cached.reference.critic_score, Some(89.0));
         assert!(cached.metacritic_score.is_none());
         assert!(get(&db, Uuid::new_v4()).await.is_err());
@@ -1052,7 +1065,7 @@ async fn enforce_retention(
         return Ok(false);
     }
     let _guard = REFRESH_LOCK.lock().await;
-    let Some(mut media) = get(db, id).await? else {
+    let Some(mut media) = cached_media(db, id).await? else {
         return Ok(false);
     };
     if media.images.iter().all(|p| allowed_image(p)) {
@@ -1128,6 +1141,19 @@ pub async fn refresh_scanned_isos(
     refresh_queue(core, changed, true).await
 }
 
+fn media_fresh(media: &GameMedia, sources: &[String], installed: bool) -> bool {
+    if media.configured_sources != sources
+        || (media.reference.source == "Steam" && media.reference.steam_appid.is_none())
+        || (installed && media.images.iter().any(|p| allowed_image(p)))
+    {
+        return false;
+    }
+    chrono::DateTime::parse_from_rfc3339(&media.fetched_at).is_ok_and(|date| {
+        chrono::Utc::now().signed_duration_since(date).num_hours()
+            < if media.images.is_empty() { 24 } else { 168 }
+    })
+}
+
 async fn refresh_queue(
     core: &crate::NexusCore,
     changed: impl Fn(Uuid),
@@ -1148,39 +1174,54 @@ async fn refresh_queue(
     }
     let sources = configured_sources();
     games.sort_by_key(|g| (!g.is_installed, std::cmp::Reverse(g.last_played_at)));
+    let installed: std::collections::HashSet<_> = games
+        .iter()
+        .filter(|g| g.is_installed)
+        .map(|g| g.id)
+        .collect();
+    let mut fresh = std::collections::HashSet::new();
     // Prune first, without waiting for hundreds of provider requests.
-    let cached_ids: Vec<String> = sqlx::query_scalar("SELECT game_id FROM game_media")
-        .fetch_all(core.db().pool())
-        .await
-        .map_err(DatabaseError::from)?;
-    for raw in cached_ids {
-        if let Ok(id) = Uuid::parse_str(&raw)
-            && enforce_retention(core.db(), core.paths(), id)
-                .await
-                .unwrap_or(false)
-        {
-            changed(id);
+    let mut cursor = String::new();
+    loop {
+        crate::background::checkpoint().await;
+        let rows: Vec<(String, String)> = sqlx::query_as(
+            "SELECT game_id,payload_json FROM game_media WHERE game_id > ? ORDER BY game_id LIMIT 128")
+            .bind(&cursor).fetch_all(core.db().pool()).await.map_err(DatabaseError::from)?;
+        if rows.is_empty() {
+            break;
+        }
+        for (raw, json) in rows {
+            cursor = raw;
+            let (Ok(id), Ok(media)) = (
+                Uuid::parse_str(&cursor),
+                serde_json::from_str::<GameMedia>(&json),
+            ) else {
+                continue;
+            };
+            if media.images.iter().any(|p| !allowed_image(p)) {
+                crate::background::checkpoint().await;
+                if enforce_retention(core.db(), core.paths(), id)
+                    .await
+                    .unwrap_or(false)
+                {
+                    changed(id);
+                    continue;
+                }
+            }
+            if media_fresh(&media, &sources, installed.contains(&id)) {
+                fresh.insert(id);
+            }
         }
     }
     for game in games {
-        let old = get(core.db(), game.id).await?;
-        let fresh = old.as_ref().is_some_and(|m| {
-            if m.reference.source == "Steam" && m.reference.steam_appid.is_none() {
-                return false;
-            }
-            chrono::DateTime::parse_from_rfc3339(&m.fetched_at).is_ok_and(|date| {
-                chrono::Utc::now().signed_duration_since(date).num_hours()
-                    < if m.images.is_empty() { 24 } else { 168 }
-            })
-        });
-        let policy_changed = old
-            .as_ref()
-            .is_some_and(|m| game.is_installed && m.images.iter().any(|p| allowed_image(p)));
-        if fresh
-            && !policy_changed
-            && old
-                .as_ref()
-                .is_some_and(|m| m.configured_sources == sources)
+        if fresh.contains(&game.id) {
+            continue;
+        }
+        crate::background::checkpoint().await;
+        // A manual refresh may have populated the cache while the queue was paused.
+        if cached_media(core.db(), game.id)
+            .await?
+            .is_some_and(|m| media_fresh(&m, &sources, game.is_installed))
         {
             continue;
         }

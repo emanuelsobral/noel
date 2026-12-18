@@ -15,6 +15,8 @@ export interface ConsoleInputHandlers {
   onNextTab?: () => void; // RB / R1 / E
   onPrevSubTab?: () => void; // LT / L2 / [
   onNextSubTab?: () => void; // RT / R2 / ]
+  onView?: () => void;
+  onRightStickPress?: () => void;
   onLeftStickPress?: () => void; // L3 / S
   onMenu?: () => void; // Start / Options / R
 }
@@ -212,7 +214,7 @@ export function useConsoleGamepad(
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  // Gamepad polling loop — mounts ONCE, never resets debounce state on re-render
+  // Only the active input layer polls. Resume with a new baseline for held buttons.
   useEffect(() => {
     const syncConnected = () => {
       const pads = navigator.getGamepads
@@ -220,16 +222,11 @@ export function useConsoleGamepad(
         : [];
       setGamepadName(pads[0]?.id ?? null);
     };
-    syncConnected();
-    window.addEventListener('gamepadconnected', syncConnected);
-    window.addEventListener('gamepaddisconnected', syncConnected);
-
     let rafId = 0;
     let activeDir: Direction = null;
     let nextRepeatAt = 0;
     const prevButtons: Record<number, boolean> = {};
     let buttonsInitialized = false;
-    let wasDisabled = disabledRef.current;
 
     const fireDirection = (dir: Exclude<Direction, null>) => {
       const h = handlersRef.current;
@@ -244,6 +241,7 @@ export function useConsoleGamepad(
     let shelfDirection = 0;
     let nextShelfAt = 0;
     const poll = (now: number) => {
+      if (disabledRef.current || document.hidden) return;
       const elapsed = Math.min(40, Math.max(0, now - lastFrame));
       lastFrame = now;
       if (!document.hidden && navigator.getGamepads) {
@@ -252,9 +250,7 @@ export function useConsoleGamepad(
 
         if (pad) {
           // A newly opened page must wait for release before accepting held buttons.
-          // Keep sampling while disabled so closing an overlay cannot replay its input.
-          if (!buttonsInitialized || disabledRef.current || wasDisabled) {
-            wasDisabled = disabledRef.current;
+          if (!buttonsInitialized) {
             pad.buttons.forEach((btn, idx) => {
               prevButtons[idx] = btn.pressed || btn.value > (idx === 6 || idx === 7 ? 0.45 : 0.5);
             });
@@ -358,6 +354,14 @@ export function useConsoleGamepad(
             playConsoleSound('subtab');
             h.onNextSubTab(); // RT / R2
           }
+          if (isEdge(8) && h.onView) {
+            playConsoleSound('action');
+            h.onView();
+          }
+          if (isEdge(11) && h.onRightStickPress) {
+            playConsoleSound('action');
+            h.onRightStickPress();
+          }
           if (isEdge(10) && h.onLeftStickPress) {
             playConsoleSound('action');
             h.onLeftStickPress();
@@ -374,13 +378,29 @@ export function useConsoleGamepad(
       rafId = window.requestAnimationFrame(poll);
     };
 
-    rafId = window.requestAnimationFrame(poll);
+    const restart = () => {
+      window.cancelAnimationFrame(rafId);
+      buttonsInitialized = false;
+      activeDir = null;
+      lastFrame = 0;
+      shelfDirection = 0;
+      if (document.hidden) return;
+      syncConnected();
+      if (!disabled && navigator.getGamepads?.().some((p) => p?.connected)) {
+        rafId = window.requestAnimationFrame(poll);
+      }
+    };
+    restart();
+    document.addEventListener('visibilitychange', restart);
+    window.addEventListener('gamepadconnected', restart);
+    window.addEventListener('gamepaddisconnected', restart);
     return () => {
       window.cancelAnimationFrame(rafId);
-      window.removeEventListener('gamepadconnected', syncConnected);
-      window.removeEventListener('gamepaddisconnected', syncConnected);
+      document.removeEventListener('visibilitychange', restart);
+      window.removeEventListener('gamepadconnected', restart);
+      window.removeEventListener('gamepaddisconnected', restart);
     };
-  }, []);
+  }, [disabled]);
 
   return { gamepadName };
 }

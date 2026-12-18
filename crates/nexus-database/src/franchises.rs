@@ -46,7 +46,7 @@ pub fn is_non_game_extra_or_dlc(title: &str) -> bool {
         "director's cut dlc",
         "deleted scenes",
     ];
-    if NOISE_MARKERS.iter().any(|m| lower.contains(m)) {
+    if crate::extras::is_extra(title) || NOISE_MARKERS.iter().any(|m| lower.contains(m)) {
         return true;
     }
     lower.ends_with(" sdk")

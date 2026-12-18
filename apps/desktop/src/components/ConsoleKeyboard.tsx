@@ -146,7 +146,7 @@ function Keyboard({ target }: { target: TextField }) {
                     setCol(c);
                   }}
                   onClick={() => activate(key)}
-                  className={`min-w-0 flex-1 rounded-lg border px-2 py-3 text-lg font-semibold ${r === row && c === col ? 'border-accent bg-accent text-canvas outline-2 outline-offset-2 outline-accent' : 'border-subtle-border bg-elevated text-ink-primary'}`}
+                  className={`min-w-0 flex-1 rounded-lg border px-2 py-3 text-lg font-semibold ${r === row && c === col ? 'border-accent bg-accent text-on-accent outline-2 outline-offset-2 outline-accent' : 'border-subtle-border bg-elevated text-ink-primary'}`}
                 >
                   {key}
                 </button>

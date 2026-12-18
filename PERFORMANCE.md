@@ -1,5 +1,39 @@
 # PERFORMANCE.md — Metas de Desempenho, Medições e Modos de Execução
 
+## Lote 4 · 14/12/2026
+
+A pesquisa espera 100 ms de pausa na digitação e descarta resultados de pesquisa inativos após 30 s. A fila de atualização da interface agrupou 100 notificações simuladas em uma execução após 800 ms em teste com relógio virtual. As atualizações de arte com ID preservam as capas dos outros jogos. O teste do controle verificou início e interrupção de leitura sem hardware real.
+
+O monitor consulta o PID a cada cinco segundos. Quatro intervalos simulados alternando 4,99 e 5,01 segundos somaram 20 segundos em vez dos 18 obtidos com truncamento individual. O limite de intervalo aceito foi reduzido de 90 para 15 segundos. Uma pausa longa do próprio monitor pode descartar tempo legítimo. Suspensões curtas dentro do limite ainda podem ser contadas. O início e o fim permanecem aproximados pelo intervalo de leitura.
+
+A cópia com WAL passou em PRAGMA integrity_check. Foram conferidas 23 sessões concluídas e cinco recuperadas. Nenhum grupo duplicado por jogo, início e PID, nenhuma duração negativa e nenhum término incompatível com o estado. Não foram medidos FPS, latência real, CPU ou RAM na janela Tauri.
+
+## Lote 3 · 14/12/2026
+
+Duas rodadas de `benchmark_local_startup` com cópias temporárias da base e do WAL. Cada rodada verifica a integridade da cópia com `PRAGMA quick_check`. A medição começa em `NexusCore::initialize` e termina após `get_dashboard_summary`, em perfil debug. O banco original não é aberto para escrita.
+
+| Rodada | Primeira leitura | Mediana das cinco seguintes |
+|---|---:|---:|
+| 1 | 763 ms | 658 ms |
+| 2 | 805 ms | 688 ms |
+
+Esses valores não incluem a WebView, renderização, interação ou sincronizações. Não há comparação antes/depois em condições equivalentes. Para repetir, definir `NEXUS_BENCH_DB` com o caminho do banco estável e executar `cargo test -p nexus-core --test integration_phase1 benchmark_local_startup -- --ignored --nocapture`.
+
+A cópia contém 1.876 jogos e 1.846 galerias. Entre elas, 1.798 têm apenas HTTPS ou nenhuma imagem. O plano da consulta paginada confirmou o uso do índice de game_id. A validação de URLs permanece ativa. O código só examina detalhes para retenção quando há imagens fora da lista de URLs permitidas.
+
+Na interface, a espera fixa de 2.100 ms passou a ser limite para rotas sem dados. O painel ou a biblioteca podem encerrar a espera antes disso, com transição de 150 ms. No núcleo, a manutenção aguarda a primeira leitura local por até cinco segundos, mais 500 ms de margem. A pausa de tarefas em partida é cooperativa. Permanecem pendentes medições com janela e jogo reais.
+
+## Lote 2 · 14/12/2026
+
+Medianas de cinco repetições por condição, no Windows local.
+
+| Medida isolada | Referência | Otimizada |
+|---|---:|---:|
+| UPDATE de classificação da Steam em cópia do banco, mesmos cinco IDs | 424,40 ms | 0,56 ms |
+| Persistência dos mesmos 32 itens Steam em banco de teste aquecido, perfil debug | 40,714 ms em lote completo | 5,572 ms em lote incremental |
+
+O primeiro teste restaurou a situação anterior com rollback a cada tentativa. A medição não inclui montagem inicial do índice de 3.080 AppIDs. O segundo teste usou o mesmo conjunto já lido dos manifestos no benchmark `benchmark_local_steam_batches`. Nenhum dos tempos representa abertura da janela, leitura de disco dos manifestos ou chamadas de rede.
+
 **Versão:** 2.0 (Fase 0 — Baseline de Engenharia de Desempenho)
 
 ---

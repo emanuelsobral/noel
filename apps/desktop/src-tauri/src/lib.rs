@@ -438,11 +438,16 @@ async fn request_install_game(
     state: State<'_, AppState>,
     game_id: String,
     provider_id: String,
+    extra_id: Option<String>,
 ) -> Result<String, String> {
     let g_id = parse_uuid(&game_id)?;
     state
         .core
-        .request_install_game(g_id, provider_id.trim())
+        .request_install_game(
+            g_id,
+            provider_id.trim(),
+            extra_id.as_deref().map(parse_uuid).transpose()?,
+        )
         .await
         .map_err(|e| e.to_string())
 }
@@ -1467,10 +1472,7 @@ async fn list_game_screenshots(
 }
 
 #[tauri::command]
-async fn ensure_game_features(
-    state: State<'_, AppState>,
-    game_id: String,
-) -> Result<bool, String> {
+async fn ensure_game_features(state: State<'_, AppState>, game_id: String) -> Result<bool, String> {
     let gid = parse_uuid(&game_id)?;
     state
         .core
@@ -1698,6 +1700,12 @@ pub fn run() {
         .register_asynchronous_uri_scheme_protocol("nexusart", |ctx, request, responder| {
             let app = ctx.app_handle().clone();
             let uri_path = request.uri().path().trim_matches('/').to_string();
+            // Only the desktop webview can sample game artwork for ambient lighting.
+            let art_origin = match request.headers().get("origin").and_then(|v| v.to_str().ok()) {
+                Some("http://localhost:1420") if cfg!(debug_assertions) => "http://localhost:1420",
+                Some("https://tauri.localhost") => "https://tauri.localhost",
+                _ => "http://tauri.localhost",
+            };
             let range_header = request
                 .headers()
                 .get("range")
@@ -1902,6 +1910,8 @@ pub fn run() {
                                 let response = Response::builder()
                                     .status(StatusCode::PARTIAL_CONTENT)
                                     .header("Content-Type", mime)
+                                    .header("Access-Control-Allow-Origin", art_origin)
+                                    .header("Vary", "Origin")
                                     .header("Accept-Ranges", "bytes")
                                     .header(
                                         "Content-Range",
@@ -1921,6 +1931,8 @@ pub fn run() {
                         let response = Response::builder()
                             .status(StatusCode::OK)
                             .header("Content-Type", mime)
+                            .header("Access-Control-Allow-Origin", art_origin)
+                            .header("Vary", "Origin")
                             .header("Accept-Ranges", "bytes")
                             .header("Content-Length", total_len.to_string())
                             .header("Cache-Control", "public, max-age=3600")
@@ -1946,47 +1958,13 @@ pub fn run() {
                 .map_err(|e| Box::new(e) as Box<dyn std::error::Error>)?;
             let core = Arc::new(core);
 
-            // Trigger initial incremental discovery + automatic account sync + passive session monitor asynchronously
             let bg_core = Arc::clone(&core);
             let media_app = app.handle().clone();
             tauri::async_runtime::spawn(async move {
-                // Start passive non-invasive session monitor immediately (recovers orphaned sessions first)
-                bg_core.start_session_monitor().await;
-
-                if let Err(err) = bg_core.verify_recomps_installations().await {
-                    error!(error = %err, "Erro durante verificação inicial de Recomps");
-                }
-                if let Err(err) = bg_core.run_discovery("startup", None).await {
-                    error!(error = %err, "Erro durante descoberta inicial em segundo plano");
-                }
-                start_logo_lookup(Arc::clone(&bg_core),media_app.clone());
-                let media_core = Arc::clone(&bg_core);
-                tauri::async_runtime::spawn(async move {
-                    if nexus_core::game_media::refresh_library(&media_core, |id| {
-                        let _ = media_app.emit("nexus://game-media-updated", id.to_string());
-                    }).await.is_err() {
-                        error!("Não foi possível concluir a atualização automática das galerias");
-                    }
-                });
-                if let Err(err) = bg_core.sync_local_achievements().await {
-                    error!(error = %err, "Erro durante importação offline inicial de conquistas");
-                }
-                if let Err(err) = bg_core.sync_all_accounts("startup").await {
-                    error!(error = %err, "Erro durante sincronização automática de contas no boot");
-                }
-                if let Err(err) = bg_core.sync_missing_played_achievements().await {
-                    error!(error = %err, "Erro durante sincronização automática de conquistas Steam no boot");
-                }
-
-                // Periodic automatic account synchronization every 30 minutes while running
-                let mut ticker = tokio::time::interval(std::time::Duration::from_secs(30 * 60));
-                ticker.tick().await; // consume immediate initial tick
-                loop {
-                    ticker.tick().await;
-                    if let Err(err) = bg_core.sync_all_accounts("scheduled").await {
-                        error!(error = %err, "Erro durante sincronização automática periódica");
-                    }
-                }
+                bg_core.run_background(
+                    |id| { let _ = media_app.emit("nexus://logo-updated", id.to_string()); },
+                    |id| { let _ = media_app.emit("nexus://game-media-updated", id.to_string()); },
+                ).await;
             });
 
             let close_pref = tauri::async_runtime::block_on(

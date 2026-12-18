@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, GitMerge, Layers, Loader2, Search, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { Loading, Notice } from '../components/Feedback';
 import { formatPlaytime, providerDisplayName } from '../lib/format';
 import { isTauriRuntime, nexusApi } from '../lib/ipc';
 import type { GameCardSummary } from '../types/ipc';
@@ -165,10 +166,10 @@ export function ManualGameMerger() {
                 type="button"
                 disabled={!targetGame || sourceGames.length === 0 || mergeMutation.isPending}
                 onClick={() => mergeMutation.mutate()}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-45"
+                className="inline-flex items-center gap-1.5 rounded-lg action-accent px-3.5 py-1.5 text-xs font-semibold"
               >
                 {mergeMutation.isPending ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <Loader2 className="h-3.5 w-3.5 motion-safe:animate-spin" />
                 ) : (
                   <GitMerge className="h-3.5 w-3.5" />
                 )}
@@ -180,17 +181,7 @@ export function ManualGameMerger() {
       )}
 
       {feedback && (
-        <div
-          role="status"
-          className={`flex items-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${
-            feedback.kind === 'ok'
-              ? 'border-[#2FD187]/40 bg-[#2FD187]/10 text-[#8CF0BE]'
-              : 'border-[#F05D6C]/40 bg-[#F05D6C]/10 text-[#F7A3AC]'
-          }`}
-        >
-          {feedback.kind === 'ok' && <Check className="h-4 w-4 shrink-0" />}
-          <span>{feedback.text}</span>
-        </div>
+        <Notice tone={feedback.kind === 'ok' ? 'success' : 'error'}>{feedback.text}</Notice>
       )}
 
       {/* Search results */}
@@ -199,10 +190,7 @@ export function ManualGameMerger() {
           Digite pelo menos 2 letras para listar jogos da sua biblioteca.
         </p>
       ) : searchQuery.isLoading ? (
-        <div className="flex items-center gap-2 py-4 text-xs text-ink-secondary">
-          <Loader2 className="h-4 w-4 animate-spin text-accent" />
-          Buscando jogos…
-        </div>
+        <Loading>Buscando jogos…</Loading>
       ) : results.length === 0 ? (
         <p className="rounded-xl border border-subtle-border bg-canvas/60 p-4 text-xs text-ink-secondary">
           Nenhum jogo encontrado para "{debouncedSearch}".
@@ -276,7 +264,7 @@ export function ManualGameMerger() {
                     onClick={() => selectAsTarget(game)}
                     className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition ${
                       isTarget
-                        ? 'border-accent bg-accent text-white'
+                        ? 'border-accent action-accent'
                         : 'border-subtle-border bg-surface text-ink-primary hover:border-accent'
                     }`}
                   >

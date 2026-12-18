@@ -26,6 +26,7 @@ export function StoragePage() {
   const setLaunchStatus = useUiStore((s) => s.setLaunchStatus);
 
   const [selectedVolume, setSelectedVolume] = useState<string | null>(null);
+  const [sortByName, setSortByName] = useState(false);
   const [search, setSearch] = useState('');
 
   const storageQuery = useQuery({
@@ -96,14 +97,17 @@ export function StoragePage() {
 
   const visibleGames = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return volumeGames;
-    return volumeGames.filter(
+    const sorted = sortByName
+      ? [...volumeGames].sort((a, b) => a.canonical_title.localeCompare(b.canonical_title, 'pt-BR'))
+      : volumeGames;
+    if (!q) return sorted;
+    return sorted.filter(
       (g) =>
         g.canonical_title.toLowerCase().includes(q) ||
         providerDisplayName(g.provider_id).toLowerCase().includes(q) ||
         g.install_path.toLowerCase().includes(q),
     );
-  }, [volumeGames, search]);
+  }, [volumeGames, search, sortByName]);
 
   const totalSelectedBytes = useMemo(
     () => volumeGames.reduce((sum, g) => sum + (g.size_bytes ?? 0), 0),
@@ -131,18 +135,22 @@ export function StoragePage() {
 
   if (storageQuery.isLoading) {
     return (
-      <div className="min-h-0 flex-1 overflow-y-auto bg-canvas p-6">
+      <div
+        role="status"
+        aria-label="Carregando armazenamento"
+        className="min-h-0 flex-1 overflow-y-auto bg-canvas p-6"
+      >
         <div className="mx-auto w-full max-w-[1920px] space-y-5">
-          <div className="h-14 animate-pulse rounded-2xl bg-surface" />
-          <div className="h-44 animate-pulse rounded-3xl bg-surface" />
-          <div className="h-72 animate-pulse rounded-3xl bg-surface" />
+          <div className="h-14 noel-skeleton rounded-2xl bg-surface" />
+          <div className="h-44 noel-skeleton rounded-3xl bg-surface" />
+          <div className="h-72 noel-skeleton rounded-3xl bg-surface" />
         </div>
       </div>
     );
   }
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden bg-canvas p-6 text-ink-primary">
+    <div className="utility-screen min-h-0 flex-1 overflow-y-auto overflow-x-hidden bg-canvas p-6 text-ink-primary">
       <div className="mx-auto w-full max-w-[1920px] space-y-6 pb-8">
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-subtle-border pb-4">
@@ -183,7 +191,7 @@ export function StoragePage() {
               className="inline-flex items-center gap-1.5 rounded-xl border border-subtle-border bg-elevated px-3.5 py-2 text-xs font-semibold text-ink-primary transition hover:border-accent"
             >
               <RefreshCw
-                className={`h-3.5 w-3.5 ${storageQuery.isFetching ? 'animate-spin' : ''}`}
+                className={`h-3.5 w-3.5 ${storageQuery.isFetching ? 'motion-safe:animate-spin' : ''}`}
               />
               Atualizar
             </button>
@@ -197,7 +205,7 @@ export function StoragePage() {
             onClick={() => setSelectedVolume(null)}
             className={`inline-flex items-center gap-2 rounded-xl border px-4 py-2 text-xs font-bold transition ${
               selectedVolume === null
-                ? 'border-accent bg-accent text-canvas shadow-sm'
+                ? 'border-accent action-accent shadow-sm'
                 : 'border-subtle-border bg-surface text-ink-secondary hover:border-accent/60 hover:text-ink-primary'
             }`}
           >
@@ -214,7 +222,7 @@ export function StoragePage() {
                 onClick={() => setSelectedVolume(vol.volume_root)}
                 className={`inline-flex items-center gap-2 rounded-xl border px-4 py-2 text-xs font-bold transition ${
                   active
-                    ? 'border-accent bg-accent text-canvas shadow-sm'
+                    ? 'border-accent action-accent shadow-sm'
                     : 'border-subtle-border bg-surface text-ink-secondary hover:border-accent/60 hover:text-ink-primary'
                 }`}
               >
@@ -307,15 +315,25 @@ export function StoragePage() {
         <section className="space-y-3 rounded-3xl border border-subtle-border bg-surface p-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-base font-bold text-ink-primary">
-              Instalações ordenadas por tamanho ({visibleGames.length})
+              Instalações ({visibleGames.length})
             </h2>
+            <select
+              aria-label="Ordenar instalações"
+              value={sortByName ? 'name' : 'size'}
+              onChange={(e) => setSortByName(e.target.value === 'name')}
+              className="ml-auto rounded-lg border border-subtle-border bg-canvas p-2 text-sm"
+            >
+              <option value="size">Maior tamanho</option>
+              <option value="name">Nome (A–Z)</option>
+            </select>
             <div className="relative w-full max-w-xs">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-secondary" />
               <input
                 type="search"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Filtrar instalações…"
+                aria-label="Filtrar instalações"
+                placeholder="Jogo, loja ou caminho…"
                 className="w-full rounded-xl border border-subtle-border bg-canvas py-1.5 pl-8 pr-3 text-xs text-ink-primary focus:border-accent focus:outline-none"
               />
             </div>
@@ -350,7 +368,7 @@ export function StoragePage() {
                           hasArtwork={Boolean(entry.cover_cache_path)}
                           artworkPath={entry.cover_cache_path}
                           kind="cover"
-                          fit="cover"
+                          fit="poster"
                         />
                       </div>
                       <div className="min-w-0 flex-1">
@@ -399,7 +417,7 @@ export function StoragePage() {
                         type="button"
                         disabled={launchMutation.isPending}
                         onClick={() => launchMutation.mutate(entry)}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-3 py-1.5 text-xs font-bold text-canvas transition hover:opacity-90 disabled:opacity-50"
+                        className="inline-flex items-center gap-1.5 rounded-xl action-accent px-3 py-1.5 text-xs font-bold transition"
                       >
                         <Play className="h-3.5 w-3.5 fill-current" />
                         Jogar

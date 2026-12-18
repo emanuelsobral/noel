@@ -1,12 +1,47 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { categories, type Entry, tones } from '../lib/sagaTimeline';
 import type { FranchiseShelf, GameCardSummary } from '../types/ipc';
 import { ConsoleFranchiseMosaicCard, ConsoleHomeGameCard } from './ConsoleCards';
 
 export type ConsoleHomeRow =
-  | { id: string; label: string; kind: 'games'; games: GameCardSummary[] }
+  | { id: string; label: string; kind: 'games'; games: GameCardSummary[]; entries?: Entry[] }
   | { id: string; label: string; kind: 'franchises'; shelves: FranchiseShelf[] };
 
+const ShelfCard = memo(function ShelfCard({
+  entry,
+  item,
+  row,
+  col,
+  focused,
+  select,
+}: {
+  entry?: Entry;
+  item: FranchiseShelf | GameCardSummary;
+  row: number;
+  col: number;
+  focused: boolean;
+  select: (row: number, col: number, item: FranchiseShelf | GameCardSummary) => void;
+}) {
+  const onSelect = () => select(row, col, item);
+  return 'games' in item ? (
+    <ConsoleFranchiseMosaicCard shelf={item} focused={focused} onSelect={onSelect} />
+  ) : entry ? (
+    <div className="console-timeline-entry shrink-0 text-center">
+      <div className="saga-year" style={{ color: tones[entry.category] }}>
+        {entry.year ?? 'Sem data'}
+      </div>
+      <ConsoleHomeGameCard game={item} focused={focused} onSelect={onSelect} />
+      <div className="type-meta" style={{ color: tones[entry.category] }}>
+        {categories[entry.category]}
+      </div>
+    </div>
+  ) : (
+    <ConsoleHomeGameCard game={item} focused={focused} onSelect={onSelect} />
+  );
+});
+
 export function ConsoleHomeRows({
+  size = 1,
   rows,
   activeRow,
   columns,
@@ -14,6 +49,7 @@ export function ConsoleHomeRows({
   onOpenGame,
   onOpenFranchise,
 }: {
+  size?: number;
   rows: ConsoleHomeRow[];
   activeRow: number;
   columns: Record<string, number>;
@@ -21,6 +57,17 @@ export function ConsoleHomeRows({
   onOpenGame: (id: string) => void;
   onOpenFranchise: (shelf: FranchiseShelf) => void;
 }) {
+  const actions = useRef({ activeRow, onFocus, onOpenGame, onOpenFranchise });
+  useLayoutEffect(() => {
+    actions.current = { activeRow, onFocus, onOpenGame, onOpenFranchise };
+  }, [activeRow, onFocus, onOpenGame, onOpenFranchise]);
+  const select = useCallback((row: number, col: number, item: FranchiseShelf | GameCardSummary) => {
+    const current = actions.current;
+    current.onFocus(row, col);
+    if (current.activeRow !== row) return;
+    if ('games' in item) current.onOpenFranchise(item);
+    else current.onOpenGame(item.id);
+  }, []);
   const viewport = useRef<HTMLElement>(null);
   const sections = useRef<Record<string, HTMLElement | null>>({});
   const scrollers = useRef<Record<string, HTMLDivElement | null>>({});
@@ -39,7 +86,7 @@ export function ConsoleHomeRows({
     const align = () => {
       host.style.setProperty(
         '--home-poster-height',
-        `${Math.max(140, Math.min(360, host.clientHeight - 290))}px`,
+        `${Math.max(124, Math.min(360 + (size - 1) * 48, host.clientHeight - 290 + (size - 1) * 42))}px`,
       );
       setTranslateY(
         (section === host.querySelector('.console-home-shelf') ? 0 : 64) - section.offsetTop,
@@ -50,7 +97,7 @@ export function ConsoleHomeRows({
     observer.observe(host);
     observer.observe(section);
     return () => observer.disconnect();
-  }, [activeId]);
+  }, [activeId, size]);
 
   // Only settle inactive strips when switching rows vertically (never on horizontal moves).
   useEffect(() => {
@@ -108,7 +155,7 @@ export function ConsoleHomeRows({
             >
               <button
                 type="button"
-                className={`mx-10 text-left text-lg font-bold ${active ? 'text-white' : 'text-ink-secondary'}`}
+                className={`mx-10 text-left type-section ${active ? 'text-white' : 'text-ink-secondary'}`}
                 onClick={() => onFocus(rowIndex, selected)}
               >
                 {row.label}
@@ -128,29 +175,17 @@ export function ConsoleHomeRows({
                 }}
                 className="console-home-strip relative flex gap-5 overflow-x-auto scrollbar-none"
               >
-                {row.kind === 'franchises'
-                  ? row.shelves.map((shelf, col) => (
-                      <ConsoleFranchiseMosaicCard
-                        key={shelf.id}
-                        shelf={shelf}
-                        focused={active && selected === col}
-                        onSelect={() => {
-                          onFocus(rowIndex, col);
-                          if (active) onOpenFranchise(shelf);
-                        }}
-                      />
-                    ))
-                  : row.games.map((game, col) => (
-                      <ConsoleHomeGameCard
-                        key={game.id}
-                        game={game}
-                        focused={active && selected === col}
-                        onSelect={() => {
-                          onFocus(rowIndex, col);
-                          if (active) onOpenGame(game.id);
-                        }}
-                      />
-                    ))}
+                {(row.kind === 'franchises' ? row.shelves : row.games).map((item, col) => (
+                  <ShelfCard
+                    key={item.id}
+                    entry={row.kind === 'games' ? row.entries?.[col] : undefined}
+                    item={item}
+                    focused={active && selected === col}
+                    row={rowIndex}
+                    col={col}
+                    select={select}
+                  />
+                ))}
               </div>
             </section>
           );

@@ -1,5 +1,121 @@
 # CHANGELOG.md — Histórico de Alterações
 
+## Revisão da Home e navegação · 18/12/2026
+
+O indicador acompanha a aba ativa. A volta à página anterior tem animação própria. A Home ganhou um banner maior com ações arredondadas na base. As fileiras reservam espaço para a iluminação e para duas linhas de título.
+
+## P6 · Ambientação dinâmica · 15/12/2026
+
+A iluminação usa as cores das artes na Home, na Biblioteca e nas fichas. Escolha Desligada, Suave, Equilibrada ou Intensa em Aparência ou nas configurações do Console. As sagas mantêm o próprio fundo.
+
+## P4 · Busca global · 15/12/2026
+
+Ctrl + K abre a busca sobre a tela atual. Use > para comandos ou Ctrl + Enter para filtrar a Biblioteca. A lupa no início do Console também responde a View / Create. O histórico local guarda até oito termos e pode ser apagado.
+
+## P3 · Início personalizável · 15/12/2026
+
+Personalizar no início permite escolher fileiras, fixar jogos, priorizar franquias e definir o banner no PC ou o fundo de jogos no Console. RS/R3 abre o editor no Console. Restaurar padrão afeta apenas o modo atual depois de salvar.
+
+## P2 · Microinterações e transições · 15/12/2026
+
+A ficha no PC abre a partir do clique na capa. Páginas, abas do Console, favoritos, conquistas e ações da grade receberam transições com suporte a movimento reduzido. Escape no menu da grade devolve o foco ao botão de ações.
+
+## P1.1 · Avisos e carregamentos · 14/12/2026
+
+Avisos de erro, atenção e sucesso agora têm ícones próprios no Console. A ficha evita mensagens duplicadas. Modais e páginas usam os componentes comuns e respeitam a preferência por movimento reduzido nos indicadores de atividade.
+
+## P1 · Abertura e avisos · 14/12/2026
+
+A marca NOEL aparece em sequência na abertura. Avisos e carregamentos compartilham ícones, cores do tema e tratamento de movimento reduzido no PC e Console.
+
+## Apresentação · Marca e instalador · 14/12/2026
+
+Marca vetorial NOEL com o N original no PC, Console e abertura. Ícones do Windows e imagens do NSIS atualizados. Instalador Tauri animado em apps/installer/ui com suporte a movimento reduzido.
+
+## C4 · Revisão visual · 14/12/2026
+
+Foco destacado ao voltar à linha do tempo com mouse ou teclado. A saga volta inteira quando cabe no painel. Menus da ficha seguem o tema. Rolagem de atalhos e transições respeitam movimento reduzido. Contraste de fundo reforçado no Console.
+
+## C3 · Temas personalizados · 14/12/2026
+
+Temas próprios no PC e no Console. Criar a partir da paleta ativa, nomear, editar, duplicar e excluir com confirmação. Controles de fundo, painéis, superfície elevada, bordas, destaque, iluminação e arredondamento.
+
+## C3 · Temas e personalização · 14/12/2026
+
+Prévia compartilhada com paisagem vetorial, Jogar, estado Instalado e indicação do tema ativo. Filtros de saga seguem a paleta. Mantidos os dez IDs de tema.
+
+## C2 · Tipografia e leitura · 14/12/2026
+
+Escala de leitura em rem para destaques, seções, ações, texto corrido, metadados e dados numéricos. Home e grade de PC com títulos de até duas linhas. No Console, anos tabulares, colunas de saga uniformes, etiquetas maiores e rodapé adaptável.
+
+## C1 · Cor funcional · 14/12/2026
+
+Ações sólidas usam tinta #090B10 nas dez paletas. Hover acompanha o tema e ações pressionadas, desabilitadas e com foco têm estilos próprios. Removidos os 43 usos do azul fixo de hover nos componentes TSX.
+
+## D4 · Console e telas utilitárias · 14/12/2026
+
+Console com foco reforçado, filtros roláveis e atalho de fundo na saga. Prévia de temas, símbolos de controle, ordenação do armazenamento, busca nas integrações e ajustes em clássicos e na lista de desejos. Vídeos de arte respeitam visibilidade e movimento reduzido.
+
+## D3.3 · Ficha, coleções, conquistas e Replay · 14/12/2026
+
+Ficha com navegação entre seções, edição identificada, galeria 16:9 com foco restaurado e filtros de DLC por loja, nome e instalação. Hall da Fama com capas completas em Estatísticas e Perfil Gamer. Revisados capítulos do Replay e diálogo de conquistas.
+Corrigida a navegação dupla da galeria por teclado e a exibição de 0% quando o total de conquistas é desconhecido.
+
+## D3.2 · Complementos por plataforma e capas · 14/12/2026
+
+Na Biblioteca, os servidores de teste, trilhas sonoras e ferramentas com um jogo principal identificável na mesma loja ficam em Plataformas e instalações → Ferramentas e complementos. O botão principal ignora as instalações auxiliares. O agrupamento é calculado sem excluir cadastros. As capas da linha do tempo, do Início e da grade usam a imagem completa sobre um fundo desfocado.
+A versão de testes do Rainbow Six Siege deixa de substituir o nome e a instalação principal da Steam.
+
+## D3.2 · Linha do tempo das franquias · 14/12/2026
+
+Linha por lançamento com datas desconhecidas ao final e categorias com texto e cor. Emuladores pode ser combinado com a categoria. O PC permite ordenar por nome e tempo jogado e recupera a seleção ao voltar da ficha.
+Mantidos o wallpaper personalizável, as subdivisões específicas das franquias e o lançamento rápido.
+
+## D3.1 · Franquias e capas · 14/12/2026
+
+Cartões horizontais com capas em leque e fundo personalizável por franquia no PC e no modo Console. Ajustado o preenchimento das capas e o hover no Início e na grade da Biblioteca.
+Preservadas as preferências de fundo existentes. Arte padrão quando a imagem personalizada falha.
+
+## 14/12/2026 · D2
+
+- Início com destaque reduzido, capas verticais em Continuar jogando, franquias e coleções antes de Recém-adicionados. Sem histórico, o Início oferece instalados ou acesso à Biblioteca.
+- Biblioteca com atalhos, filtros em janela, controles de visualização agrupados, carregamento adaptável e preservação da posição na grade.
+- O botão + permite escolher Jogo ou Aplicativo. A edição de itens exclusivamente manuais permite corrigir a categoria. Aplicativos usam Abrir na grade e nos detalhes.
+- Reorganização das regras CSS de botões e capas para eliminar os seis avisos de especificidade sem suprimir verificações.
+
+## 14/12/2026 · D1
+
+- A navegação do PC passou da lateral para o topo. O menu Mais reúne dez destinos e a barra mantém os acessos rápidos. Jogos fixados, sessão ativa e descoberta usam uma faixa condicional.
+- Ajustes de tipografia, contraste, busca por Ctrl+K e retorno de foco com Esc. Cinco novos testes de navegação.
+
+## 14/12/2026 · Lote 4
+
+- Corrigido o filtro de coleção na Home. Rolagem preservada no retorno aos painéis e grades. A pesquisa aguarda uma pausa na digitação.
+- Atualização individual de artes por jogo, agrupamento de notificações e remoção de consultas duplicadas ao terminar a descoberta na Home e biblioteca.
+- Pausa de WebM fora da área visível e com movimento reduzido. A leitura contínua do controle respeita conexão e visibilidade da janela. Cards do Console reutilizam renderizações.
+- Frações acumuladas entre leituras do monitor, proteção contra duração regressiva e encerramentos duplicados. Histórico e estatísticas são atualizados no fim da sessão.
+
+## 14/12/2026 · Lote 3
+
+- A abertura acompanha a resposta do painel ou da biblioteca, com limite de espera em outras rotas. A limpeza de ícones antigos e a leitura de DLCs da Epic foram adiadas.
+- O monitor verifica o processo ativo por PID e horário de início. A atualização do cronômetro deixou de recarregar estatísticas e painel a cada evento.
+- Filas automáticas aguardam o fim da partida entre unidades de trabalho. A sincronização periódica espera 30 minutos após a rodada anterior e respeita operações manuais em andamento.
+- A galeria verifica o cache em páginas de 128 registros e preserva a checagem de elegibilidade de arquivos locais.
+
+## Em desenvolvimento · lote 2 · 14/12/2026
+
+- Classificação de softwares Steam por índice, persistência incremental e gravações em lote.
+- Removidas as repetições de conquistas locais e de verificação de Recomps no fluxo de abertura. Conquistas idênticas mantêm o registro original.
+- Nova tentativa automática de conquistas Steam com prazo por motivo e conta. A atualização manual continua disponível.
+- Leitura defensiva do catálogo e da biblioteca Epic v2. Migração aditiva 0013.
+
+## Em desenvolvimento · estabilização, lote 1 · 13/12/2026
+
+- Protegidos os vínculos de jogos e o histórico nas limpezas automáticas. A migração 0012 mantém os vínculos atuais ativos.
+- Reservada a escrita SQLite antes da leitura na mesma transação, com novas tentativas limitadas para importações idempotentes.
+- Corrigida a perda do controle de cancelamento ao substituir uma operação. Integrações indica quando a descoberta ou sincronização ficou incompleta.
+- Desativada a fusão automática de jogos preexistentes na abertura. A associação na importação e a fusão manual permanecem disponíveis.
+
 ## Big Picture (Etapas 7 & 9), Redesign Modo PC (1–9), Wishlist Steam/ITAD, DLCs e Otimização · 09/12/2026
 
 - **Galeria Cinema 16:9 + Filmstrip + Lightbox:** implementada no Big Picture e no Modo PC, com imagem inteira (`object-contain`), miniaturas centralizadas e tela cheia (`92vw × 88vh`).

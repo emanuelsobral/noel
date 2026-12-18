@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
+import { Notice } from '../components/Feedback';
 import { nexusApi } from '../lib/ipc';
 
 const CREDENTIALS = [
@@ -12,7 +13,7 @@ const CREDENTIALS = [
   ['deepl_key', 'DeepL API Free · chave de tradução (opcional)'],
 ];
 
-export function DescriptionApiSettings() {
+export function DescriptionApiSettings({ desktop = false }: { desktop?: boolean }) {
   const client = useQueryClient();
   const [values, setValues] = useState<Record<string, string>>({});
   const [sgdbDraft, setSgdbDraft] = useState('');
@@ -101,6 +102,23 @@ export function DescriptionApiSettings() {
 
   const currentSteamId = steamIdDraft || steamStatus.data?.steam_id || '';
 
+  const steamOrganization = (
+    <div className="mt-6 border-t border-subtle-border pt-5">
+      <h3 className="font-semibold">Organização da Steam</h3>
+      <p className="my-2 text-sm text-ink-secondary">
+        Usa a chave Steam já configurada para separar softwares da biblioteca de jogos e das
+        estatísticas. Também executado na sincronização Steam.
+      </p>
+      <button
+        type="button"
+        className="console-button"
+        disabled={classify.isPending}
+        onClick={() => classify.mutate()}
+      >
+        {classify.isPending ? 'Classificando…' : 'Separar softwares da Steam'}
+      </button>
+    </div>
+  );
   return (
     <section className="rounded-xl border border-subtle-border bg-surface p-5 md:col-span-2">
       <h2 className="mb-3 text-xl font-bold">APIs e credenciais de provedores</h2>
@@ -109,17 +127,17 @@ export function DescriptionApiSettings() {
         Configure apenas os provedores que quiser usar.
       </p>
       {error && (
-        <p role="alert" className="mb-4 text-status-danger">
+        <Notice tone="error" className="mb-4">
           {String(error)}
-        </p>
+        </Notice>
       )}
-      {notice && (
-        <p role="status" className="mb-4 text-accent">
-          {notice}
-        </p>
-      )}
+      {notice && <Notice className="mb-4">{notice}</Notice>}
 
-      <div className="max-w-3xl space-y-6">
+      <div
+        className={
+          desktop ? 'grid gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]' : 'max-w-3xl space-y-6'
+        }
+      >
         <div className="rounded-xl border border-subtle-border bg-canvas/50 p-4 space-y-4">
           <h3 className="text-base font-bold text-ink-primary">
             Artes e Biblioteca (SteamGridDB &amp; Steam)
@@ -218,9 +236,16 @@ export function DescriptionApiSettings() {
               )}
             </div>
           </div>
+          {desktop && steamOrganization}
         </div>
 
-        <div className="space-y-4">
+        <div
+          className={
+            desktop
+              ? 'min-w-0 space-y-4 rounded-xl border border-subtle-border bg-canvas/50 p-4'
+              : 'space-y-4'
+          }
+        >
           <h3 className="text-base font-bold text-ink-primary">
             Descrições, imagens, notas e tradução
           </h3>
@@ -244,63 +269,62 @@ export function DescriptionApiSettings() {
           >
             Obter chave RAWG
           </button>
-          {CREDENTIALS.map(([name, label]) => (
-            <div key={name}>
-              <label className="block text-sm font-medium">
-                {label}
-                <input
-                  type="password"
-                  autoComplete="off"
-                  className="my-2 w-full rounded-lg border border-subtle-border bg-elevated p-3 text-ink-primary"
-                  aria-label={label}
-                  placeholder={
-                    status.data?.includes(name)
-                      ? 'Configurada — digite para substituir'
-                      : 'Não configurada'
-                  }
-                  value={values[name] ?? ''}
-                  onChange={(event) => setValues((old) => ({ ...old, [name]: event.target.value }))}
-                />
-              </label>
-              <div className="flex flex-wrap gap-3">
-                <button
-                  type="button"
-                  className="console-button"
-                  disabled={!values[name]?.trim() || credential.isPending}
-                  onClick={() => credential.mutate({ name, value: values[name] })}
-                >
-                  Salvar {label}
-                </button>
-                {status.data?.includes(name) && (
+          <div className={desktop ? 'grid gap-x-5 gap-y-4 md:grid-cols-2' : 'space-y-4'}>
+            {CREDENTIALS.map(([name, label]) => (
+              <div
+                key={name}
+                className={
+                  desktop
+                    ? 'flex min-w-0 flex-col justify-end border-t border-subtle-border pt-4 md:last:col-span-2'
+                    : ''
+                }
+              >
+                <label className="block text-sm font-medium">
+                  {label}
+                  <input
+                    type="password"
+                    autoComplete="off"
+                    className="my-2 w-full rounded-lg border border-subtle-border bg-elevated p-3 text-ink-primary"
+                    aria-label={label}
+                    placeholder={
+                      status.data?.includes(name)
+                        ? 'Configurada — digite para substituir'
+                        : 'Não configurada'
+                    }
+                    value={values[name] ?? ''}
+                    onChange={(event) =>
+                      setValues((old) => ({ ...old, [name]: event.target.value }))
+                    }
+                  />
+                </label>
+                <div className="flex flex-wrap gap-3">
                   <button
                     type="button"
                     className="console-button"
-                    disabled={credential.isPending}
-                    onClick={() => credential.mutate({ name, value: '' })}
+                    aria-label={`Salvar ${label}`}
+                    disabled={!values[name]?.trim() || credential.isPending}
+                    onClick={() => credential.mutate({ name, value: values[name] })}
                   >
-                    Remover credencial
+                    Salvar {desktop ? label.split(' (')[0] : label}
                   </button>
-                )}
+                  {status.data?.includes(name) && (
+                    <button
+                      type="button"
+                      className="console-button"
+                      aria-label={`Remover credencial ${label}`}
+                      disabled={credential.isPending}
+                      onClick={() => credential.mutate({ name, value: '' })}
+                    >
+                      Remover credencial
+                    </button>
+                  )}
+                </div>
               </div>
-            </div>
-          ))}
+            ))}
+          </div>
         </div>
       </div>
-      <div className="mt-6 border-t border-subtle-border pt-5">
-        <h3 className="font-semibold">Organização da Steam</h3>
-        <p className="my-2 text-sm text-ink-secondary">
-          Usa a chave Steam já configurada para separar softwares da biblioteca de jogos e das
-          estatísticas. Também executado na sincronização Steam.
-        </p>
-        <button
-          type="button"
-          className="console-button"
-          disabled={classify.isPending}
-          onClick={() => classify.mutate()}
-        >
-          {classify.isPending ? 'Classificando…' : 'Separar softwares da Steam'}
-        </button>
-      </div>
+      {!desktop && steamOrganization}
     </section>
   );
 }

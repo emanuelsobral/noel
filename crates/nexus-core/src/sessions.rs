@@ -14,7 +14,7 @@ use crate::events::EventSink;
 const POLL_INTERVAL_SECS: u64 = 5;
 const CHECKPOINT_INTERVAL_SECS: i64 = 60;
 const UI_TICK_EMIT_INTERVAL_SECS: i64 = 15;
-const MAX_NORMAL_TICK_SECS: i64 = 90;
+const MAX_NORMAL_TICK_SECS: i64 = 15;
 const INSTALLATIONS_REFRESH_TICKS: u32 = 12; // every ~60s
 
 /// Known launcher bootstrappers, web helpers, anticheat services, and uninstallers
@@ -91,6 +91,7 @@ struct TrackedSession {
     exe_name: String,
     pid: Pid,
     process_start_time: u64,
+    remainder: Duration,
     accumulated_secs: i64,
     last_checkpoint_secs: i64,
     last_emit_secs: i64,
@@ -107,6 +108,14 @@ pub struct SessionMonitor {
 impl SessionMonitor {
     /// Recovers orphaned sessions from any prior crash and spawns the passive background monitor.
     pub async fn start(db: NexusDatabase, events: Arc<dyn EventSink>) -> Self {
+        Self::start_with_activity(db, events, Default::default()).await
+    }
+
+    pub(crate) async fn start_with_activity(
+        db: NexusDatabase,
+        events: Arc<dyn EventSink>,
+        activity: crate::background::Activity,
+    ) -> Self {
         match db.recover_orphaned_sessions().await {
             Ok(0) => {}
             Ok(count) => info!(count, "Sessões de jogo órfãs recuperadas na inicialização"),
@@ -117,7 +126,7 @@ impl SessionMonitor {
         let loop_cancel = cancel.clone();
 
         tokio::spawn(async move {
-            run_monitor_loop(db, events, loop_cancel).await;
+            run_monitor_loop(db, events, loop_cancel, activity).await;
         });
 
         Self { cancel }
@@ -132,6 +141,7 @@ async fn run_monitor_loop(
     db: NexusDatabase,
     events: Arc<dyn EventSink>,
     cancel: CancellationToken,
+    activity: crate::background::Activity,
 ) {
     let mut sys = System::new();
     let refresh_kind = ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet);
@@ -164,36 +174,27 @@ async fn run_monitor_loop(
                         active: false,
                     });
                 }
+                activity.playing(false);
                 debug!("Monitor passivo de sessões encerrado com segurança");
                 break;
             }
             _ = interval.tick() => {
                 let now_instant = Instant::now();
                 let now_wall = Utc::now();
-                let mono_delta = now_instant.saturating_duration_since(last_instant).as_secs() as i64;
-                let wall_delta = now_wall.signed_duration_since(last_wall).num_seconds();
-                let safe_delta = compute_safe_tick_delta(mono_delta, wall_delta, MAX_NORMAL_TICK_SECS);
+                let elapsed = now_instant.saturating_duration_since(last_instant);
+                let wall = now_wall.signed_duration_since(last_wall);
                 last_instant = now_instant;
                 last_wall = now_wall;
 
-                ticks_since_refresh += 1;
-                if ticks_since_refresh >= INSTALLATIONS_REFRESH_TICKS {
-                    ticks_since_refresh = 0;
-                    if let Ok(fresh) = db.list_installations_for_session_monitor().await {
-                        installs = fresh;
-                    }
-                }
-
-                sys.refresh_processes_specifics(ProcessesToUpdate::All, true, refresh_kind);
-
                 // 1. Check if current tracked session is still alive (matching PID + start_time)
                 if let Some(mut sess) = active.take() {
+                    sys.refresh_processes_specifics(ProcessesToUpdate::Some(&[sess.pid]), true, refresh_kind);
                     let still_running = sys.process(sess.pid).is_some_and(|p| {
                         p.start_time() == sess.process_start_time
                     });
 
                     if still_running {
-                        sess.accumulated_secs += safe_delta;
+                        sess.accumulated_secs += credit_tick(&mut sess.remainder, elapsed, wall);
 
                         if sess.accumulated_secs - sess.last_checkpoint_secs >= CHECKPOINT_INTERVAL_SECS {
                             if let Err(err) = db
@@ -234,6 +235,8 @@ async fn run_monitor_loop(
                         {
                             warn!(error = %err, "Falha ao finalizar sessão de jogo no SQLite");
                         }
+                        activity.playing(false);
+                        ticks_since_refresh = INSTALLATIONS_REFRESH_TICKS;
                         events.emit_session_updated(ActiveSessionEvent {
                             session_id: sess.session_id,
                             game_id: sess.game_id,
@@ -245,6 +248,16 @@ async fn run_monitor_loop(
                         });
                     }
                 }
+
+                ticks_since_refresh += 1;
+                if ticks_since_refresh >= INSTALLATIONS_REFRESH_TICKS {
+                    ticks_since_refresh = 0;
+                    if let Ok(fresh) = db.list_installations_for_session_monitor().await {
+                        installs = fresh;
+                    }
+                }
+
+                sys.refresh_processes_specifics(ProcessesToUpdate::All, true, refresh_kind);
 
                 // 2. Scan running processes for a known installed game
                 if installs.is_empty() {
@@ -279,6 +292,7 @@ async fn run_monitor_loop(
                         .await
                     {
                         Ok(session_id) => {
+                            activity.playing(true);
                             info!(
                                 game = %inst.canonical_title,
                                 provider = %inst.provider_id,
@@ -302,6 +316,7 @@ async fn run_monitor_loop(
                                 exe_name,
                                 pid,
                                 process_start_time: start_time,
+                                remainder: Duration::ZERO,
                                 accumulated_secs: 0,
                                 last_checkpoint_secs: 0,
                                 last_emit_secs: 0,
@@ -384,6 +399,21 @@ pub fn match_process_to_installation<'a>(
     best.map(|(_, inst)| inst)
 }
 
+// Keep fractional time across polls. Ignore long gaps and wall-clock reversals.
+fn credit_tick(remainder: &mut Duration, elapsed: Duration, wall: chrono::TimeDelta) -> i64 {
+    let Ok(wall) = wall.to_std() else {
+        return 0;
+    };
+    let limit = Duration::from_secs(MAX_NORMAL_TICK_SECS as u64);
+    if elapsed > limit || wall > limit || wall.is_zero() {
+        return 0;
+    }
+    *remainder += elapsed;
+    let seconds = remainder.as_secs();
+    *remainder -= Duration::from_secs(seconds);
+    seconds as i64
+}
+
 /// Guards session elapsed time against Windows sleep/hibernate/clock jumps.
 /// Any tick whose wall-clock or monotonic delta exceeds `max_normal_tick_secs` returns `0`.
 pub fn compute_safe_tick_delta(
@@ -461,6 +491,31 @@ mod tests {
             &installs,
         );
         assert!(m3.is_none());
+    }
+
+    #[test]
+    fn preserves_fractional_polls_and_excludes_suspension() {
+        let mut rest = Duration::ZERO;
+        let mut total = 0;
+        for ms in [4990, 5010, 4990, 5010] {
+            total += credit_tick(
+                &mut rest,
+                Duration::from_millis(ms),
+                chrono::TimeDelta::milliseconds(ms as i64),
+            );
+        }
+        assert_eq!(total, 20);
+        for gap in [30, 3600, -20] {
+            assert_eq!(
+                credit_tick(
+                    &mut rest,
+                    Duration::from_secs(5),
+                    chrono::TimeDelta::seconds(gap)
+                ),
+                0
+            );
+        }
+        assert_eq!(rest, Duration::ZERO);
     }
 
     #[test]

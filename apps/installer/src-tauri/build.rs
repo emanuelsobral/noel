@@ -9,7 +9,7 @@ fn main() {
     println!("cargo:rerun-if-env-changed=NOEL_PAYLOAD_EXE");
     println!("cargo:rerun-if-changed=icons/icon.ico");
     println!("cargo:rerun-if-changed=icons/icon.png");
-    println!("cargo:rerun-if-changed=../dist/index.html");
+    println!("cargo:rerun-if-changed=../ui");
 
     let out_dir = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"));
     let payload_out = out_dir.join("noel.zlib");

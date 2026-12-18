@@ -87,10 +87,41 @@ async fn end_to_end_discovery_manual_game_and_idempotency() -> Result<(), Box<dy
         Some("Modo Master finalizado")
     );
 
+    // Inject a single failed write after a clean import. The failed row and its
+    // user data must survive, and the previous successful timestamp must stand.
+    let before: String =
+        sqlx::query_scalar("SELECT last_synced_at FROM providers WHERE id='steam'")
+            .fetch_one(db.pool())
+            .await?;
+    sqlx::query(
+        "CREATE TRIGGER reject_one BEFORE UPDATE ON provider_games
+        WHEN OLD.external_id='105600' BEGIN SELECT RAISE(ABORT, 'fixture failure'); END",
+    )
+    .execute(db.pool())
+    .await?;
+    let partial = engine
+        .run_discovery("test", Some("steam"), CancellationToken::new())
+        .await?;
+    assert_eq!(partial.status, "partial");
+    assert_eq!(partial.total_discovered, 1);
+    let after: (String, Option<String>) =
+        sqlx::query_as("SELECT last_synced_at, last_error FROM providers WHERE id='steam'")
+            .fetch_one(db.pool())
+            .await?;
+    assert_eq!(after.0, before);
+    assert!(after.1.is_some());
+    let retained = db.get_game_detail(terraria.id).await?;
+    assert!(retained.is_favorite);
+    assert!(!retained.installations.is_empty());
+    sqlx::query("DROP TRIGGER reject_one")
+        .execute(db.pool())
+        .await?;
+
     // Add a manual game and confirm persistence + FTS5 search
     let manual_exe = temp.path().join("IndieGame.exe");
     std::fs::write(&manual_exe, b"MZ")?;
     let manual_inst = ManualProvider::build_manual_installation(&ManualGameInput {
+        is_software: false,
         title: "Celeste Portátil".into(),
         executable_path: manual_exe.to_string_lossy().to_string(),
         working_dir: None,
@@ -108,6 +139,40 @@ async fn end_to_end_discovery_manual_game_and_idempotency() -> Result<(), Box<dy
         .await?;
     assert_eq!(fts_hits.len(), 1);
     assert_eq!(fts_hits[0].canonical_title, "Celeste Portátil");
+
+    let app_exe = temp.path().join("Editor.exe");
+    std::fs::write(&app_exe, b"MZ")?;
+    let mut input = ManualGameInput {
+        is_software: true,
+        title: "Editor local".into(),
+        executable_path: app_exe.to_string_lossy().to_string(),
+        working_dir: None,
+        args: vec![],
+        origin_label: None,
+        monitor_process_name: None,
+    };
+    let app = ManualProvider::build_manual_installation(&input)?;
+    let id = db.upsert_discovered_installation(&app).await?;
+    let filter = LibraryFilter {
+        software_only: true,
+        search: Some("Editor".into()),
+        ..Default::default()
+    };
+    let apps = db.list_games(&filter).await?;
+    assert_eq!(apps.len(), 1);
+    assert_eq!(apps[0].id, id);
+    let games = LibraryFilter {
+        search: Some("Editor".into()),
+        ..Default::default()
+    };
+    assert!(db.list_games(&games).await?.is_empty());
+    input.is_software = false;
+    let changed = ManualProvider::build_manual_installation(&input)?;
+    db.update_manual_game(id, &changed).await?;
+    assert!(db.list_games(&filter).await?.is_empty());
+    assert_eq!(db.list_games(&games).await?[0].id, id);
+    db.update_manual_game(id, &app).await?;
+    assert_eq!(db.list_games(&filter).await?[0].id, id);
     Ok(())
 }
 
@@ -174,5 +239,103 @@ async fn validates_real_local_steam_discovery_and_fts5_benchmark()
         "expected every real Steam game to resolve a local banner"
     );
     assert!(volumes.len() >= 2, "expected >= 2 volumes, got {volumes:?}");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "real_machine_validation"]
+async fn benchmark_local_steam_batches() -> Result<(), Box<dyn std::error::Error>> {
+    use nexus_providers::{DiscoveryContext, GameProvider, OperationOutcome};
+    let temp = TempDir::new()?;
+    let db = NexusDatabase::connect_file(&temp.path().join("benchmark.db")).await?;
+    let steam = SteamProvider::new();
+    let ctx = DiscoveryContext::new(CancellationToken::new());
+    let OperationOutcome::Supported(items) = steam.discover_installations(&ctx).await? else {
+        return Err("Steam discovery unavailable".into());
+    };
+    assert!(!items.is_empty());
+    db.upsert_provider_descriptor(&steam.descriptor()).await?;
+    for batch in items.chunks(32) {
+        db.import_chunk(batch, false).await?;
+    }
+    for incremental in [false, true] {
+        let mut times = Vec::new();
+        for _ in 0..5 {
+            let start = Instant::now();
+            let mut changed = 0;
+            for batch in items.chunks(32) {
+                changed += db.import_chunk(batch, incremental).await?;
+            }
+            times.push(start.elapsed().as_micros());
+            assert_eq!(changed, if incremental { 0 } else { items.len() });
+        }
+        times.sort_unstable();
+        println!(
+            "Steam items={} incremental={incremental} median_us={}",
+            items.len(),
+            times[2]
+        );
+    }
+    db.pool().close().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn startup_defers_legacy_icon_cleanup() -> Result<(), Box<dyn std::error::Error>> {
+    let temp = TempDir::new()?;
+    let paths = NexusPaths::from_root(temp.path().to_owned())?;
+    let icon = paths.icons_dir.join("legacy.png");
+    std::fs::write(&icon, b"fixture")?;
+    let core = NexusCore::initialize(paths, Arc::new(NoopEventSink)).await?;
+    core.get_dashboard_summary().await?;
+    assert!(icon.is_file());
+    assert!(core.get_preference("icon_cleanup_v1").await?.is_none());
+    core.db().pool().close().await;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "Read-only local SQLite snapshot, no discovery or online services"]
+async fn benchmark_local_startup() -> Result<(), Box<dyn std::error::Error>> {
+    let temp = TempDir::new()?;
+    let paths = NexusPaths::from_root(temp.path().to_owned())?;
+    let source =
+        std::path::PathBuf::from(std::env::var_os("NEXUS_BENCH_DB").ok_or("set NEXUS_BENCH_DB")?);
+    let mut wal = source.as_os_str().to_owned();
+    wal.push("-wal");
+    // Only the disposable copy may create SQLite sidecars. Reject a changing source.
+    let version = || -> std::io::Result<_> {
+        Ok((
+            std::fs::metadata(&source)?.modified()?,
+            if std::path::Path::new(&wal).try_exists()? {
+                Some(std::fs::metadata(&wal)?.modified()?)
+            } else {
+                None
+            },
+        ))
+    };
+    let before = version()?;
+    std::fs::copy(&source, &paths.db_path)?;
+    if before.1.is_some() {
+        std::fs::copy(&wal, paths.data_dir.join("nexus.db-wal"))?;
+    }
+    assert_eq!(before, version()?, "source changed during snapshot");
+    let mut samples = Vec::new();
+    for _ in 0..6 {
+        let start = Instant::now();
+        let core = NexusCore::initialize(paths.clone(), Arc::new(NoopEventSink)).await?;
+        core.get_dashboard_summary().await?;
+        samples.push(start.elapsed().as_millis());
+        let check: String = sqlx::query_scalar("PRAGMA quick_check")
+            .fetch_one(core.db().pool())
+            .await?;
+        assert_eq!(check, "ok");
+        core.db().pool().close().await;
+    }
+    samples[1..].sort_unstable();
+    println!(
+        "startup first_ms={} warm_median_ms={}",
+        samples[0], samples[3]
+    );
     Ok(())
 }

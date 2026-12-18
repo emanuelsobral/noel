@@ -1,5 +1,6 @@
 import { Clock, HardDrive, LibraryBig, Trophy } from 'lucide-react';
 import { type CSSProperties, memo, type Ref, useEffect, useMemo, useState } from 'react';
+import { ArtworkMedia } from '../components/ArtworkMedia';
 import { formatPlaytime, providerDisplayName } from '../lib/format';
 import {
   FRANCHISE_BG_EVENT,
@@ -19,12 +20,13 @@ interface ConsoleGamePosterCardProps {
   rankBadge?: number;
   accentColor?: 'blue' | 'emerald' | 'gold';
   compact?: boolean;
+  desktop?: boolean;
 }
 
 /**
  * Flagship 10-foot poster card matching NEXUS PC quality:
  * - Ambient blurred cover fill behind `fit="contain"` (zero black letterbox bars)
- * - Animated artwork plays automatically on the focused card (`isHovered={focused}`)
+ * - Animated artwork plays automatically on the focused card (`isHovered={focused||hover}`)
  * - PS5 / Steam Deck luminous focus halo, elevation, and crisp metadata badges
  */
 export const ConsoleGamePosterCard = memo(function ConsoleGamePosterCard({
@@ -35,7 +37,9 @@ export const ConsoleGamePosterCard = memo(function ConsoleGamePosterCard({
   rankBadge,
   accentColor = 'blue',
   compact = false,
+  desktop = false,
 }: ConsoleGamePosterCardProps) {
+  const [hover, setHover] = useState(false);
   const drive = game.volume_root ? game.volume_root.replace(/\\+$/, '') : null;
   const achTotal = game.achievement_total ?? 0;
   const achUnlocked = game.achievement_unlocked ?? 0;
@@ -52,13 +56,17 @@ export const ConsoleGamePosterCard = memo(function ConsoleGamePosterCard({
     <button
       ref={buttonRef}
       type="button"
+      onMouseEnter={desktop ? () => setHover(true) : undefined}
+      onMouseLeave={desktop ? () => setHover(false) : undefined}
       onClick={onSelect}
-      className={`group relative flex scroll-m-8 flex-col overflow-hidden rounded-2xl border bg-surface text-left transition-all duration-200 motion-reduce:transition-none ${
+      className={`ambient-card group relative flex scroll-m-8 flex-col overflow-hidden rounded-2xl border bg-surface text-left transition-all duration-200 motion-reduce:transition-none ${
         compact ? 'w-[clamp(6rem,17vh,11rem)] shrink-0' : 'w-full'
       } ${
         focused
           ? `-translate-y-2 scale-[1.04] bg-elevated ${focusClasses} z-10`
-          : 'border-subtle-border/90 opacity-85 hover:z-10 hover:-translate-y-2 hover:scale-[1.04] hover:border-subtle-border hover:opacity-100'
+          : desktop
+            ? 'border-subtle-border hover:border-accent'
+            : 'border-subtle-border/90 opacity-85 hover:z-10 hover:-translate-y-2 hover:scale-[1.04] hover:border-subtle-border hover:opacity-100'
       }`}
     >
       {/* Full-Bleed 2:3 Poster Frame (matching PC Library cover quality) */}
@@ -70,10 +78,9 @@ export const ConsoleGamePosterCard = memo(function ConsoleGamePosterCard({
           hasArtwork={Boolean(game.cover_cache_path)}
           artworkPath={game.cover_cache_path}
           kind="cover"
-          fit="cover"
-          isHovered={focused}
+          fit="poster"
+          isHovered={focused || hover}
           hidePlaceholderBadge
-          className="h-full w-full object-cover"
         />
 
         {/* Subtle bottom scrim */}
@@ -95,7 +102,7 @@ export const ConsoleGamePosterCard = memo(function ConsoleGamePosterCard({
             #{rankBadge}
           </span>
         ) : (
-          <span className="pointer-events-none absolute left-2 top-2 z-20 rounded-md border border-white/10 bg-canvas/85 px-2 py-0.5 text-[10px] font-semibold text-ink-primary">
+          <span className="pointer-events-none absolute left-2 top-2 z-20 max-w-[calc(100%-5rem)] truncate rounded-md border border-white/10 bg-canvas/85 px-2 py-0.5 type-meta font-semibold text-ink-primary">
             {game.primary_provider_id === 'classics' && game.system_name
               ? game.system_name
               : providerDisplayName(game.primary_provider_id)}
@@ -104,14 +111,14 @@ export const ConsoleGamePosterCard = memo(function ConsoleGamePosterCard({
 
         {/* Top-right badge: Release Year */}
         {game.release_year != null && (
-          <span className="pointer-events-none absolute right-2 top-2 z-20 rounded-md border border-white/15 bg-canvas/90 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-white">
+          <span className="pointer-events-none absolute right-2 top-2 z-20 rounded-md border border-white/15 bg-canvas/90 px-1.5 py-0.5 type-meta font-bold tabular-nums text-white">
             {game.release_year}
           </span>
         )}
 
         {/* Bottom-left: Installed Drive */}
         {game.is_installed && (
-          <span className="pointer-events-none absolute bottom-2 left-2 z-20 inline-flex items-center gap-1 rounded-md border border-[#2FD187]/45 bg-[#0D1E16]/95 px-1.5 py-0.5 text-[10px] font-semibold text-[#7BE9B5]">
+          <span className="pointer-events-none absolute bottom-2 left-2 z-20 inline-flex items-center gap-1 rounded-md border border-[#2FD187]/45 bg-[#0D1E16]/95 px-1.5 py-0.5 type-meta font-semibold text-[#7BE9B5]">
             <HardDrive className="h-2.5 w-2.5" />
             {drive ?? 'Inst.'}
           </span>
@@ -126,17 +133,17 @@ export const ConsoleGamePosterCard = memo(function ConsoleGamePosterCard({
       </div>
 
       {/* Metadata Footer */}
-      <div className="flex flex-1 flex-col justify-between gap-1.5 p-3">
+      <div className="poster-meta flex flex-1 flex-col justify-between gap-1.5 p-3">
         <p
           title={game.canonical_title}
-          className={`line-clamp-1 text-xs font-bold transition-colors ${
+          className={`line-clamp-2 h-[2lh] type-meta font-bold transition-colors ${
             focused ? 'text-white' : 'text-ink-primary'
           }`}
         >
           {game.canonical_title}
         </p>
 
-        <div className="flex items-center justify-between gap-2 text-[10px] text-ink-secondary">
+        <div className="flex items-center justify-between gap-2 type-meta text-ink-secondary">
           <span className="inline-flex items-center gap-1 tabular-nums">
             <Clock className="h-2.5 w-2.5 text-[#6E7C99]" />
             {game.total_playtime_seconds > 0 ? formatPlaytime(game.total_playtime_seconds) : 'Novo'}
@@ -149,7 +156,9 @@ export const ConsoleGamePosterCard = memo(function ConsoleGamePosterCard({
           )}
         </div>
 
-        {achPct != null && (
+        {achPct == null ? (
+          <div aria-hidden="true" className="h-1" />
+        ) : (
           <div className="h-1 w-full overflow-hidden rounded-full bg-elevated">
             <div
               className={`h-full rounded-full ${achPct >= 100 ? 'bg-[#2FD187]' : 'bg-accent'}`}
@@ -181,14 +190,18 @@ export const ConsoleFranchiseMosaicCard = memo(
     const Emblem = edition?.[1] ?? LibraryBig;
     const games = useMemo(
       () =>
-        [...shelf.games]
+        [
+          ...new Map(
+            shelf.games.filter((g) => personal || g.cover_cache_path).map((g) => [g.id, g]),
+          ).values(),
+        ]
           .sort(
             (a, b) =>
               Number(Boolean(b.cover_cache_path)) - Number(Boolean(a.cover_cache_path)) ||
               b.total_playtime_seconds - a.total_playtime_seconds,
           )
           .slice(0, 3),
-      [shelf.games],
+      [shelf.games, personal],
     );
     const [bgOverrides, setBgOverrides] = useState(readFranchiseBackgrounds);
     useEffect(() => {
@@ -197,13 +210,14 @@ export const ConsoleFranchiseMosaicCard = memo(
       return () => window.removeEventListener(FRANCHISE_BG_EVENT, sync);
     }, []);
     const customBackdrop = resolveFranchiseBackdrop(shelf, bgOverrides);
-    const print = edition || bgOverrides[shelf.id] ? customBackdrop : null;
+    const print = !personal || bgOverrides[shelf.id] ? customBackdrop : null;
     const count = shelf.games_count === 1 ? '1 jogo' : `${shelf.games_count} jogos`;
     return (
       <button
         ref={buttonRef}
         type="button"
         onClick={onSelect}
+        title={shelf.name}
         aria-label={`${shelf.name}, ${count}`}
         className={`console-franchise-card ${personal ? 'personal-fan' : 'saga-box'} ${focused ? 'is-selected' : ''}`}
         style={{ '--case-foil': edition?.[0] ?? 'var(--color-accent)' } as CSSProperties}
@@ -211,24 +225,7 @@ export const ConsoleFranchiseMosaicCard = memo(
         <span className="case-stage" aria-hidden="true">
           {print && (
             <span className="case-print">
-              {print.kind === 'url' ? (
-                <img
-                  src={print.url}
-                  alt=""
-                  loading="lazy"
-                  decoding="async"
-                  className="h-full w-full object-cover"
-                />
-              ) : (
-                <GameArtwork
-                  gameId={print.game.id}
-                  title={print.game.canonical_title}
-                  providerId={print.game.primary_provider_id}
-                  kind={print.game.banner_cache_path ? 'banner' : 'cover'}
-                  hasArtwork
-                  artworkPath={print.game.banner_cache_path ?? print.game.cover_cache_path}
-                />
-              )}
+              <FranchiseArt shelf={shelf} backdrop={print} />
             </span>
           )}
           {!personal && (
@@ -260,10 +257,7 @@ export const ConsoleFranchiseMosaicCard = memo(
       </button>
     );
   },
-  (prev, next) =>
-    prev.shelf.id === next.shelf.id &&
-    prev.shelf.games === next.shelf.games &&
-    prev.focused === next.focused,
+  (prev, next) => prev.shelf === next.shelf && prev.focused === next.focused,
 );
 
 /** Home keeps the artwork prominent; detailed metadata remains on the game's page. */
@@ -289,13 +283,49 @@ export const ConsoleHomeGameCard = memo(
             hasArtwork={Boolean(game.cover_cache_path)}
             artworkPath={game.cover_cache_path}
             kind="cover"
-            fit="cover"
+            fit="poster"
             isHovered={focused}
           />
         </div>
-        <p className="mt-3 truncate text-sm font-semibold">{game.canonical_title}</p>
+        <p className="mt-3 line-clamp-2 type-meta font-semibold">{game.canonical_title}</p>
       </button>
     );
   },
   (prev, next) => prev.game === next.game && prev.focused === next.focused,
 );
+
+export function FranchiseArt({
+  shelf,
+  backdrop,
+}: {
+  shelf: FranchiseShelf;
+  backdrop: ReturnType<typeof resolveFranchiseBackdrop>;
+}) {
+  const [failed, setFailed] = useState<string | null>(null);
+  const art =
+    backdrop?.kind === 'url' && failed === backdrop.url
+      ? resolveFranchiseBackdrop(shelf, {})
+      : backdrop;
+  if (!art) return null;
+  if (art.kind === 'url')
+    return (
+      <ArtworkMedia
+        src={art.url}
+        alt=""
+        onError={() => setFailed(art.url)}
+        className="h-full w-full object-cover"
+      />
+    );
+  const g = art.game;
+  return (
+    <GameArtwork
+      forceAnimate
+      gameId={g.id}
+      title={g.canonical_title}
+      providerId={g.primary_provider_id}
+      kind={g.banner_cache_path ? 'banner' : 'cover'}
+      hasArtwork
+      artworkPath={g.banner_cache_path ?? g.cover_cache_path}
+    />
+  );
+}

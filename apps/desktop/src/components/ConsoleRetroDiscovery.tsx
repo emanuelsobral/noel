@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { Loading, Notice } from '../components/Feedback';
 import { nexusApi } from '../lib/ipc';
 import { ConsoleModalControls } from './ConsoleModalControls';
 import { ControllerButton } from './ControllerButton';
@@ -67,9 +68,9 @@ export function ConsoleRetroDiscovery({ onClose }: { onClose: () => void }) {
               Sincronizar GameWave
             </button>
           </div>
-          {discovery.isPending && <p role="status">Buscando jogos…</p>}
-          {discovery.isSuccess && <p role="status">{discovery.data}</p>}
-          {discovery.isError && <p role="alert">{String(discovery.error)}</p>}
+          {discovery.isPending && <Loading>Buscando jogos…</Loading>}
+          {discovery.isSuccess && <Notice tone="success">{discovery.data}</Notice>}
+          {discovery.isError && <Notice tone="error">{String(discovery.error)}</Notice>}
           <button type="button" className="console-button" onClick={onClose}>
             <ControllerButton button="B" /> Voltar
           </button>

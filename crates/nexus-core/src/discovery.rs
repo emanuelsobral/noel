@@ -69,8 +69,11 @@ impl DiscoveryEngine {
             self.registry.all().to_vec()
         };
 
-        let semaphore = Arc::new(Semaphore::new(MAX_CONCURRENT_PROVIDERS));
+        let semaphore = Arc::new(Semaphore::new(crate::background::concurrency(
+            MAX_CONCURRENT_PROVIDERS,
+        )));
         let mut handles = Vec::with_capacity(providers.len());
+        let incremental = matches!(trigger_kind, "startup" | "scheduled" | "sync_steam_local");
 
         for provider in providers {
             let permit = Arc::clone(&semaphore);
@@ -79,10 +82,11 @@ impl DiscoveryEngine {
             let run_id_clone = run_id.clone();
             let token = cancel.child_token();
 
-            handles.push(tokio::spawn(async move {
+            handles.push(tokio::spawn(crate::background::inherit(async move {
                 let _guard = permit.acquire().await;
-                discover_single_provider(provider, db, events, &run_id_clone, token).await
-            }));
+                discover_single_provider(provider, db, events, &run_id_clone, token, incremental)
+                    .await
+            })));
         }
 
         let mut outcomes = Vec::new();
@@ -107,7 +111,7 @@ impl DiscoveryEngine {
 
         // Detect and persist cross-launcher dependencies (EA / Ubisoft / Rockstar) for installed games
         if !cancel.is_cancelled() {
-            sync_cross_launcher_dependencies(&self.db, &cancel).await;
+            had_errors |= !sync_cross_launcher_dependencies(&self.db, &cancel).await;
         }
 
         let status = if cancel.is_cancelled() {
@@ -150,12 +154,15 @@ async fn discover_single_provider(
     events: Arc<dyn EventSink>,
     run_id: &str,
     cancel: CancellationToken,
+    incremental: bool,
 ) -> ProviderDiscoveryOutcome {
     let descriptor = provider.descriptor();
     let provider_id = descriptor.id.clone();
     let started = Instant::now();
 
-    if descriptor.implementation_status == ImplementationStatus::Planned {
+    if descriptor.implementation_status == ImplementationStatus::Planned
+        || !crate::background::proceed(&cancel).await
+    {
         return ProviderDiscoveryOutcome {
             provider_id,
             client_detected: false,
@@ -230,6 +237,13 @@ async fn discover_single_provider(
         .await
     {
         warn!(provider = %provider_id, error = %err, "Falha ao salvar status de detecção");
+        return ProviderDiscoveryOutcome {
+            provider_id,
+            client_detected: detection.detected,
+            discovered_count: 0,
+            duration_ms: started.elapsed().as_millis() as u64,
+            error: Some("Falha ao registrar detecção.".into()),
+        };
     }
 
     if !detection.detected {
@@ -254,50 +268,73 @@ async fn discover_single_provider(
         Ok(Ok(OperationOutcome::Supported(items))) => {
             let mut persisted = 0usize;
             let mut last_persist_err: Option<String> = None;
-            let mut active_external_ids: Vec<String> = Vec::with_capacity(items.len());
             let mut active_installations: Vec<(String, String)> = Vec::new();
+            let mut pending = Vec::with_capacity(items.len());
             for item in items {
                 if cancel.is_cancelled() {
                     break;
                 }
-                if matches!(provider_id.as_str(), "gamewave" | "recomps")
-                    && db
+                if matches!(provider_id.as_str(), "gamewave" | "recomps") {
+                    match db
                         .is_excluded_from_reimport(&provider_id, &item.title, &item.install_path)
                         .await
-                        .unwrap_or(false)
-                {
-                    continue;
+                    {
+                        Ok(true) => continue,
+                        Ok(false) => {}
+                        Err(_) => {
+                            last_persist_err =
+                                Some("Falha ao verificar exclusões de reimportação.".into());
+                            continue;
+                        }
+                    }
                 }
-                active_external_ids.push(item.external_id.clone());
                 let norm_path = normalize_windows_path(&item.install_path);
-                if item.install_state != InstallState::Uninstalled || !norm_path.is_empty() {
+                if matches!(provider_id.as_str(), "hydra" | "gamewave")
+                    || item.install_state != InstallState::Uninstalled
+                    || !norm_path.is_empty()
+                {
                     active_installations.push((item.external_id.clone(), norm_path));
                 }
-                match db.upsert_discovered_installation(&item).await {
-                    Ok(_) => persisted += 1,
-                    Err(err) => {
-                        let safe_err = redact_sensitive_text(&err.to_string());
-                        warn!(
-                            provider = %provider_id,
-                            external_id = %item.external_id,
-                            error = %safe_err,
-                            "Falha ao persistir instalação descoberta"
-                        );
-                        last_persist_err = Some(safe_err);
+                pending.push(item);
+            }
+            let mut written = 0;
+            for chunk in pending.chunks(32) {
+                if !crate::background::proceed(&cancel).await {
+                    break;
+                }
+                match db.import_chunk(chunk, incremental).await {
+                    Ok(changed) => {
+                        persisted += chunk.len();
+                        written += changed;
+                    }
+                    Err(_) => {
+                        // The failed transaction was rolled back. Isolate bad records.
+                        for item in chunk {
+                            if cancel.is_cancelled() {
+                                break;
+                            }
+                            match db.upsert_discovered_installation(item).await {
+                                Ok(_) => {
+                                    persisted += 1;
+                                    written += 1;
+                                }
+                                Err(err) => {
+                                    let safe_err = redact_sensitive_text(&err.to_string());
+                                    warn!(provider = %provider_id, error = %safe_err, "Falha ao persistir instalação");
+                                    last_persist_err = Some(safe_err);
+                                }
+                            }
+                        }
                     }
                 }
             }
-            // Keep Hydra & GameWave tabs strictly synchronized with active local library entries
-            if (provider_id == "hydra" || provider_id == "gamewave")
+            info!(provider = %provider_id, persisted, written, unchanged = persisted - written, "Importação local");
+            if provider_id == "gog"
                 && !cancel.is_cancelled()
                 && last_persist_err.is_none()
+                && db.cleanup_gog_placeholder_entries().await.is_err()
             {
-                let _ = db
-                    .prune_stale_provider_games(&provider_id, &active_external_ids)
-                    .await;
-            }
-            if provider_id == "gog" && !cancel.is_cancelled() {
-                let _ = db.cleanup_gog_placeholder_entries().await;
+                last_persist_err = Some("Falha ao arquivar entradas provisórias da GOG.".into());
             }
             // Reconcile uninstalled or moved games for every non-manual provider so removed titles
             // immediately transition out of `Instalados` / `Armazenamento` without losing user data
@@ -315,6 +352,7 @@ async fn discover_single_provider(
                         );
                     }
                     Err(err) => {
+                        last_persist_err = Some("Falha ao reconciliar instalações.".into());
                         warn!(
                             provider = %provider_id,
                             error = %err,
@@ -324,9 +362,14 @@ async fn discover_single_provider(
                     _ => {}
                 }
             }
-            let _ = db
-                .mark_provider_synced(&provider_id, last_persist_err.as_deref())
-                .await;
+            if !cancel.is_cancelled()
+                && db
+                    .mark_provider_synced(&provider_id, last_persist_err.as_deref())
+                    .await
+                    .is_err()
+            {
+                last_persist_err.get_or_insert_with(|| "Falha ao registrar a descoberta.".into());
+            }
             ProviderDiscoveryOutcome {
                 provider_id,
                 client_detected: true,
@@ -370,14 +413,15 @@ async fn discover_single_provider(
     }
 }
 
-async fn sync_cross_launcher_dependencies(db: &NexusDatabase, cancel: &CancellationToken) {
+async fn sync_cross_launcher_dependencies(db: &NexusDatabase, cancel: &CancellationToken) -> bool {
+    let mut complete = true;
     let Ok(installations) = db.list_installed_for_dependency_scan().await else {
-        return;
+        return false;
     };
 
     let mut total_deps = 0usize;
     for (inst_id, game_id, provider_id, install_path) in installations {
-        if cancel.is_cancelled() {
+        if !crate::background::proceed(cancel).await {
             break;
         }
         let path = std::path::PathBuf::from(&install_path);
@@ -391,6 +435,7 @@ async fn sync_cross_launcher_dependencies(db: &NexusDatabase, cancel: &Cancellat
             .replace_installation_dependencies(inst_id, game_id, &mapped)
             .await
         {
+            complete = false;
             warn!(
                 installation_id = %inst_id,
                 error = %err,
@@ -405,4 +450,5 @@ async fn sync_cross_launcher_dependencies(db: &NexusDatabase, cancel: &Cancellat
             "Dependências cruzadas de launchers secundários atualizadas"
         );
     }
+    complete
 }

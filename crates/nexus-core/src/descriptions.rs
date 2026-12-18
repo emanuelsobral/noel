@@ -489,7 +489,7 @@ pub async fn search_descriptions(
             },
         )
     });
-    let mut tx = db.pool().begin().await.map_err(DatabaseError::from)?;
+    let mut tx = db.begin_write().await?;
     sqlx::query("DELETE FROM description_candidates WHERE game_id = ?1 OR created_at < ?2")
         .bind(game_id.to_string())
         .bind((chrono::Utc::now() - chrono::Duration::days(1)).to_rfc3339())
@@ -520,7 +520,7 @@ async fn persist_description(
     manual: bool,
     overwrite: bool,
 ) -> Result<GameDetail, CoreError> {
-    let mut tx = db.pool().begin().await.map_err(DatabaseError::from)?;
+    let mut tx = db.begin_write().await?;
     let now = chrono::Utc::now().to_rfc3339();
     let updated=sqlx::query("UPDATE games SET description=?2,updated_at=?3 WHERE id=?1 AND (?4 OR description IS NULL OR trim(description)='')").bind(game_id.to_string()).bind(text).bind(&now).bind(overwrite).execute(&mut *tx).await.map_err(DatabaseError::from)?;
     if updated.rows_affected() == 0 {

@@ -1,0 +1,147 @@
+.library-rail {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 clamp(212px, 16.8vw, 290px);
+  gap: 4px;
+  padding: 28px 18px 36px clamp(16px, 2.4vw, 48px);
+  background: color-mix(in srgb, var(--color-accent) var(--theme-glow, 12%), var(--color-canvas));
+  border-right: 1px solid var(--color-subtle-border);
+  overflow: auto;
+  color: var(--color-ink-secondary);
+  font-size: 14px;
+}
+.library-rail > div {
+  margin-bottom: 10px;
+}
+.library-rail > div :where(button) {
+  flex: 1;
+  padding: 7px 6px;
+  font-size: 13px;
+}
+.library-rail > button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  min-width: 0;
+  border: 0;
+  border-radius: var(--theme-small-radius, 8px);
+  font: inherit;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+.library-rail button:hover {
+  background: var(--color-elevated);
+  color: var(--color-ink-primary);
+}
+.library-rail > button[aria-pressed="true"] {
+  box-shadow: inset 3px 0 var(--color-accent);
+  background: color-mix(in srgb, var(--color-accent) 22%, var(--color-canvas));
+  color: color-mix(in srgb, var(--color-accent), white 55%);
+  font-weight: 650;
+}
+.library-rail h2 {
+  margin: 14px 0 2px;
+  padding: 18px 12px 4px;
+  border-top: 1px solid var(--color-subtle-border);
+  font-weight: 650;
+  color: var(--color-ink-primary);
+}
+.library-tools,
+.library-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.library-tools {
+  justify-content: space-between;
+  padding: 24px 24px 10px;
+  gap: 14px;
+}
+.library-actions > :where(button),
+.library-actions select {
+  height: 36px;
+  border-radius: 8px;
+  font-size: 13px;
+  background: var(--color-surface);
+  color: var(--color-ink-primary);
+  padding-inline: 12px;
+}
+.library-actions select {
+  width: clamp(132px, 10vw, 170px);
+}
+.library-actions fieldset {
+  border-radius: 8px;
+}
+.library-actions fieldset :where(button) {
+  font-size: 13px;
+  min-height: 30px;
+  min-width: 31px;
+  border-radius: 6px;
+}
+.library-actions button:hover {
+  border-color: var(--color-accent);
+  color: var(--color-ink-primary);
+}
+.library-actions button[aria-pressed="true"] {
+  background: var(--color-elevated);
+  color: var(--color-ink-primary);
+  box-shadow: inset 0 -2px var(--color-accent);
+}
+.library-dialog {
+  margin: auto;
+  width: min(820px, 92vw);
+  max-height: 88vh;
+  overflow: auto;
+  border-radius: 20px;
+  border: 1px solid var(--color-subtle-border);
+  padding: clamp(18px, 3vw, 32px);
+  background: var(--color-surface);
+  color: var(--color-ink-primary);
+  box-shadow: 0 30px 80px #0009;
+}
+.library-dialog::backdrop {
+  background: #02050bb3;
+  backdrop-filter: blur(7px);
+}
+.library-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 20px;
+}
+.library-fields label {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-ink-secondary);
+}
+.library-fields select {
+  width: 100%;
+  min-width: 0;
+  height: 42px;
+  border-radius: 8px;
+  background: var(--color-elevated);
+  font-size: 14px;
+}
+.library-fields select:hover {
+  border-color: var(--color-accent);
+}
+@media (max-width: 1099px) {
+  .library-rail {
+    display: none;
+  }
+}
+@media (max-width: 680px) {
+  .library-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .library-tools {
+    padding: 12px 16px;
+  }
+  .library-actions select {
+    width: 116px;
+  }
+}

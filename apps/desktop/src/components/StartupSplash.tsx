@@ -1,16 +1,14 @@
+import { type Query, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
+import { NoelBrand } from '../components/NoelBrand';
 
-const LETTERS: Array<{ id: string; char: string; accent: boolean; delayMs: number }> = [
-  { id: 'n', char: 'N', accent: true, delayMs: 0 },
-  { id: 'd1', char: '.', accent: false, delayMs: 65 },
-  { id: 'o', char: 'o', accent: false, delayMs: 130 },
-  { id: 'd2', char: '.', accent: false, delayMs: 195 },
-  { id: 'e', char: 'e', accent: false, delayMs: 260 },
-  { id: 'd3', char: '.', accent: false, delayMs: 325 },
-  { id: 'l', char: 'L', accent: true, delayMs: 390 },
-];
+function librarySettled(query: Query) {
+  const key = query.queryKey[0];
+  return (key === 'dashboard' || key === 'games') && query.state.status !== 'pending';
+}
 
 export function StartupSplash() {
+  const client = useQueryClient();
   const [visible, setVisible] = useState(() => {
     try {
       return !window.sessionStorage.getItem('noel.splashShown');
@@ -30,89 +28,65 @@ export function StartupSplash() {
     }
 
     const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
-    const holdMs = reducedMotion ? 900 : 2100;
-    const fadeMs = 420;
-
-    let unmountTimer = 0;
+    const cache = client.getQueryCache();
     const dismiss = () => {
-      setFading(true);
-      window.clearTimeout(unmountTimer);
-      unmountTimer = window.setTimeout(() => setVisible(false), fadeMs);
+      if (reducedMotion) setVisible(false);
+      else setFading(true);
     };
-
-    const autoTimer = window.setTimeout(dismiss, holdMs);
+    let ready = cache.getAll().some(librarySettled);
+    let introDone = reducedMotion;
+    const unsubscribe = cache.subscribe(({ query }) => {
+      if (!librarySettled(query)) return;
+      ready = true;
+      if (introDone) dismiss();
+    });
+    if (ready && reducedMotion) dismiss();
+    const introTimer = window.setTimeout(() => {
+      introDone = true;
+      if (ready) dismiss();
+    }, 1150);
+    const autoTimer = window.setTimeout(dismiss, reducedMotion ? 700 : 2100);
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Enter' || e.key === ' ' || e.key === 'Escape') {
-        window.clearTimeout(autoTimer);
+        e.preventDefault();
+        e.stopImmediatePropagation();
         dismiss();
       }
     };
-    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
 
     return () => {
       window.clearTimeout(autoTimer);
-      window.clearTimeout(unmountTimer);
-      window.removeEventListener('keydown', onKeyDown);
+      unsubscribe();
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.clearTimeout(introTimer);
     };
-  }, [visible]);
+  }, [visible, client]);
+
+  useEffect(() => {
+    if (!fading || !visible) return;
+    const timer = window.setTimeout(() => setVisible(false), 150);
+    return () => window.clearTimeout(timer);
+  }, [fading, visible]);
 
   if (!visible) return null;
 
   return (
     <button
       type="button"
-      aria-label="N.o.e.L — Núcleo Organizado de Entretenimento Local"
-      onClick={() => {
-        setFading(true);
-        window.setTimeout(() => setVisible(false), 320);
-      }}
-      className={`fixed inset-0 z-[200] flex cursor-pointer flex-col items-center justify-center overflow-hidden bg-canvas select-none transition-all duration-400 ${
-        fading ? 'pointer-events-none scale-[1.03] opacity-0' : 'opacity-100'
+      aria-label="Pular abertura do NOEL"
+      onClick={() => setVisible(false)}
+      className={`noel-intro fixed inset-0 z-[200] flex cursor-pointer flex-col items-center justify-center overflow-hidden bg-canvas select-none transition-all duration-150 ${
+        fading ? 'pointer-events-none opacity-0' : 'opacity-100'
       }`}
     >
-      {/* Ambient radial glow matching active theme accent */}
-      <div
-        aria-hidden="true"
-        className="noel-splash-glow pointer-events-none absolute h-[420px] w-[420px] rounded-full blur-3xl"
-        style={{
-          background:
-            'radial-gradient(circle, color-mix(in srgb, var(--color-accent) 28%, transparent) 0%, transparent 70%)',
-        }}
-      />
-
-      <div className="relative z-10 flex flex-col items-center px-6 text-center">
-        {/* Animated N.o.e.L logotype */}
-        <h1
-          className="flex items-baseline gap-0.5 text-6xl font-black tracking-[0.08em] text-ink-primary sm:text-7xl"
-          style={{ fontFamily: 'var(--font-display)' }}
-        >
-          {LETTERS.map((item) => (
-            <span
-              key={item.id}
-              className={`noel-splash-letter inline-block ${
-                item.accent ? 'text-accent' : 'text-ink-primary'
-              }`}
-              style={{ animationDelay: `${item.delayMs}ms` }}
-            >
-              {item.char}
-            </span>
-          ))}
-        </h1>
-
-        {/* Expanding luminous accent line */}
-        <div
-          aria-hidden="true"
-          className="noel-splash-bar mt-5 h-[2px] rounded-full bg-gradient-to-r from-transparent via-accent to-transparent"
-        />
-
-        {/* Full acronym expansion */}
-        <p className="noel-splash-subtitle mt-5 text-sm font-medium tracking-[0.16em] text-ink-secondary uppercase sm:text-base">
-          <span className="font-bold text-ink-primary">N</span>úcleo{' '}
-          <span className="font-bold text-ink-primary">O</span>rganizado de{' '}
-          <span className="font-bold text-ink-primary">E</span>ntretenimento{' '}
-          <span className="font-bold text-ink-primary">L</span>ocal
-        </p>
-      </div>
+      <span aria-hidden="true" className="intro-sky" />
+      <span aria-hidden="true" className="intro-horizon" />
+      <span aria-hidden="true" className="intro-orbit" />
+      <span className="noel-splash-letter">
+        <NoelBrand />
+      </span>
+      <span className="noel-splash-subtitle">Núcleo Organizado de Entretenimento Local</span>
     </button>
   );
 }

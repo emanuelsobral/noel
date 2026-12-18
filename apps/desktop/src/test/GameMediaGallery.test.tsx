@@ -89,3 +89,14 @@ it('refreshes the shared media cache from settings and opens the reference edito
   fireEvent.click(screen.getByRole('button', { name: /Escolher jogo original/ }));
   expect(choose).toHaveBeenCalledOnce();
 });
+
+it('returns focus to the selected thumbnail after navigating fullscreen', async () => {
+  vi.mocked(nexusApi.getGameMedia).mockResolvedValue({ ...media, images: ['a', 'b'] });
+  show();
+  fireEvent.click(await screen.findByRole('button', { name: 'Ampliar imagem 1' }));
+  expect(document.activeElement?.textContent).toContain('Fechar');
+  fireEvent.keyDown(window, { key: 'ArrowRight' });
+  fireEvent.keyDown(window, { key: 'Escape' });
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Ver imagem 2' }));
+});

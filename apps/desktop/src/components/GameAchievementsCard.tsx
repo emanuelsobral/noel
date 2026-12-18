@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Lock, RefreshCw, Trophy } from 'lucide-react';
 import { useState } from 'react';
+import { Loading } from '../components/Feedback';
 
 import { formatDateTimePtBr } from '../lib/format';
 import { nexusApi } from '../lib/ipc';
@@ -82,7 +83,7 @@ export function GameAchievementsCard({ gameId, hasSteamLink }: GameAchievementsC
               className="inline-flex items-center gap-1.5 rounded-lg border border-[#232B3D] bg-[#181E2B] px-2.5 py-1 text-[11px] font-medium text-[#EEF2FA] hover:border-[#4C82FF] disabled:opacity-50"
             >
               <RefreshCw
-                className={`h-3 w-3 ${syncSteamMutation.isPending ? 'animate-spin' : ''}`}
+                className={`h-3 w-3 ${syncSteamMutation.isPending ? 'motion-safe:animate-spin' : ''}`}
               />
               {syncSteamMutation.isPending ? 'Sincronizando...' : 'Sincronizar Steam'}
             </button>
@@ -97,7 +98,7 @@ export function GameAchievementsCard({ gameId, hasSteamLink }: GameAchievementsC
       )}
 
       {achQuery.isLoading ? (
-        <div className="mt-4 text-xs text-[#94A0B8]">Carregando conquistas...</div>
+        <Loading>Carregando conquistas…</Loading>
       ) : !data || data.total_count === 0 || data.completion_percent === null ? (
         <div className="mt-3 rounded-lg border border-[#232B3D] bg-[#0D1017] p-4 text-xs text-[#94A0B8]">
           Conquistas indisponíveis ou ainda não sincronizadas para este jogo.{' '}
@@ -123,6 +124,7 @@ export function GameAchievementsCard({ gameId, hasSteamLink }: GameAchievementsC
               return (
                 <div
                   key={ach.id}
+                  data-unlocked={ach.is_unlocked}
                   className={`flex items-start gap-3 rounded-lg border p-2.5 text-xs ${
                     ach.is_unlocked
                       ? 'border-[#232B3D] bg-[#0D1017]'

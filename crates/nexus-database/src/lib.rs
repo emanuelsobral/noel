@@ -1,3 +1,4 @@
+mod extras;
 pub mod error;
 pub mod franchises;
 pub mod repository;

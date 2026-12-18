@@ -88,6 +88,12 @@ export function ReplayPage() {
   useEffect(() => {
     if (posterMode) return;
     const onKey = (e: KeyboardEvent) => {
+      if (
+        e.target instanceof HTMLElement &&
+        e.target.closest('input,textarea,select,[contenteditable=true]')
+      )
+        return;
+      if (e.key === ' ' && e.target instanceof HTMLElement && e.target.closest('button,a')) return;
       if (e.key === 'ArrowRight' || e.key === ' ') {
         e.preventDefault();
         nextSlide();
@@ -124,6 +130,13 @@ export function ReplayPage() {
     stats.perfect_games_count;
   const franchises = dash.franchise_shelves ?? [];
   const topGame = stats.top_played_games[0] ?? null;
+  const heroArt = [
+    dash.hero_game,
+    ...dash.continue_playing,
+    ...dash.favorites,
+    ...dash.recently_added,
+    ...franchises.flatMap((s) => s.games),
+  ].find((g) => g?.id === topGame?.game_id && g?.banner_cache_path);
   const top5 = stats.top_played_games.slice(0, 5);
   const topFranchises = franchises.slice(0, 4);
   const topGenres = (dash.genre_shelves ?? []).slice(0, 5);
@@ -204,6 +217,20 @@ export function ReplayPage() {
     <div className="relative overflow-hidden rounded-3xl border border-[#F5B749]/35 bg-gradient-to-br from-[#1B1712] via-[#11151E] to-[#0D1017] p-8 shadow-2xl">
       <div className="pointer-events-none absolute -right-20 -top-20 h-72 w-72 rounded-full bg-[#F5B749]/15 blur-3xl" />
 
+      {heroArt && (
+        <div aria-hidden="true" className="absolute inset-0">
+          <GameArtwork
+            gameId={heroArt.id}
+            title={heroArt.canonical_title}
+            providerId={heroArt.primary_provider_id}
+            kind="banner"
+            hasArtwork
+            artworkPath={heroArt.banner_cache_path}
+            fit="cover"
+          />
+          <div className="absolute inset-0 bg-gradient-to-r from-black/95 via-black/75 to-black/10" />
+        </div>
+      )}
       {topGame ? (
         <div className="relative z-10 flex flex-col items-center gap-8 md:flex-row">
           <div className="relative aspect-[2/3] w-52 shrink-0 overflow-hidden rounded-2xl border-2 border-[#F5B749]/60 bg-canvas shadow-2xl">
@@ -236,7 +263,7 @@ export function ReplayPage() {
           <div className="flex-1 text-center md:text-left">
             <span className="inline-flex items-center gap-1.5 rounded-full border border-[#F5B749]/40 bg-[#F5B749]/15 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-[#FDE68A]">
               <Trophy className="h-3.5 w-3.5" />
-              Seu Jogo #1 de Todos os Tempos
+              Seu jogo mais jogado
             </span>
 
             <h2
@@ -265,7 +292,7 @@ export function ReplayPage() {
             <div className="mt-6">
               <Link
                 to={`/game/${topGame.game_id}`}
-                className="inline-flex items-center gap-2 rounded-xl bg-accent px-5 py-2.5 text-xs font-semibold text-white transition hover:bg-[#3B71EE]"
+                className="inline-flex items-center gap-2 rounded-xl action-accent px-5 py-2.5 text-xs font-semibold transition"
               >
                 Abrir página do jogo
               </Link>
@@ -485,7 +512,7 @@ export function ReplayPage() {
         </Link>
         <Link
           to="/console"
-          className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#3B71EE]"
+          className="inline-flex items-center gap-1.5 rounded-xl action-accent px-4 py-2 text-xs font-semibold transition"
         >
           <MonitorPlay className="h-3.5 w-3.5" />
           Abrir Modo Console
@@ -539,37 +566,22 @@ export function ReplayPage() {
           </div>
         ) : (
           <div className="space-y-5">
-            {/* Story Progress Bars */}
-            <div className="grid grid-cols-5 gap-2">
+            <nav aria-label="Capítulos do Replay" className="grid grid-cols-5 gap-2">
               {SLIDE_TITLES.map((label, idx) => (
                 <button
                   key={label}
                   type="button"
+                  aria-current={idx === slideIndex ? 'step' : undefined}
                   onClick={() => setSlideIndex(idx)}
-                  className="group text-left"
+                  className={`flex min-w-0 items-center gap-2 rounded-xl border p-3 text-left text-xs font-semibold transition-colors ${idx === slideIndex ? 'border-accent bg-accent/15 text-ink-primary' : 'border-subtle-border bg-surface text-ink-secondary hover:border-accent'}`}
                 >
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-elevated">
-                    <div
-                      className={`h-full rounded-full transition-all duration-300 ${
-                        idx <= slideIndex ? 'w-full bg-accent' : 'w-0 bg-accent'
-                      }`}
-                    />
-                  </div>
-                  <p
-                    className={`mt-1.5 truncate text-[10px] font-medium ${
-                      idx === slideIndex
-                        ? 'text-ink-primary'
-                        : 'text-ink-secondary group-hover:text-ink-secondary'
-                    }`}
-                  >
-                    {label}
-                  </p>
+                  <span className="text-xs font-bold tabular-nums text-accent">0{idx + 1}</span>
+                  {label}
                 </button>
               ))}
-            </div>
-
+            </nav>
             {/* Active Slide */}
-            <div>{slides[slideIndex]()}</div>
+            <div aria-live="polite">{slides[slideIndex]()}</div>
 
             {/* Prev / Next Controls */}
             <div className="flex items-center justify-between pt-2">
@@ -591,7 +603,7 @@ export function ReplayPage() {
                 type="button"
                 disabled={slideIndex === SLIDE_TITLES.length - 1}
                 onClick={nextSlide}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#3B71EE] disabled:opacity-35"
+                className="inline-flex items-center gap-1.5 rounded-xl action-accent px-4 py-2 text-xs font-semibold transition"
               >
                 Próximo
                 <ChevronRight className="h-4 w-4" />

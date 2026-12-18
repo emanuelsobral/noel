@@ -1,5 +1,28 @@
 # INTEGRATIONS.md — Estudo Técnico e Evidências dos 13 Provedores
 
+## D2 · Provedor manual · 14/12/2026
+
+Os comandos existentes de inclusão e edição recebem a escolha de categoria no campo opcional `is_software` da entrada. A interface abre na categoria da aba selecionada e usa o tipo salvo durante a edição. Não há autenticação nem novos comandos IPC. A validação com dados simulados não comprova a inicialização de programas na máquina real.
+
+## 14/12/2026 · Lote 3
+
+A manutenção do catálogo Epic ocorre depois da leitura local ou do limite de espera. A descoberta automática e os lotes de conquistas online e capas oficiais usam até dois trabalhadores por fila. Ações manuais mantêm prioridade e as operações em andamento podem finalizar a unidade atual antes de pausar. Sem alteração de credenciais ou escopos.
+
+## Lote 2 · 14/12/2026
+
+A descoberta local, a biblioteca Steam Web e os novos produtos da GOG usam grupos de até 32 itens. Se uma transação falhar, o núcleo tenta as linhas individualmente e comunica falhas parciais. O caminho incremental compara dados já lidos, sem pular a reconciliação de instalações ausentes.
+
+Na abertura, os importadores locais de conquistas são executados uma vez. A etapa de contas é seguida apenas pela consulta online. A fila automática da Steam aguarda 30 minutos após falha transitória, 6 horas para perfil privado, 24 horas para resposta indisponível e 7 dias para lista vazia com sucesso. A consulta manual ignora essa espera.
+
+A descoberta Epic v2 aceita BOM UTF-8 e repete uma leitura com erro após 120 ms. Se o erro persistir, devolve uma falha antes da reconciliação. Itens individuais incompatíveis com o modelo geram um aviso agregado. A causa das falhas históricas do catálogo continua indeterminada.
+
+## Estabilização · lote 1 · 13/12/2026
+
+- Hydra e GameWave preservam o catálogo anterior quando uma varredura local não retorna itens. Se a leitura retornar um conjunto parcial sem indicar erro, os vínculos ausentes podem sair temporariamente da lista. Uma nova leitura válida restaura os IDs originais.
+- A Epic arquiva os conteúdos identificados como DLC. A GOG arquiva títulos provisórios numéricos. A inicialização não executa mais fusão automática de cadastros existentes.
+- Steam contabiliza apenas gravações bem-sucedidas. A GOG sinaliza falhas de leitura, de lote HTTP e de gravação. A sincronização geral preserva resultados parciais. A rotina manual de atualização após descoberta também participa do controle de cancelamento.
+- Validação local com fixtures e uma cópia temporária do banco. Não houve autenticação ou validação de rede nesta revisão.
+
 **Data da inspeção somente leitura:** `2026-11-30`  
 **Escopo:** Evidências locais reais coletadas no ambiente Windows x64, formatos estruturados, protocolos URI, APIs oficiais, restrições de segurança e checklist de aceitação por provedor.
 

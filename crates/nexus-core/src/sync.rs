@@ -22,6 +22,16 @@ use crate::discovery::DiscoveryEngine;
 use crate::events::EventSink;
 use crate::steam_api::SteamWebApiService;
 
+fn import_status(saved: usize, failures: usize, warning: bool) -> SyncRunStatus {
+    if failures > 0 && saved == 0 {
+        SyncRunStatus::Failed
+    } else if failures > 0 || warning {
+        SyncRunStatus::Partial
+    } else {
+        SyncRunStatus::Completed
+    }
+}
+
 const MAX_CONCURRENT_SYNCS: usize = 3;
 const GOG_OWNED_GAMES_URL: &str = "https://embed.gog.com/user/data/games";
 const GOG_PRODUCTS_BATCH_URL: &str = "https://api.gog.com/products";
@@ -94,7 +104,12 @@ where
                 attempt,
             ));
         }
-        match op(attempt).await {
+        let attempt_result = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Err((SyncAttemptError::Fatal("Sincronização cancelada.".into()), attempt)),
+            result = op(attempt) => result,
+        };
+        match attempt_result {
             Ok(val) => return Ok((val, attempt)),
             Err(SyncAttemptError::Transient {
                 message,
@@ -288,7 +303,7 @@ impl SyncManager {
 
         let mut provider_results = Vec::with_capacity(target_providers.len());
         for pid in target_providers {
-            if cancel.is_cancelled() {
+            if !crate::background::proceed(&cancel).await {
                 provider_results.push(SyncProviderResult {
                     provider_id: pid,
                     status: SyncRunStatus::Cancelled,
@@ -310,9 +325,9 @@ impl SyncManager {
 
         let total_synced = provider_results.iter().map(|r| r.items_synced).sum();
         let total_added = provider_results.iter().map(|r| r.items_added).sum();
-        let any_failed = provider_results
+        let any_incomplete = provider_results
             .iter()
-            .any(|r| matches!(r.status, SyncRunStatus::Failed | SyncRunStatus::RateLimited));
+            .any(|r| r.status != SyncRunStatus::Completed);
         let all_failed = !provider_results.is_empty()
             && provider_results
                 .iter()
@@ -322,7 +337,7 @@ impl SyncManager {
             SyncRunStatus::Cancelled
         } else if all_failed {
             SyncRunStatus::Failed
-        } else if any_failed {
+        } else if any_incomplete {
             SyncRunStatus::Partial
         } else {
             SyncRunStatus::Completed
@@ -349,18 +364,29 @@ impl SyncManager {
     ) -> SyncProviderResult {
         let started = Instant::now();
         let run_uuid = Uuid::new_v4();
-        let account_id = self
-            .db
-            .get_account_for_provider(provider_id)
-            .await
-            .ok()
-            .flatten()
-            .map(|(acc, _)| acc.id);
-
-        let _ = self
-            .db
-            .start_sync_run(run_uuid, provider_id, account_id, trigger_kind)
-            .await;
+        let start = async {
+            let account_id = self
+                .db
+                .get_account_for_provider(provider_id)
+                .await?
+                .map(|(acc, _)| acc.id);
+            self.db
+                .start_sync_run(run_uuid, provider_id, account_id, trigger_kind)
+                .await
+        };
+        if start.await.is_err() {
+            return SyncProviderResult {
+                provider_id: provider_id.into(),
+                status: SyncRunStatus::Failed,
+                items_synced: 0,
+                items_added: 0,
+                items_updated: 0,
+                attempts: 0,
+                duration_ms: started.elapsed().as_millis() as u64,
+                warning: None,
+                error: Some("Não foi possível iniciar o registro da sincronização.".into()),
+            };
+        }
 
         let provider_lock = self.lock_for_provider(provider_id).await;
         let _provider_guard = provider_lock.lock().await;
@@ -375,58 +401,73 @@ impl SyncManager {
             done: false,
         });
 
-        let result = match provider_id {
-            "steam" => {
-                self.sync_steam_with_retry(batch_run_id, &cancel, started)
-                    .await
-            }
-            "gog" => {
-                self.sync_gog_with_retry(batch_run_id, &cancel, started)
-                    .await
-            }
-            _ => {
-                // Delegate to local incremental discovery for offline-only providers
-                match self
-                    .discovery
-                    .run_discovery(trigger_kind, Some(provider_id), cancel.clone())
-                    .await
-                {
-                    Ok(summary) => {
-                        let outcome = summary.providers.into_iter().next();
-                        let count = outcome.as_ref().map_or(0, |o| o.discovered_count);
-                        let err = outcome.and_then(|o| o.error);
-                        SyncProviderResult {
+        let work = async {
+            match provider_id {
+                "steam" => {
+                    self.sync_steam_with_retry(batch_run_id, &cancel, started)
+                        .await
+                }
+                "gog" => {
+                    self.sync_gog_with_retry(batch_run_id, &cancel, started)
+                        .await
+                }
+                _ => {
+                    // Delegate to local incremental discovery for offline-only providers
+                    match self
+                        .discovery
+                        .run_discovery(trigger_kind, Some(provider_id), cancel.clone())
+                        .await
+                    {
+                        Ok(summary) => {
+                            let outcome = summary.providers.into_iter().next();
+                            let count = outcome.as_ref().map_or(0, |o| o.discovered_count);
+                            let err = outcome.and_then(|o| o.error).or_else(|| {
+                                (summary.status != "completed")
+                                    .then(|| "Descoberta local incompleta.".into())
+                            });
+                            SyncProviderResult {
+                                provider_id: provider_id.to_string(),
+                                status: import_status(count, usize::from(err.is_some()), false),
+                                items_synced: count,
+                                items_added: 0,
+                                items_updated: count,
+                                attempts: 1,
+                                duration_ms: started.elapsed().as_millis() as u64,
+                                warning: None,
+                                error: err,
+                            }
+                        }
+                        Err(err) => SyncProviderResult {
                             provider_id: provider_id.to_string(),
-                            status: if err.is_some() {
-                                SyncRunStatus::Failed
-                            } else {
-                                SyncRunStatus::Completed
-                            },
-                            items_synced: count,
+                            status: SyncRunStatus::Failed,
+                            items_synced: 0,
                             items_added: 0,
-                            items_updated: count,
+                            items_updated: 0,
                             attempts: 1,
                             duration_ms: started.elapsed().as_millis() as u64,
                             warning: None,
-                            error: err,
-                        }
+                            error: Some(redact_sensitive_text(&err.to_string())),
+                        },
                     }
-                    Err(err) => SyncProviderResult {
-                        provider_id: provider_id.to_string(),
-                        status: SyncRunStatus::Failed,
-                        items_synced: 0,
-                        items_added: 0,
-                        items_updated: 0,
-                        attempts: 1,
-                        duration_ms: started.elapsed().as_millis() as u64,
-                        warning: None,
-                        error: Some(redact_sensitive_text(&err.to_string())),
-                    },
                 }
             }
         };
+        // Let nested discovery persist its terminal status before finishing this run.
+        let mut result = work.await;
+        if cancel.is_cancelled() {
+            result.status = SyncRunStatus::Cancelled;
+            result.warning = Some("Sincronização cancelada.".into());
+            result.error = None;
+        }
 
-        let _ = self.db.finish_sync_run(run_uuid, &result).await;
+        if self.db.finish_sync_run(run_uuid, &result).await.is_err() {
+            if result.status == SyncRunStatus::Completed {
+                result.status = SyncRunStatus::Partial;
+            }
+            result
+                .error
+                .get_or_insert_with(|| "Falha ao registrar resultado da sincronização.".into());
+        }
 
         self.events.emit_sync_progress(SyncProgressEvent {
             run_id: batch_run_id.to_string(),
@@ -456,16 +497,37 @@ impl SyncManager {
         started: Instant,
     ) -> SyncProviderResult {
         // First verify Steam Web API key is configured; if only OpenID is connected, refresh local discovery
-        let web_configured = self.steam_api.status().await.is_ok_and(|s| s.configured);
+        let web_configured = match self.steam_api.status().await {
+            Ok(status) => status.configured,
+            Err(_) => {
+                return self
+                    .handle_sync_error(
+                        "steam",
+                        SyncAttemptError::Fatal("Falha ao consultar configuração Steam.".into()),
+                        0,
+                        started,
+                    )
+                    .await;
+            }
+        };
         if !web_configured {
             let local = self
                 .discovery
                 .run_discovery("sync_steam_local", Some("steam"), cancel.clone())
                 .await;
-            let count = local
-                .ok()
-                .and_then(|s| s.providers.into_iter().next())
-                .map_or(0, |o| o.discovered_count);
+            let count = match local {
+                Ok(summary) if summary.status == "completed" => summary.total_discovered,
+                _ => {
+                    return self
+                        .handle_sync_error(
+                            "steam",
+                            SyncAttemptError::Fatal("Falha na descoberta local da Steam.".into()),
+                            1,
+                            started,
+                        )
+                        .await;
+                }
+            };
             return SyncProviderResult {
                 provider_id: "steam".into(),
                 status: SyncRunStatus::Partial,
@@ -504,7 +566,7 @@ impl SyncManager {
             |_attempt| {
                 let api = Arc::clone(&steam_api);
                 async move {
-                    match api.sync_owned_games().await {
+                    match api.sync_owned_games(cancel).await {
                         Ok(summary) => Ok(summary),
                         Err(err) => {
                             let msg = redact_sensitive_text(&err.to_string());
@@ -536,7 +598,8 @@ impl SyncManager {
         .await;
 
         match res {
-            Ok((summary, attempts)) => {
+            Ok((mut summary, attempts)) => {
+                let mut account_failed = false;
                 // Ensure `accounts` row exists and reflects real Steam persona name if API key was saved manually
                 if let Ok(st) = self.steam_api.status().await
                     && let Some(ref sid) = st.steam_id
@@ -560,7 +623,7 @@ impl SyncManager {
                     let display_name = persona_name
                         .or_else(|| existing.as_ref().map(|(a, _)| a.display_name.clone()))
                         .unwrap_or_else(|| format!("Steam {sid}"));
-                    let _ = self
+                    account_failed = self
                         .db
                         .upsert_account(&nexus_domain::UpsertAccountRecord {
                             provider_id: "steam".into(),
@@ -573,23 +636,43 @@ impl SyncManager {
                             scopes: vec!["owned_games:read".into()],
                             expires_at: None,
                         })
-                        .await;
+                        .await
+                        .is_err();
                 }
-                let _ = self
-                    .db
-                    .update_account_status("steam", AccountConnectionStatus::Connected, None, true)
-                    .await;
-                let _ = self.db.mark_provider_synced("steam", None).await;
+                if account_failed
+                    || self
+                        .db
+                        .update_account_status(
+                            "steam",
+                            AccountConnectionStatus::Connected,
+                            summary.warning.as_deref(),
+                            summary.warning.is_none(),
+                        )
+                        .await
+                        .is_err()
+                {
+                    summary.warning.get_or_insert_with(|| {
+                        "Não foi possível atualizar o registro da conta Steam.".into()
+                    });
+                }
+                let persisted = summary.updated + summary.newly_imported;
+                let status = import_status(
+                    persisted,
+                    summary.total_owned.saturating_sub(persisted),
+                    summary.warning.is_some(),
+                );
                 info!(
                     total = summary.total_owned,
                     added = summary.newly_imported,
                     attempts,
-                    "Biblioteca Steam sincronizada via Sync Manager"
+                    ?status,
+                    persisted,
+                    "Resultado da sincronização Steam"
                 );
                 SyncProviderResult {
                     provider_id: "steam".into(),
-                    status: SyncRunStatus::Completed,
-                    items_synced: summary.total_owned,
+                    status,
+                    items_synced: persisted,
                     items_added: summary.newly_imported,
                     items_updated: summary.updated,
                     attempts,
@@ -715,13 +798,21 @@ impl SyncManager {
         };
 
         // Remove any legacy numeric placeholder rows (`GOG Game <id>`) created from packs/DLCs
-        let _ = self.db.cleanup_gog_placeholder_entries().await;
+        let mut failures = usize::from(self.db.cleanup_gog_placeholder_entries().await.is_err());
 
-        let existing_ids = self
-            .db
-            .list_external_ids_for_provider("gog")
-            .await
-            .unwrap_or_default();
+        let existing_ids = match self.db.list_external_ids_for_provider("gog").await {
+            Ok(ids) => ids,
+            Err(_) => {
+                return self
+                    .handle_sync_error(
+                        "gog",
+                        SyncAttemptError::Fatal("Falha ao ler biblioteca GOG local.".into()),
+                        attempts,
+                        started,
+                    )
+                    .await;
+            }
+        };
 
         let mut new_ids: Vec<u64> = Vec::new();
         let mut updated = 0usize;
@@ -739,10 +830,18 @@ impl SyncManager {
         // and Amazon Prime wrapper SKUs — NEVER fabricates `"GOG Game <id>"` placeholders!)
         let mut added = 0usize;
         for chunk in new_ids.chunks(GOG_PRODUCTS_BATCH_SIZE) {
-            if cancel.is_cancelled() {
+            if !crate::background::proceed(cancel).await {
                 break;
             }
-            let products = self.fetch_gog_products_batch(chunk).await;
+            let batch = tokio::select! {
+                _ = cancel.cancelled() => break,
+                products = self.fetch_gog_products_batch(chunk) => products,
+            };
+            let Some(products) = batch else {
+                failures += 1;
+                continue;
+            };
+            let mut pending = Vec::with_capacity(products.len());
             for prod in products {
                 if cancel.is_cancelled() {
                     break;
@@ -791,25 +890,68 @@ impl SyncManager {
                     .to_string(),
                 };
 
-                if self.db.upsert_discovered_installation(&item).await.is_ok() {
-                    added += 1;
+                pending.push(item);
+            }
+            for batch in pending.chunks(32) {
+                if cancel.is_cancelled() {
+                    break;
+                }
+                if self.db.import_chunk(batch, true).await.is_ok() {
+                    added += batch.len();
+                } else {
+                    for item in batch {
+                        if cancel.is_cancelled() {
+                            break;
+                        }
+                        if self.db.upsert_discovered_installation(item).await.is_ok() {
+                            added += 1;
+                        } else {
+                            failures += 1;
+                        }
+                    }
                 }
             }
             tokio::time::sleep(Duration::from_millis(120)).await;
         }
 
-        let _ = self
+        if cancel.is_cancelled() {
+            return self
+                .handle_sync_error(
+                    "gog",
+                    SyncAttemptError::Fatal("Sincronização cancelada.".into()),
+                    attempts,
+                    started,
+                )
+                .await;
+        }
+        if self
             .db
-            .update_account_status("gog", AccountConnectionStatus::Connected, None, true)
-            .await;
-        let _ = self.db.mark_provider_synced("gog", None).await;
+            .update_account_status(
+                "gog",
+                AccountConnectionStatus::Connected,
+                None,
+                failures == 0,
+            )
+            .await
+            .is_err()
+        {
+            failures += 1;
+        }
+        let mut warning =
+            (failures > 0).then(|| format!("GOG: {failures} falha(s) ao importar a biblioteca."));
+        if self
+            .db
+            .mark_provider_synced("gog", warning.as_deref())
+            .await
+            .is_err()
+        {
+            failures += 1;
+            warning = Some("Falha ao registrar a sincronização GOG.".into());
+        }
 
         info!(
             total = updated + added,
-            added,
-            updated,
-            attempts,
-            "Biblioteca GOG sincronizada via OAuth 2.0 (packs/DLCs filtrados)"
+            added, updated, attempts, failures, "Resultado da sincronização GOG"
         );
 
         SyncProviderResult {
@@ -817,21 +959,21 @@ impl SyncManager {
             status: if cancel.is_cancelled() {
                 SyncRunStatus::Cancelled
             } else {
-                SyncRunStatus::Completed
+                import_status(updated + added, failures, false)
             },
             items_synced: updated + added,
             items_added: added,
             items_updated: updated,
             attempts,
             duration_ms: started.elapsed().as_millis() as u64,
-            warning: None,
+            warning,
             error: None,
         }
     }
 
-    async fn fetch_gog_products_batch(&self, ids: &[u64]) -> Vec<GogApiProduct> {
+    async fn fetch_gog_products_batch(&self, ids: &[u64]) -> Option<Vec<GogApiProduct>> {
         if ids.is_empty() {
-            return Vec::new();
+            return None;
         }
         let ids_csv: String = ids.iter().map(u64::to_string).collect::<Vec<_>>().join(",");
         let Ok(resp) = self
@@ -841,12 +983,12 @@ impl SyncManager {
             .send()
             .await
         else {
-            return Vec::new();
+            return None;
         };
         if !resp.status().is_success() {
-            return Vec::new();
+            return None;
         }
-        resp.json::<Vec<GogApiProduct>>().await.unwrap_or_default()
+        resp.json::<Vec<GogApiProduct>>().await.ok()
     }
 
     async fn handle_sync_error(
@@ -1012,6 +1154,33 @@ mod tests {
             execute_with_retry(policy, &cancel_fast, |_, _| {}, |_| async { Ok(1usize) }).await;
         assert!(res_cancelled.is_err());
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn cancellation_interrupts_pending_request() {
+        let cancel = CancellationToken::new();
+        let result = tokio::time::timeout(
+            Duration::from_secs(1),
+            execute_with_retry(
+                RetryPolicy::default(),
+                &cancel,
+                |_, _| {},
+                |_| async {
+                    cancel.cancel();
+                    std::future::pending::<Result<(), SyncAttemptError>>().await
+                },
+            ),
+        )
+        .await;
+        assert!(matches!(result, Ok(Err((SyncAttemptError::Fatal(_), 1)))));
+    }
+
+    #[test]
+    fn import_status_distinguishes_partial_missing_and_failure() {
+        assert_eq!(import_status(715, 0, false), SyncRunStatus::Completed);
+        assert_eq!(import_status(713, 2, true), SyncRunStatus::Partial);
+        assert_eq!(import_status(0, 0, true), SyncRunStatus::Partial);
+        assert_eq!(import_status(0, 2, true), SyncRunStatus::Failed);
     }
 
     #[test]

@@ -290,10 +290,10 @@ export function GameWavePage() {
             type="button"
             disabled={rescanMutation.isPending}
             onClick={() => rescanMutation.mutate()}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-lg action-accent px-3 py-1.5 text-xs font-semibold"
           >
             <RefreshCw
-              className={`h-3.5 w-3.5 ${rescanMutation.isPending ? 'animate-spin' : ''}`}
+              className={`h-3.5 w-3.5 ${rescanMutation.isPending ? 'motion-safe:animate-spin' : ''}`}
             />
             Atualizar
           </button>
@@ -581,7 +581,7 @@ export function GameWavePage() {
                       <button
                         type="button"
                         onClick={() => openUrlMutation.mutate(wg.play_url ?? '')}
-                        className="inline-flex flex-1 items-center justify-center gap-1 rounded-md bg-accent px-2 py-1 text-[11px] font-semibold text-white hover:bg-[#3B71EE]"
+                        className="inline-flex flex-1 items-center justify-center gap-1 rounded-md action-accent px-2 py-1 text-[11px] font-semibold"
                       >
                         <Play className="h-3 w-3 fill-current" />
                         Jogar

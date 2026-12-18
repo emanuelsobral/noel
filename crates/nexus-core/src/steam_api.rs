@@ -249,14 +249,34 @@ impl SteamWebApiService {
                 "Catálogo de softwares incompleto; classificação anterior preservada.".into(),
             ));
         }
+        let count = self.db.classify_steam_software(&ids).await?;
         self.db
-            .set_preference("steam_software_appids", &serde_json::to_string(&ids)?)
+            .set_preference(
+                "steam_software_checked_at",
+                &Utc::now().timestamp().to_string(),
+            )
             .await?;
-        let result=sqlx::query("UPDATE games SET game_kind='software' WHERE game_kind!='software' AND EXISTS (SELECT 1 FROM provider_games pg JOIN json_each(?1) ids ON CAST(ids.value AS TEXT)=pg.external_id WHERE pg.game_id=games.id AND pg.provider_id='steam')").bind(serde_json::to_string(&ids)?).execute(self.db.pool()).await.map_err(nexus_database::DatabaseError::from)?;
-        Ok(result.rows_affected())
+        Ok(count)
     }
 
-    pub async fn sync_owned_games(&self) -> Result<SteamWebApiSyncSummary, CoreError> {
+    async fn refresh_software_if_due(&self) -> Result<(), CoreError> {
+        let now = Utc::now().timestamp();
+        if self
+            .db
+            .get_preference("steam_software_checked_at")
+            .await?
+            .and_then(|stamp| stamp.parse::<i64>().ok())
+            .is_some_and(|stamp| (now - 86400..=now).contains(&stamp))
+        {
+            return Ok(());
+        }
+        self.classify_software().await.map(|_| ())
+    }
+
+    pub async fn sync_owned_games(
+        &self,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<SteamWebApiSyncSummary, CoreError> {
         let api_key = self.load_api_key()?.ok_or_else(|| {
             CoreError::Config(
                 "Chave da Steam Web API não configurada. Adicione sua chave em Configurações."
@@ -315,6 +335,9 @@ impl SteamWebApiService {
 
         let games = envelope.response.map(|r| r.games).unwrap_or_default();
         if games.is_empty() {
+            self.db
+                .mark_provider_synced("steam", Some("A Steam retornou uma biblioteca vazia."))
+                .await?;
             return Ok(SteamWebApiSyncSummary {
                 total_owned: 0,
                 newly_imported: 0,
@@ -334,7 +357,11 @@ impl SteamWebApiService {
         let mut updated = 0usize;
         let mut playtime_updated = 0usize;
 
+        let mut pending = Vec::with_capacity(games.len());
         for entry in &games {
+            if cancel.is_cancelled() {
+                return Err(CoreError::Config("Sincronização cancelada.".into()));
+            }
             let appid = entry.appid.to_string();
             let title = entry
                 .name
@@ -391,28 +418,56 @@ impl SteamWebApiService {
                 .to_string(),
             };
 
-            match self.db.upsert_discovered_installation(&item).await {
-                Ok(_) => {
-                    if existing_steam_ids.contains(&appid) {
-                        updated += 1;
-                    } else {
-                        newly_imported += 1;
+            pending.push(item);
+        }
+        for chunk in pending.chunks(32) {
+            if !crate::background::proceed(cancel).await {
+                return Err(CoreError::Config("Sincronização cancelada.".into()));
+            }
+            let retry_individually = self.db.import_chunk(chunk, true).await.is_err();
+            for item in chunk {
+                if retry_individually {
+                    if cancel.is_cancelled() {
+                        return Err(CoreError::Config("Sincronização cancelada.".into()));
                     }
-                    if playtime_seconds.is_some() {
-                        playtime_updated += 1;
+                    if self.db.upsert_discovered_installation(item).await.is_err() {
+                        warn!(appid = %item.external_id, "Falha ao sincronizar jogo da Steam Web API");
+                        continue;
                     }
                 }
-                Err(err) => {
-                    warn!(appid = %appid, error = %err, "Falha ao sincronizar jogo da Steam Web API");
+                if existing_steam_ids.contains(&item.external_id) {
+                    updated += 1;
+                } else {
+                    newly_imported += 1;
+                }
+                if item.playtime_seconds.is_some() {
+                    playtime_updated += 1;
                 }
             }
         }
 
-        let classification_warning = self.classify_software().await.err().map(|_| "Biblioteca sincronizada; classificação de softwares indisponível. Tente novamente em Configurações.".to_string());
-        let _ = self.db.mark_provider_synced("steam", None).await;
+        let persisted = updated + newly_imported;
+        let failed = games.len().saturating_sub(persisted);
+        let warning = if failed > 0 {
+            Some(format!(
+                "Steam: {failed} de {} jogos não foram salvos. Tente sincronizar novamente.",
+                games.len()
+            ))
+        } else {
+            tokio::select! {
+                _ = cancel.cancelled() => return Err(CoreError::Config("Sincronização cancelada.".into())),
+                result = self.refresh_software_if_due() => result.err().map(|_| "Biblioteca sincronizada, mas a classificação de softwares falhou.".to_owned()),
+            }
+        };
+        if cancel.is_cancelled() {
+            return Err(CoreError::Config("Sincronização cancelada.".into()));
+        }
+        self.db
+            .mark_provider_synced("steam", warning.as_deref())
+            .await?;
         info!(
             total_owned = games.len(),
-            newly_imported, updated, playtime_updated, "Sincronização da Steam Web API concluída"
+            newly_imported, updated, playtime_updated, failed, "Resultado da sincronização Steam"
         );
 
         Ok(SteamWebApiSyncSummary {
@@ -420,7 +475,7 @@ impl SteamWebApiService {
             newly_imported,
             updated,
             playtime_updated,
-            warning: classification_warning,
+            warning,
         })
     }
 }

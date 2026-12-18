@@ -332,7 +332,19 @@ pub struct GameDlcsView {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GameExtra {
+    pub id: String,
+    pub game_id: String,
+    pub provider_id: String,
+    pub external_id: String,
+    pub title: String,
+    pub installation_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GameDetail {
+    #[serde(default)]
+    pub extras: Vec<GameExtra>,
     pub id: Uuid,
     pub canonical_title: String,
     pub sort_title: String,

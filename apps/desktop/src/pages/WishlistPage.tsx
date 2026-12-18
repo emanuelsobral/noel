@@ -10,7 +10,9 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { type FormEvent, useMemo, useState } from 'react';
+import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { ArtworkMedia } from '../components/ArtworkMedia';
+import { Notice } from '../components/Feedback';
 
 import { nexusApi } from '../lib/ipc';
 import type { WishlistItemView } from '../types/ipc';
@@ -90,12 +92,10 @@ function WishlistCardArt({
     );
   }
   return (
-    <img
-      loading="lazy"
-      decoding="async"
+    <ArtworkMedia
       src={urls[attempt]}
       alt={title}
-      className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+      className="h-full w-full object-cover"
       onError={() => setAttempt((a) => a + 1)}
     />
   );
@@ -118,12 +118,20 @@ export function WishlistPage() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [customArt, setCustomArt] = useState<Record<string, string>>(readCustomWishlistArt);
   const [artPickerItem, setArtPickerItem] = useState<WishlistItemView | null>(null);
+  const artDialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const modal = artDialog.current;
+    if (!artPickerItem || !modal) return;
+    modal.showModal();
+    return () => modal.close();
+  }, [artPickerItem]);
+
   const [sgdbQuery, setSgdbQuery] = useState('');
   const [sgdbGames, setSgdbGames] = useState<Array<{ id: number; name: string }>>([]);
   const [sgdbSelectedGameId, setSgdbSelectedGameId] = useState<number | null>(null);
-  const [sgdbAssets, setSgdbAssets] = useState<Array<{ id: number; url: string; thumb: string }>>(
-    [],
-  );
+  const [sgdbAssets, setSgdbAssets] = useState<
+    Array<{ id: number; url: string; thumb: string; mime?: string | null }>
+  >([]);
   const [sgdbLoading, setSgdbLoading] = useState(false);
 
   const wishlistQuery = useQuery({
@@ -188,7 +196,9 @@ export function WishlistPage() {
         assets = await nexusApi.listSteamGridDbAssets(sgdbGameId, 'cover');
       }
       setSgdbAssets(
-        assets.slice(0, 12).map((a) => ({ id: a.id, url: a.url, thumb: a.thumb || a.url })),
+        assets
+          .slice(0, 12)
+          .map((a) => ({ id: a.id, url: a.url, thumb: a.thumb || a.url, mime: a.mime })),
       );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
@@ -271,7 +281,7 @@ export function WishlistPage() {
   };
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden bg-canvas p-6 text-ink-primary">
+    <div className="utility-screen min-h-0 flex-1 overflow-y-auto overflow-x-hidden bg-canvas p-6 text-ink-primary">
       <div className="mx-auto w-full max-w-[1920px] space-y-6 pb-8">
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-subtle-border pb-4">
           <div>
@@ -281,12 +291,11 @@ export function WishlistPage() {
                 className="text-2xl font-extrabold tracking-tight text-ink-primary"
                 style={{ fontFamily: 'var(--font-display)' }}
               >
-                Wishlist ({items.length})
+                Lista de desejos ({items.length})
               </h1>
             </div>
             <p className="mt-1 text-xs text-ink-secondary">
-              Sincronizada com sua Wishlist da Steam, preços em R$ da Steam Store, melhores ofertas
-              e menor histórico do IsThereAnyDeal + itens manuais.
+              Acompanhe preços em reais, ofertas e o histórico dos jogos que você quer comprar.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2.5">
@@ -302,30 +311,38 @@ export function WishlistPage() {
               type="button"
               disabled={syncMutation.isPending}
               onClick={() => syncMutation.mutate()}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-4 py-2 text-xs font-bold text-canvas transition hover:opacity-90 disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-xl action-accent px-4 py-2 text-xs font-bold transition"
             >
-              <RefreshCw className={`h-4 w-4 ${syncMutation.isPending ? 'animate-spin' : ''}`} />
+              <RefreshCw
+                className={`h-4 w-4 ${syncMutation.isPending ? 'motion-safe:animate-spin' : ''}`}
+              />
               {syncMutation.isPending ? 'Sincronizando…' : 'Sincronizar Steam & Ofertas'}
             </button>
           </div>
         </div>
 
         {statusMsg && (
-          <div className="flex items-center justify-between rounded-xl border border-accent/40 bg-accent/10 px-4 py-2.5 text-xs text-ink-primary">
-            <span>{statusMsg}</span>
-            <button
-              type="button"
-              onClick={() => setStatusMsg(null)}
-              className="text-ink-secondary hover:text-ink-primary"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
+          <Notice
+            className="mt-3"
+            tone="success"
+            action={
+              <button
+                type="button"
+                aria-label="Fechar aviso"
+                onClick={() => setStatusMsg(null)}
+                className="text-ink-secondary hover:text-ink-primary"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            }
+          >
+            {statusMsg}
+          </Notice>
         )}
         {errorMsg && (
-          <div className="rounded-xl border border-status-danger/40 bg-status-danger/10 px-4 py-2.5 text-xs text-status-danger">
+          <Notice className="my-2" tone="error">
             {errorMsg}
-          </div>
+          </Notice>
         )}
 
         {showAddForm && (
@@ -434,7 +451,7 @@ export function WishlistPage() {
               <button
                 type="submit"
                 disabled={createMutation.isPending}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-5 py-2 text-xs font-bold text-canvas transition hover:opacity-90 disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-xl action-accent px-5 py-2 text-xs font-bold transition"
               >
                 <Plus className="h-4 w-4" />
                 {createMutation.isPending ? 'Salvando…' : 'Salvar na Wishlist'}
@@ -607,11 +624,12 @@ export function WishlistPage() {
       </div>
 
       {artPickerItem && (
-        <div
-          role="dialog"
+        <dialog
+          ref={artDialog}
+          onCancel={() => setArtPickerItem(null)}
           aria-modal="true"
           aria-label={`Arte para ${artPickerItem.title}`}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-canvas/85 p-6 backdrop-blur-md"
+          className="m-auto max-h-[88vh] w-full max-w-2xl overflow-y-auto rounded-3xl bg-surface text-ink-primary backdrop:bg-black/80 backdrop:backdrop-blur-md"
         >
           <div className="w-full max-w-2xl rounded-3xl border border-subtle-border bg-surface p-6 shadow-2xl">
             <div className="flex items-center justify-between gap-4">
@@ -620,6 +638,7 @@ export function WishlistPage() {
               </h2>
               <button
                 type="button"
+                aria-label="Fechar seleção de arte"
                 onClick={() => setArtPickerItem(null)}
                 className="rounded-lg border border-subtle-border bg-canvas p-1.5 text-ink-secondary hover:text-ink-primary"
               >
@@ -643,7 +662,7 @@ export function WishlistPage() {
               <button
                 type="submit"
                 disabled={sgdbLoading || !sgdbQuery.trim()}
-                className="rounded-xl bg-accent px-4 py-2 text-xs font-bold text-canvas transition hover:opacity-90 disabled:opacity-50"
+                className="rounded-xl action-accent px-4 py-2 text-xs font-bold transition"
               >
                 Buscar
               </button>
@@ -682,14 +701,22 @@ export function WishlistPage() {
                       onClick={() => applyCustomArt(artPickerItem.id, asset.url)}
                       className="overflow-hidden rounded-xl border border-subtle-border bg-canvas transition hover:border-accent"
                     >
-                      <img src={asset.thumb} alt="" className="aspect-video w-full object-cover" />
+                      <span className="block aspect-video">
+                        <ArtworkMedia
+                          src={asset.url}
+                          thumb={asset.thumb}
+                          mime={asset.mime}
+                          alt={`Arte ${asset.id}`}
+                          className="h-full w-full object-cover"
+                        />
+                      </span>
                     </button>
                   ))}
                 </div>
               )}
             </div>
           </div>
-        </div>
+        </dialog>
       )}
     </div>
   );

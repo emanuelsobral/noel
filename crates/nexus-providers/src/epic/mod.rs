@@ -151,7 +151,6 @@ struct CatCacheItem {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct EglV2CatalogCache {
-    #[serde(default, deserialize_with = "deserialize_null_default")]
     items: HashMap<String, serde_json::Value>,
 }
 
@@ -327,10 +326,9 @@ impl EpicProvider {
             use winreg::enums::{HKEY_CURRENT_USER, KEY_READ};
 
             let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-            if let Ok(key) = hkcu.open_subkey_with_flags(
-                "SOFTWARE\\Epic Games\\EpicGamesLauncher",
-                KEY_READ,
-            ) && let Ok(val) = key.get_value::<String, _>("AppDataPath")
+            if let Ok(key) =
+                hkcu.open_subkey_with_flags("SOFTWARE\\Epic Games\\EpicGamesLauncher", KEY_READ)
+                && let Ok(val) = key.get_value::<String, _>("AppDataPath")
             {
                 let trimmed = val.trim();
                 if !trimmed.is_empty() {
@@ -346,21 +344,67 @@ impl EpicProvider {
             .filter(|p| p.is_dir())
     }
 
-    fn load_v2_catalog_items(v2_dir: &Path) -> Vec<CatCacheItem> {
-        let path = v2_dir.join("cache").join("prod").join("catalog-cache.json");
-        let Ok(raw) = std::fs::read_to_string(&path) else {
-            return Vec::new();
+    fn read_v2_cache<T: serde::de::DeserializeOwned>(
+        path: &Path,
+        name: &str,
+    ) -> Result<Option<T>, ProviderError> {
+        let bytes = match std::fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(err) => {
+                return Err(ProviderError::Parse {
+                    path: name.to_owned(),
+                    reason: format!("cache indisponível ({:?})", err.kind()),
+                });
+            }
         };
-        let Ok(parsed) = serde_json::from_str::<EglV2CatalogCache>(&raw) else {
-            warn!(path = %path.display(), "Falha ao analisar catalog-cache.json da Epic v2");
-            return Vec::new();
+        let json = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes);
+        serde_json::from_slice(json)
+            .map(Some)
+            .map_err(|err| ProviderError::Parse {
+                path: name.to_owned(),
+                reason: format!(
+                    "JSON {:?}, linha {}, coluna {}",
+                    err.classify(),
+                    err.line(),
+                    err.column()
+                ),
+            })
+    }
+
+    fn try_v2_catalog(v2_dir: &Path) -> Result<Vec<CatCacheItem>, ProviderError> {
+        let name = "catalog-cache.json";
+        let path = v2_dir.join("cache").join("prod").join(name);
+        let Some(parsed) = Self::read_v2_cache::<EglV2CatalogCache>(&path, name)? else {
+            return Ok(Vec::new());
         };
-        parsed
+        let count = parsed.items.len();
+        let items: Vec<_> = parsed
             .items
             .into_values()
             .filter_map(|val| serde_json::from_value::<EglV2CatalogWrapper>(val).ok())
             .map(|w| w.item)
-            .collect()
+            .collect();
+        if count > 0 && items.is_empty() {
+            return Err(ProviderError::Parse {
+                path: name.into(),
+                reason: "Nenhum registro do catálogo foi reconhecido".into(),
+            });
+        }
+        if items.len() < count {
+            warn!(
+                skipped = count - items.len(),
+                "Registros inválidos no catálogo Epic v2"
+            );
+        }
+        Ok(items)
+    }
+
+    fn load_v2_catalog_items(v2_dir: &Path) -> Vec<CatCacheItem> {
+        Self::try_v2_catalog(v2_dir).unwrap_or_else(|err| {
+            warn!(error = %err, "Catálogo complementar Epic v2 indisponível");
+            Vec::new()
+        })
     }
 
     fn load_v1_catcache_items(catcache_path: &Path) -> Vec<CatCacheItem> {
@@ -762,10 +806,9 @@ impl EpicProvider {
             let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
 
             // 0. Epic Games Launcher v2 (2026 rewrite — per-user HKCU + %LOCALAPPDATA%\com.epicgames.eglv2)
-            if let Ok(key_v2) = hkcu.open_subkey_with_flags(
-                "SOFTWARE\\Epic Games\\EpicGamesLauncher",
-                KEY_READ,
-            ) && let Ok(val) = key_v2.get_value::<String, _>("AppDataPath")
+            if let Ok(key_v2) =
+                hkcu.open_subkey_with_flags("SOFTWARE\\Epic Games\\EpicGamesLauncher", KEY_READ)
+                && let Ok(val) = key_v2.get_value::<String, _>("AppDataPath")
             {
                 let trimmed = val.trim();
                 if !trimmed.is_empty() {
@@ -833,9 +876,8 @@ impl EpicProvider {
             // 5. Standard executable locations (v2 per-user LocalAppData first, then legacy Program Files)
             let mut candidates = Vec::new();
             if let Ok(la) = std::env::var("LOCALAPPDATA") {
-                candidates.push(
-                    PathBuf::from(la).join("Epic Games\\Launcher\\EpicGamesLauncher.exe"),
-                );
+                candidates
+                    .push(PathBuf::from(la).join("Epic Games\\Launcher\\EpicGamesLauncher.exe"));
             }
             for env_var in ["ProgramFiles", "ProgramFiles(x86)"] {
                 if let Ok(pf) = std::env::var(env_var) {
@@ -1303,8 +1345,8 @@ impl EpicProvider {
     fn discover_v2_library(
         v2_dir: &Path,
         already_seen: &mut HashSet<String>,
-    ) -> Vec<DiscoveredInstallation> {
-        let catalog_items = Self::load_v2_catalog_items(v2_dir);
+    ) -> Result<Vec<DiscoveredInstallation>, ProviderError> {
+        let catalog_items = Self::try_v2_catalog(v2_dir)?;
 
         // Index catalog items by `itemId` and by `appId` (lowercase)
         let mut cat_by_item_id: HashMap<String, &CatCacheItem> = HashMap::new();
@@ -1387,9 +1429,10 @@ impl EpicProvider {
                         }
                     }
                 }
-                if let Ok(lib_raw) = std::fs::read_to_string(acct_dir.join("library-cache.json"))
-                    && let Ok(lib) = serde_json::from_str::<EglV2LibraryCache>(&lib_raw)
-                {
+                if let Some(lib) = Self::read_v2_cache::<EglV2LibraryCache>(
+                    &acct_dir.join("library-cache.json"),
+                    "library-cache.json",
+                )? {
                     library_items.extend(lib.items);
                 }
             }
@@ -1437,8 +1480,7 @@ impl EpicProvider {
 
         // Scan defaultInstallDir for `.egstore` installed game folders (v2 install detection)
         let mut installed_by_folder_lower: HashMap<String, PathBuf> = HashMap::new();
-        if let Ok(raw) =
-            std::fs::read_to_string(v2_dir.join("settings").join("app-settings.json"))
+        if let Ok(raw) = std::fs::read_to_string(v2_dir.join("settings").join("app-settings.json"))
             && let Ok(cfg) = serde_json::from_str::<EglV2AppSettings>(&raw)
             && let Some(dir_str) = cfg
                 .default_install_dir
@@ -1493,11 +1535,7 @@ impl EpicProvider {
                 .as_deref()
                 .map(str::trim)
                 .unwrap_or_default();
-            let item_id = app_id
-                .item_id
-                .as_deref()
-                .map(str::trim)
-                .unwrap_or_default();
+            let item_id = app_id.item_id.as_deref().map(str::trim).unwrap_or_default();
 
             let cat = (!item_id.is_empty())
                 .then(|| cat_by_item_id.get(item_id).copied())
@@ -1718,7 +1756,7 @@ impl EpicProvider {
             });
         }
 
-        discovered
+        Ok(discovered)
     }
 
     fn parse_launcher_installed_dat(
@@ -1941,7 +1979,22 @@ impl GameProvider for EpicProvider {
         if let Some(ref v2_dir) = snap.hkcu_v2_app_data_path
             && v2_dir.is_dir()
         {
-            discovered.extend(Self::discover_v2_library(v2_dir, &mut seen_apps));
+            // The launcher can replace a cache during the scan. Never reconcile
+            // a partial result if the second read also fails.
+            let mut candidate = seen_apps.clone();
+            let items = match Self::discover_v2_library(v2_dir, &mut candidate) {
+                Ok(items) => items,
+                Err(_) => {
+                    tokio::select! {
+                        _ = ctx.cancel.cancelled() => return Err(ProviderError::Cancelled { provider: "epic".into() }),
+                        _ = tokio::time::sleep(std::time::Duration::from_millis(120)) => {}
+                    }
+                    candidate.clone_from(&seen_apps);
+                    Self::discover_v2_library(v2_dir, &mut candidate)?
+                }
+            };
+            seen_apps = candidate;
+            discovered.extend(items);
         }
 
         if let Some(catcache_path) =
@@ -1964,6 +2017,42 @@ mod tests {
     use tokio_util::sync::CancellationToken;
 
     use super::*;
+
+    #[test]
+    fn truncated_v2_cache_cannot_replace_a_library() -> Result<(), Box<dyn std::error::Error>> {
+        let temp = TempDir::new()?;
+        let prod = temp.path().join("cache/prod");
+        std::fs::create_dir_all(prod.join("account/test"))?;
+        let path = prod.join("catalog-cache.json");
+        std::fs::write(&path, br#"{"items":{"id":"#)?;
+        assert!(EpicProvider::discover_v2_library(temp.path(), &mut HashSet::new()).is_err());
+        let json = br#"{"items":{"id":{"item":{"id":"42"}}}}"#;
+        std::fs::write(&path, [&[0xef, 0xbb, 0xbf][..], json].concat())?;
+        assert_eq!(EpicProvider::try_v2_catalog(temp.path())?.len(), 1);
+        std::fs::write(prod.join("account/test/library-cache.json"), b"{")?;
+        assert!(EpicProvider::discover_v2_library(temp.path(), &mut HashSet::new()).is_err());
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "real_machine_validation"]
+    fn validates_local_v2_catalog() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = PathBuf::from(std::env::var_os("USERPROFILE").ok_or("no profile")?)
+            .join("AppData/Local/com.epicgames.eglv2");
+        let raw = std::fs::read(dir.join("cache/prod/catalog-cache.json"))?;
+        let parsed = serde_json::from_slice::<EglV2CatalogCache>(&raw)?;
+        let loaded = EpicProvider::load_v2_catalog_items(&dir);
+        println!(
+            "Epic v2 entries={} loaded={}",
+            parsed.items.len(),
+            loaded.len()
+        );
+        assert!(!loaded.is_empty());
+        assert_eq!(loaded.len(), parsed.items.len());
+        let library = EpicProvider::discover_v2_library(&dir, &mut HashSet::new())?;
+        println!("Epic v2 base games={}", library.len());
+        Ok(())
+    }
 
     /// Mandatory Phase 2A regression test:
     /// Epic Games Launcher on Windows x64 writes to 64-bit HKLM (`SOFTWARE\Epic Games\EpicGamesLauncher`),
@@ -2306,8 +2395,14 @@ mod tests {
         assert_eq!(game.playtime_seconds, Some(7200));
         assert_eq!(game.genres, vec!["Strategy"]);
         assert_eq!(game.release_date.as_deref(), Some("2019-09-19"));
-        assert!(game.source_metadata_json.contains("\"controller_support\":true"));
-        assert!(game.source_metadata_json.contains("\"epic_cloud_saves\":true"));
+        assert!(
+            game.source_metadata_json
+                .contains("\"controller_support\":true")
+        );
+        assert!(
+            game.source_metadata_json
+                .contains("\"epic_cloud_saves\":true")
+        );
         assert!(game.source_metadata_json.contains("logo.png"));
 
         // Verify DLC list & collections from v2 dir

@@ -1,6 +1,7 @@
 pub mod achievements;
 pub mod artwork;
 pub mod auth;
+mod background;
 pub mod battlenet_import;
 pub mod classics;
 pub mod descriptions;

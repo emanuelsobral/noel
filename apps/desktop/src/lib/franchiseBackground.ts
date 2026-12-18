@@ -26,7 +26,7 @@ export function readFranchiseBackgrounds(): Record<string, FranchiseBackgroundCh
 export function saveFranchiseBackground(
   shelfId: string,
   choice: FranchiseBackgroundChoice | null,
-): Record<string, FranchiseBackgroundChoice> {
+): Record<string, FranchiseBackgroundChoice> | null {
   const current = readFranchiseBackgrounds();
   if (choice === null) {
     delete current[shelfId];
@@ -37,7 +37,7 @@ export function saveFranchiseBackground(
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(current));
     window.dispatchEvent(new Event(FRANCHISE_BG_EVENT));
   } catch {
-    // Keep session state if storage is unavailable
+    return null;
   }
   return current;
 }

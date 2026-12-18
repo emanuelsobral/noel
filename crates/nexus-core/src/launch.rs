@@ -268,7 +268,7 @@ impl LaunchEngine {
         game_id: Uuid,
         installation_id: Option<Uuid>,
     ) -> Result<LaunchStatusEvent, CoreError> {
-        let detail = self.db.get_game_detail(game_id).await?;
+        let detail = self.db.detail_for_installation(game_id, installation_id).await?;
 
         let installation = if let Some(req_id) = installation_id {
             detail
@@ -483,8 +483,22 @@ impl LaunchEngine {
         &self,
         game_id: Uuid,
         provider_id: &str,
+        extra_id: Option<Uuid>,
     ) -> Result<String, CoreError> {
         let detail = self.db.get_game_detail(game_id).await?;
+        let extra = if let Some(id) = extra_id {
+            Some(
+                detail
+                    .extras
+                    .iter()
+                    .find(|e| e.id == id.to_string() && e.provider_id == provider_id)
+                    .ok_or_else(|| {
+                        CoreError::Launch("Complemento não pertence a esta plataforma".into())
+                    })?,
+            )
+        } else {
+            None
+        };
         let pg = detail
             .provider_games
             .iter()
@@ -495,15 +509,13 @@ impl LaunchEngine {
                 ))
             })?;
 
+        let external = extra.map_or(&pg.external_id, |e| &e.external_id);
         let raw_uri = match provider_id {
-            "steam" => format!("steam://install/{}", pg.external_id),
-            "gog" => format!("goggalaxy://openGameView/{}", pg.external_id),
-            "epic" => format!(
-                "com.epicgames.launcher://apps/{}?action=install",
-                pg.external_id
-            ),
-            "ubisoft" => format!("uplay://install/{}", pg.external_id),
-            "ea" => format!("origin2://game/launch?offerIds={}", pg.external_id),
+            "steam" => format!("steam://install/{}", external),
+            "gog" => format!("goggalaxy://openGameView/{}", external),
+            "epic" => format!("com.epicgames.launcher://apps/{}?action=install", external),
+            "ubisoft" => format!("uplay://install/{}", external),
+            "ea" => format!("origin2://game/launch?offerIds={}", external),
             "xbox" => {
                 let store_id = pg
                     .source_metadata_json

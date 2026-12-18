@@ -7,9 +7,9 @@ use nexus_domain::{
     ClassicsOverview, CollectionView, ConflictResolutionAction, CreateCollectionInput,
     CreateTagInput, CreateWishlistItemInput, DashboardSummary, DiscoverySummary, EmulatorView,
     EpicCollectionImportSummary, ExportBackupResult, GameAchievementSummary, GameCardSummary,
-    GameDetail, GameScreenshotView, GameWaveCatalogView,
-    GamerStatisticsOverview, ImportConflictView, LaunchStatusEvent, LibraryFilter, ManualGameInput,
-    OAuthStartResult, PlaySessionView, ProviderStatusView, RandomizerInput, RandomizerResult,
+    GameDetail, GameScreenshotView, GameWaveCatalogView, GamerStatisticsOverview,
+    ImportConflictView, LaunchStatusEvent, LibraryFilter, ManualGameInput, OAuthStartResult,
+    PlaySessionView, ProviderStatusView, RandomizerInput, RandomizerResult,
     RecompVerificationSummary, ReimportExclusionView, RelocateRecompResult, RemoveRecompResult,
     RetroAchievementsStatus, RomFolderView, RomScanSummary, SaveBackupRecord,
     ScannedLocalGameCandidate, SteamGridDbAsset, SteamGridDbGame, SteamGridDbStatus,
@@ -35,6 +35,53 @@ use crate::sessions::SessionMonitor;
 use crate::steam_api::SteamWebApiService;
 use crate::sync::SyncManager;
 
+/// Only the owner keeps a strong reference. Finishing an older future can
+/// never clear the handle of a replacement, even if either future is dropped.
+#[derive(Default)]
+struct OperationSlot(Mutex<std::sync::Weak<CancellationToken>>);
+
+struct Operation(Arc<CancellationToken>);
+
+impl Operation {
+    fn token(&self) -> CancellationToken {
+        self.0.as_ref().clone()
+    }
+}
+
+impl Drop for Operation {
+    fn drop(&mut self) {
+        self.0.cancel();
+    }
+}
+
+impl OperationSlot {
+    async fn replace(&self) -> Operation {
+        let mut slot = self.0.lock().await;
+        if let Some(previous) = slot.upgrade() {
+            previous.cancel();
+        }
+        let op = Operation(Arc::new(CancellationToken::new()));
+        *slot = Arc::downgrade(&op.0);
+        op
+    }
+
+    async fn try_start(&self) -> Option<Operation> {
+        let mut slot = self.0.lock().await;
+        if slot.upgrade().is_some() {
+            return None;
+        }
+        let op = Operation(Arc::new(CancellationToken::new()));
+        *slot = Arc::downgrade(&op.0);
+        Some(op)
+    }
+
+    async fn cancel(&self) {
+        if let Some(active) = self.0.lock().await.upgrade() {
+            active.cancel();
+        }
+    }
+}
+
 /// Primary application facade decoupling desktop UI (and future CLI/Console Mode) from internals.
 pub struct NexusCore {
     paths: NexusPaths,
@@ -49,11 +96,13 @@ pub struct NexusCore {
     achievements: Arc<AchievementService>,
     classics: Arc<ClassicsService>,
     organization: Arc<OrganizationService>,
+    activity: crate::background::Activity,
+    library_ready: CancellationToken,
     session_monitor: Mutex<Option<SessionMonitor>>,
-    active_discovery_cancel: Mutex<Option<CancellationToken>>,
-    active_batch_art_cancel: Mutex<Option<CancellationToken>>,
-    active_sync_cancel: Mutex<Option<CancellationToken>>,
-    active_ach_sync_cancel: Mutex<Option<CancellationToken>>,
+    active_discovery_cancel: OperationSlot,
+    active_batch_art_cancel: OperationSlot,
+    active_sync_cancel: OperationSlot,
+    active_ach_sync_cancel: OperationSlot,
 }
 
 impl NexusCore {
@@ -73,12 +122,7 @@ impl NexusCore {
         let spawner: Arc<dyn ProcessSpawner> = Arc::new(WindowsProcessSpawner);
         let launcher = LaunchEngine::new(db.clone(), Arc::clone(&events), spawner);
         let artwork = ArtworkService::new(db.clone(), paths.clone())?;
-        let _ = artwork.purge_cached_icons().await;
-        let epic_dlc_ids = nexus_providers::EpicProvider::collect_dlc_app_ids();
-        if !epic_dlc_ids.is_empty() {
-            let _ = db.remove_provider_dlc_entries("epic", &epic_dlc_ids).await;
-        }
-        let _ = db.deduplicate_exact_provider_duplicates().await;
+        // Merging canonical IDs is reserved for explicit user actions.
         let steam_api = Arc::new(SteamWebApiService::new(db.clone())?);
         let auth = AuthService::new(db.clone())?;
         let sync_manager = Arc::new(SyncManager::new(
@@ -105,12 +149,187 @@ impl NexusCore {
             achievements,
             classics,
             organization,
+            activity: Default::default(),
+            library_ready: CancellationToken::new(),
             session_monitor: Mutex::new(None),
-            active_discovery_cancel: Mutex::new(None),
-            active_batch_art_cancel: Mutex::new(None),
-            active_sync_cancel: Mutex::new(None),
-            active_ach_sync_cancel: Mutex::new(None),
+            active_discovery_cancel: OperationSlot::default(),
+            active_batch_art_cancel: OperationSlot::default(),
+            active_sync_cancel: OperationSlot::default(),
+            active_ach_sync_cancel: OperationSlot::default(),
         })
+    }
+
+    fn queue_covers(&self, filter: Option<&str>) {
+        let activity = self.activity.clone();
+        let art = self.artwork.clone();
+        let events = Arc::clone(&self.events);
+        let filter = filter.map(str::to_owned);
+        tokio::spawn(async move {
+            activity
+                .automatic(async {
+                    let provider_filter = filter.as_deref();
+                    let token = CancellationToken::new();
+                    for target_provider in [
+                        "hydra",
+                        "gamewave",
+                        "hytale",
+                        "horizon",
+                        "rockstar",
+                        "battlenet",
+                    ] {
+                        if provider_filter.is_none() || provider_filter == Some(target_provider) {
+                            if !crate::background::proceed(&token).await {
+                                return;
+                            }
+                            let _ = art
+                                .auto_fill_provider_missing_artwork(target_provider, &token)
+                                .await;
+                        }
+                    }
+
+                    for provider in ["epic", "amazon", "ubisoft", "xbox"] {
+                        if provider_filter.is_some_and(|id| id != provider) {
+                            continue;
+                        }
+                        crate::background::checkpoint().await;
+                        let updated = match provider {
+                            "epic" => art.auto_fill_epic_official_covers().await,
+                            "amazon" => art.auto_fill_amazon_official_covers().await,
+                            "ubisoft" => art.auto_fill_ubisoft_official_covers().await,
+                            _ => art.auto_fill_xbox_official_covers().await,
+                        };
+                        if updated > 0 {
+                            events.emit_batch_artwork_progress(
+                                nexus_domain::BatchArtworkProgressEvent {
+                                    processed: updated,
+                                    total: updated,
+                                    updated,
+                                    skipped: 0,
+                                    failed: 0,
+                                    current_game_title: None,
+                                    done: true,
+                                    cancelled: false,
+                                },
+                            );
+                        }
+                    }
+                })
+                .await;
+        });
+    }
+
+    async fn maintenance(&self) {
+        use crate::background::checkpoint;
+        checkpoint().await;
+        if matches!(self.db.get_preference("icon_cleanup_v1").await, Ok(None))
+            && (self.artwork.purge_cached_icons().await.is_err()
+                || self
+                    .db
+                    .set_preference("icon_cleanup_v1", "true")
+                    .await
+                    .is_err())
+        {
+            tracing::warn!("Falha ao limpar cache de ícones");
+        }
+        checkpoint().await;
+        match tokio::task::spawn_blocking(nexus_providers::EpicProvider::collect_dlc_app_ids).await
+        {
+            Ok(ids) => {
+                checkpoint().await;
+                if self
+                    .db
+                    .remove_provider_dlc_entries("epic", &ids)
+                    .await
+                    .is_err()
+                {
+                    tracing::warn!("Falha ao arquivar conteúdos adicionais da Epic");
+                }
+            }
+            Err(_) => tracing::warn!("Falha ao ler catálogo da Epic"),
+        }
+        checkpoint().await;
+        if self.verify_recomps_installations().await.is_err() {
+            tracing::warn!("Falha ao verificar Recomps");
+        }
+        checkpoint().await;
+        if let Some(op) = self.active_discovery_cancel.try_start().await {
+            match self
+                .discovery
+                .run_discovery("startup", None, op.token())
+                .await
+            {
+                Ok(summary) if summary.status == "completed" => self.queue_covers(None),
+                Ok(_) => (),
+                Err(_) => tracing::warn!("Falha na descoberta inicial"),
+            }
+        }
+        checkpoint().await;
+        if self.sync_local_achievements().await.is_err() {
+            tracing::warn!("Falha ao importar conquistas locais");
+        }
+    }
+
+    async fn account_updates(&self) {
+        use crate::background::checkpoint;
+        let mut trigger = "startup";
+        loop {
+            checkpoint().await;
+            if let Some(op) = self.active_sync_cancel.try_start().await
+                && self
+                    .sync_manager
+                    .sync_all_connected(trigger, op.token())
+                    .await
+                    .is_err()
+            {
+                tracing::warn!(trigger, "Falha na sincronização automática");
+            }
+            if trigger == "startup" {
+                checkpoint().await;
+                if self.sync_missing_played_achievements().await.is_err() {
+                    tracing::warn!("Falha ao buscar conquistas pendentes");
+                }
+            }
+            trigger = "scheduled";
+            tokio::time::sleep(std::time::Duration::from_secs(1800)).await;
+        }
+    }
+
+    pub async fn run_background(&self, logo: impl Fn(Uuid), media: impl Fn(Uuid)) {
+        use tokio::time::{Duration, sleep, timeout};
+        self.start_session_monitor().await;
+        let started = std::time::Instant::now();
+        let ready = timeout(Duration::from_secs(5), self.library_ready.cancelled())
+            .await
+            .is_ok();
+        tracing::info!(
+            ready,
+            wait_ms = started.elapsed().as_millis() as u64,
+            "Leitura inicial da biblioteca"
+        );
+        sleep(Duration::from_millis(500)).await;
+        self.activity
+            .automatic(async {
+                self.maintenance().await;
+                tokio::join!(
+                    self.account_updates(),
+                    async {
+                        crate::background::checkpoint().await;
+                        if self.fill_library_logos(logo).await.is_err() {
+                            tracing::warn!("Falha ao atualizar logos");
+                        }
+                    },
+                    async {
+                        crate::background::checkpoint().await;
+                        if crate::game_media::refresh_library(self, media)
+                            .await
+                            .is_err()
+                        {
+                            tracing::warn!("Falha ao atualizar galerias");
+                        }
+                    }
+                );
+            })
+            .await;
     }
 
     pub fn paths(&self) -> &NexusPaths {
@@ -126,13 +345,8 @@ impl NexusCore {
         trigger_kind: &str,
         provider_filter: Option<&str>,
     ) -> Result<DiscoverySummary, CoreError> {
-        let token = CancellationToken::new();
-        {
-            let mut slot = self.active_discovery_cancel.lock().await;
-            if let Some(prev) = slot.replace(token.clone()) {
-                prev.cancel();
-            }
-        }
+        let op = self.active_discovery_cancel.replace().await;
+        let token = op.token();
 
         let result = self
             .discovery
@@ -142,73 +356,29 @@ impl NexusCore {
         // Auto-populate first SteamGridDB artwork for Hydra & GameWave games that lack local covers
         // and cache official Amazon covers asynchronously in the background
         // (skipped during offline unit/integration test runs via trigger_kind check)
-        if result.is_ok()
+        if result
+            .as_ref()
+            .is_ok_and(|summary| summary.status == "completed")
             && !token.is_cancelled()
             && !trigger_kind.starts_with("real_validation")
             && trigger_kind != "test"
         {
-            for target_provider in [
-                "hydra",
-                "gamewave",
-                "hytale",
-                "horizon",
-                "rockstar",
-                "battlenet",
-            ] {
-                if provider_filter.is_none() || provider_filter == Some(target_provider) {
-                    let _ = self
-                        .artwork
-                        .auto_fill_provider_missing_artwork(target_provider, &token)
-                        .await;
-                }
-            }
-            if provider_filter.is_none() || provider_filter == Some("amazon") {
-                let art = self.artwork.clone();
-                tokio::spawn(async move {
-                    let _ = art.auto_fill_amazon_official_covers().await;
-                });
-            }
-            if provider_filter.is_none() || provider_filter == Some("epic") {
-                let art = self.artwork.clone();
-                let events = Arc::clone(&self.events);
-                tokio::spawn(async move {
-                    let updated = art.auto_fill_epic_official_covers().await;
-                    if updated > 0 {
-                        events.emit_batch_artwork_progress(nexus_domain::BatchArtworkProgressEvent {
-                            processed: updated,
-                            total: updated,
-                            updated,
-                            skipped: 0,
-                            failed: 0,
-                            current_game_title: None,
-                            done: true,
-                            cancelled: false,
-                        });
-                    }
-                });
-            }
-            if provider_filter.is_none() || provider_filter == Some("ubisoft") {
-                let art = self.artwork.clone();
-                tokio::spawn(async move {
-                    let _ = art.auto_fill_ubisoft_official_covers().await;
-                });
-            }
-            if provider_filter.is_none() || provider_filter == Some("xbox") {
-                let art = self.artwork.clone();
-                tokio::spawn(async move {
-                    let _ = art.auto_fill_xbox_official_covers().await;
-                });
-            }
-            if provider_filter.is_none()
-                || matches!(provider_filter, Some("recomps") | Some("gamewave"))
+            self.queue_covers(provider_filter);
+            if trigger_kind != "startup"
+                && (provider_filter.is_none()
+                    || matches!(provider_filter, Some("recomps") | Some("gamewave")))
             {
                 let _ = self.classics.verify_recomps_installations().await;
             }
-            if trigger_kind == "manual" {
+            if trigger_kind == "manual"
+                && !token.is_cancelled()
+                && matches!(provider_filter, None | Some("steam" | "gog"))
+                && let Some(refresh) = self.active_sync_cancel.try_start().await
+            {
                 let sm = Arc::clone(&self.sync_manager);
                 let pf = provider_filter.map(str::to_string);
                 tokio::spawn(async move {
-                    let sync_cancel = CancellationToken::new();
+                    let sync_cancel = refresh.token();
                     match pf.as_deref() {
                         None => {
                             let _ = sm
@@ -228,27 +398,26 @@ impl NexusCore {
             }
         }
 
-        let mut slot = self.active_discovery_cancel.lock().await;
-        *slot = None;
         result
     }
 
     pub async fn cancel_discovery(&self) {
-        let slot = self.active_discovery_cancel.lock().await;
-        if let Some(ref token) = *slot {
-            token.cancel();
-        }
+        self.active_discovery_cancel.cancel().await;
     }
 
     pub async fn get_dashboard_summary(&self) -> Result<DashboardSummary, CoreError> {
-        Ok(self.db.get_dashboard_summary().await?)
+        let result = self.db.get_dashboard_summary().await?;
+        self.library_ready.cancel();
+        Ok(result)
     }
 
     pub async fn list_games(
         &self,
         filter: &LibraryFilter,
     ) -> Result<Vec<GameCardSummary>, CoreError> {
-        Ok(self.db.list_games(filter).await?)
+        let result = self.db.list_games(filter).await?;
+        self.library_ready.cancel();
+        Ok(result)
     }
 
     pub async fn fill_missing_game_description(
@@ -387,9 +556,10 @@ impl NexusCore {
         &self,
         game_id: Uuid,
         provider_id: &str,
+        extra_id: Option<Uuid>,
     ) -> Result<String, CoreError> {
         self.launcher
-            .request_install_game(game_id, provider_id)
+            .request_install_game(game_id, provider_id, extra_id)
             .await
     }
 
@@ -458,7 +628,8 @@ impl NexusCore {
     }
 
     pub async fn sync_steam_owned_games(&self) -> Result<SteamWebApiSyncSummary, CoreError> {
-        self.steam_api.sync_owned_games().await
+        let op = self.active_sync_cancel.replace().await;
+        self.steam_api.sync_owned_games(&op.token()).await
     }
 
     pub async fn fill_library_logos(&self, changed: impl Fn(Uuid)) -> Result<(), CoreError> {
@@ -535,29 +706,16 @@ impl NexusCore {
     }
 
     pub async fn fill_missing_artwork(&self) -> Result<BatchArtworkSummary, CoreError> {
-        let token = CancellationToken::new();
-        {
-            let mut slot = self.active_batch_art_cancel.lock().await;
-            if let Some(prev) = slot.replace(token.clone()) {
-                prev.cancel();
-            }
-        }
+        let op = self.active_batch_art_cancel.replace().await;
+        let token = op.token();
 
-        let result = self
-            .artwork
+        self.artwork
             .fill_missing_artwork(Arc::clone(&self.events), token)
-            .await;
-
-        let mut slot = self.active_batch_art_cancel.lock().await;
-        *slot = None;
-        result
+            .await
     }
 
     pub async fn cancel_batch_artwork(&self) {
-        let slot = self.active_batch_art_cancel.lock().await;
-        if let Some(ref token) = *slot {
-            token.cancel();
-        }
+        self.active_batch_art_cancel.cancel().await;
     }
 
     // ─── Phase 3: Accounts (OAuth 2.0 + PKCE / Steam OpenID) & Sync Manager ───
@@ -591,44 +749,23 @@ impl NexusCore {
         provider_id: &str,
         trigger_kind: &str,
     ) -> Result<SyncProviderResult, CoreError> {
-        let token = CancellationToken::new();
-        {
-            let mut slot = self.active_sync_cancel.lock().await;
-            if let Some(prev) = slot.replace(token.clone()) {
-                prev.cancel();
-            }
-        }
-        let result = self
-            .sync_manager
+        let op = self.active_sync_cancel.replace().await;
+        let token = op.token();
+        self.sync_manager
             .sync_provider(provider_id, trigger_kind, token)
-            .await;
-        let mut slot = self.active_sync_cancel.lock().await;
-        *slot = None;
-        result
+            .await
     }
 
     pub async fn sync_all_accounts(&self, trigger_kind: &str) -> Result<SyncSummary, CoreError> {
-        let token = CancellationToken::new();
-        {
-            let mut slot = self.active_sync_cancel.lock().await;
-            if let Some(prev) = slot.replace(token.clone()) {
-                prev.cancel();
-            }
-        }
-        let result = self
-            .sync_manager
+        let op = self.active_sync_cancel.replace().await;
+        let token = op.token();
+        self.sync_manager
             .sync_all_connected(trigger_kind, token)
-            .await;
-        let mut slot = self.active_sync_cancel.lock().await;
-        *slot = None;
-        result
+            .await
     }
 
     pub async fn cancel_sync(&self) {
-        let slot = self.active_sync_cancel.lock().await;
-        if let Some(ref token) = *slot {
-            token.cancel();
-        }
+        self.active_sync_cancel.cancel().await;
     }
 
     pub async fn list_recent_sync_runs(&self, limit: i64) -> Result<Vec<SyncRunView>, CoreError> {
@@ -732,7 +869,12 @@ impl NexusCore {
         if slot.is_some() {
             return;
         }
-        let monitor = SessionMonitor::start(self.db.clone(), Arc::clone(&self.events)).await;
+        let monitor = SessionMonitor::start_with_activity(
+            self.db.clone(),
+            Arc::clone(&self.events),
+            self.activity.clone(),
+        )
+        .await;
         *slot = Some(monitor);
     }
 
@@ -759,6 +901,7 @@ impl NexusCore {
 
     pub async fn sync_local_achievements(&self) -> Result<AchievementSyncSummary, CoreError> {
         let local = self.achievements.sync_all_local_achievements().await?;
+        crate::background::checkpoint().await;
         let emu = self.classics.sync_emulator_local_trophies().await?;
         Ok(AchievementSyncSummary {
             games_synced: local.games_synced + emu.games_synced,
@@ -778,52 +921,32 @@ impl NexusCore {
     }
 
     pub async fn sync_all_achievements(&self) -> Result<AchievementSyncSummary, CoreError> {
-        let token = CancellationToken::new();
-        {
-            let mut slot = self.active_ach_sync_cancel.lock().await;
-            if let Some(prev) = slot.replace(token.clone()) {
-                prev.cancel();
-            }
-        }
-        let result = self
-            .achievements
+        let op = self.active_ach_sync_cancel.replace().await;
+        let token = op.token();
+        self.achievements
             .sync_all_achievements(&self.auth, false, Arc::clone(&self.events), token)
-            .await;
-        let mut slot = self.active_ach_sync_cancel.lock().await;
-        *slot = None;
-        result
+            .await
     }
 
     pub async fn sync_missing_played_achievements(
         &self,
     ) -> Result<AchievementSyncSummary, CoreError> {
-        let token = CancellationToken::new();
-        {
-            let mut slot = self.active_ach_sync_cancel.lock().await;
-            if slot.is_some() {
-                return Ok(AchievementSyncSummary {
-                    games_synced: 0,
-                    achievements_upserted: 0,
-                    unlocked_found: 0,
-                    warning: None,
-                });
-            }
-            *slot = Some(token.clone());
-        }
-        let result = self
-            .achievements
+        let Some(op) = self.active_ach_sync_cancel.try_start().await else {
+            return Ok(AchievementSyncSummary {
+                games_synced: 0,
+                achievements_upserted: 0,
+                unlocked_found: 0,
+                warning: None,
+            });
+        };
+        let token = op.token();
+        self.achievements
             .sync_all_achievements(&self.auth, true, Arc::clone(&self.events), token)
-            .await;
-        let mut slot = self.active_ach_sync_cancel.lock().await;
-        *slot = None;
-        result
+            .await
     }
 
     pub async fn cancel_achievement_sync(&self) {
-        let slot = self.active_ach_sync_cancel.lock().await;
-        if let Some(ref token) = *slot {
-            token.cancel();
-        }
+        self.active_ach_sync_cancel.cancel().await;
     }
 
     pub async fn get_gamer_statistics(&self) -> Result<GamerStatisticsOverview, CoreError> {
@@ -1076,10 +1199,7 @@ impl NexusCore {
             return Ok(EpicCollectionImportSummary::default());
         }
 
-        let epic_map = self
-            .db
-            .list_provider_external_id_to_game_id("epic")
-            .await?;
+        let epic_map = self.db.list_provider_external_id_to_game_id("epic").await?;
         let existing_cols = self.organization.list_collections().await?;
 
         let mut summary = EpicCollectionImportSummary::default();
@@ -1268,10 +1388,7 @@ impl NexusCore {
             }
         }
 
-        items.sort_by(|a, b| {
-            b.0.cmp(&a.0)
-                .then_with(|| b.1.filename.cmp(&a.1.filename))
-        });
+        items.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.filename.cmp(&a.1.filename)));
         Ok(items.into_iter().take(48).map(|(_, v)| v).collect())
     }
 
@@ -1514,4 +1631,25 @@ fn compute_dir_size_safe(path: &std::path::Path, depth: u8) -> u64 {
         }
     }
     total
+}
+
+#[cfg(test)]
+mod operation_tests {
+    use super::OperationSlot;
+
+    #[tokio::test]
+    async fn late_completion_cannot_unregister_a_replacement() {
+        let slot = OperationSlot::default();
+        let first = slot.replace().await;
+        let second = slot.replace().await;
+        assert!(first.token().is_cancelled());
+        drop(first);
+        assert!(slot.try_start().await.is_none());
+        let token = second.token();
+        assert!(!token.is_cancelled());
+        slot.cancel().await;
+        assert!(token.is_cancelled());
+        drop(second);
+        assert!(slot.try_start().await.is_some());
+    }
 }

@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
+import { Notice } from '../components/Feedback';
 import { nexusApi } from '../lib/ipc';
 import { ConsoleModalControls } from './ConsoleModalControls';
 import { ControllerButton } from './ControllerButton';
@@ -78,11 +79,7 @@ export function ConsoleAddRecompModal({ onClose }: { onClose: () => void }) {
             Escolher executável ou script
           </button>
           <p className="break-all text-ink-secondary">{path || 'Nenhum arquivo selecionado'}</p>
-          {error && (
-            <p role="alert" className="text-status-danger">
-              {error}
-            </p>
-          )}
+          {error && <Notice tone="error">{error}</Notice>}
           <div className="flex gap-4">
             <button type="button" className="console-button" onClick={onClose}>
               Cancelar <ControllerButton button="B" />

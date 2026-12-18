@@ -1,6 +1,7 @@
 import { type ReactNode, useRef } from 'react';
 import { useConsoleFocus } from '../hooks/useConsoleFocus';
 import { useConsoleGamepad } from '../hooks/useConsoleGamepad';
+import { dismissPanel } from './usePageMotion';
 
 /** Adapts existing desktop dialogs without duplicating their validated IPC workflows. */
 export function ConsoleModalControls({
@@ -36,7 +37,12 @@ export function ConsoleModalControls({
     onUp: () => focus.move('up'),
     onDown: () => focus.move('down'),
     onConfirm: focus.confirm,
-    onBack: onClose,
+    onBack: () =>
+      dismissPanel(
+        root.current?.querySelector<HTMLElement>('[role="dialog"]') ??
+          (root.current?.firstElementChild as HTMLElement | null),
+        onClose,
+      ),
     onActionX,
     onActionY,
     onPrevTab,

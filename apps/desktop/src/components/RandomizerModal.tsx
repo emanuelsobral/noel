@@ -2,23 +2,25 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { Dices, ExternalLink, HardDrive, Play, RefreshCw, Sparkles, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-
 import { formatBytes, formatPlaytime, providerDisplayName } from '../lib/format';
+import { preferPlannedGames } from '../lib/gameSuggestion';
 import { nexusApi } from '../lib/ipc';
 import { useUiStore } from '../store/uiStore';
 import type { GameCardSummary, RandomizerResult } from '../types/ipc';
 import { GameArtwork } from './GameArtwork';
+import { dismissPanel } from './usePageMotion';
 
 interface RandomizerModalProps {
   open: boolean;
+  suggest?: boolean;
   onClose: () => void;
 }
 
-export function RandomizerModal({ open, onClose }: RandomizerModalProps) {
+export function RandomizerModal({ open, onClose, suggest = false }: RandomizerModalProps) {
   const navigate = useNavigate();
   const setLaunchStatus = useUiStore((s) => s.setLaunchStatus);
 
-  const [installedOnly, setInstalledOnly] = useState(true);
+  const [installedOnly, setInstalledOnly] = useState(!suggest);
   const [unplayedOnly, setUnplayedOnly] = useState(false);
   const [providerId, setProviderId] = useState('');
   const [maxHours, setMaxHours] = useState('');
@@ -69,7 +71,8 @@ export function RandomizerModal({ open, onClose }: RandomizerModalProps) {
         seed: parsedSeed != null && !Number.isNaN(parsedSeed) ? parsedSeed : null,
       });
     },
-    onSuccess: (res) => {
+    onSuccess: (draw) => {
+      const res = suggest ? preferPlannedGames(draw) : draw;
       setResult(res);
       if (res.picked) {
         const pickedId = res.picked.id;
@@ -111,6 +114,13 @@ export function RandomizerModal({ open, onClose }: RandomizerModalProps) {
     }
   }, [open, mutatePick]);
 
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const el = dialog.current;
+    if (!open || !el) return;
+    el.showModal();
+    return () => el.close();
+  }, [open]);
   if (!open) return null;
 
   const picked = result?.picked ?? null;
@@ -122,9 +132,13 @@ export function RandomizerModal({ open, onClose }: RandomizerModalProps) {
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
-      role="dialog"
+    <dialog
+      ref={dialog}
+      onCancel={(e) => {
+        e.preventDefault();
+        dismissPanel(dialog.current, onClose);
+      }}
+      className="m-auto w-full max-w-2xl rounded-2xl bg-transparent text-ink-primary backdrop:bg-black/75 backdrop:backdrop-blur-xs"
       aria-modal="true"
       aria-label="O que jogar agora?"
     >
@@ -135,13 +149,15 @@ export function RandomizerModal({ open, onClose }: RandomizerModalProps) {
             <div>
               <h2 className="text-base font-semibold text-[#EEF2FA]">O que jogar agora?</h2>
               <p className="text-[11px] text-[#94A0B8]">
-                Sorteador determinístico + sugestões "Jogar a seguir"
+                {suggest
+                  ? 'Priorizamos os jogos que você pretende jogar e seus favoritos.'
+                  : 'Use os filtros para escolher entre os jogos da biblioteca.'}
               </p>
             </div>
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={() => dismissPanel(dialog.current, onClose)}
             aria-label="Fechar"
             className="rounded-lg p-1 text-[#94A0B8] hover:bg-[#1B2233] hover:text-white"
           >
@@ -263,10 +279,10 @@ export function RandomizerModal({ open, onClose }: RandomizerModalProps) {
                 type="button"
                 disabled={pickMutation.isPending}
                 onClick={() => handleReroll(true)}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#4C82FF] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-lg action-accent px-3.5 py-1.5 text-xs font-semibold"
               >
                 <RefreshCw
-                  className={`h-3.5 w-3.5 ${pickMutation.isPending ? 'animate-spin' : ''}`}
+                  className={`h-3.5 w-3.5 ${pickMutation.isPending ? 'motion-safe:animate-spin' : ''}`}
                 />
                 Aplicar e sortear
               </button>
@@ -285,6 +301,7 @@ export function RandomizerModal({ open, onClose }: RandomizerModalProps) {
                     hasArtwork={Boolean(picked.cover_cache_path)}
                     artworkPath={picked.cover_cache_path}
                     kind="cover"
+                    fit="poster"
                   />
                 </div>
 
@@ -398,6 +415,7 @@ export function RandomizerModal({ open, onClose }: RandomizerModalProps) {
                         hasArtwork={Boolean(alt.cover_cache_path)}
                         artworkPath={alt.cover_cache_path}
                         kind="cover"
+                        fit="poster"
                       />
                     </div>
                     <div className="min-w-0 flex-1">
@@ -420,6 +438,6 @@ export function RandomizerModal({ open, onClose }: RandomizerModalProps) {
           )}
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }

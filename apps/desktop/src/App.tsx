@@ -1,10 +1,12 @@
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
-import { lazy, Suspense, useEffect } from 'react';
+import { lazy, Suspense, useEffect, useRef } from 'react';
 import { HashRouter, Route, Routes, useNavigate } from 'react-router-dom';
-
+import { AmbientController } from './components/Ambient';
 import { AppShell } from './components/AppShell';
+import { Loading } from './components/Feedback';
 import { StartupSplash } from './components/StartupSplash';
 import { isTauriRuntime, nexusApi } from './lib/ipc';
+import { refreshQueue } from './lib/refreshQueue';
 import { isValidThemePaletteId } from './lib/themes';
 import { useUiStore } from './store/uiStore';
 
@@ -62,16 +64,25 @@ const queryClient = new QueryClient({
 });
 
 function PageLoadingFallback() {
-  return (
-    <div className="flex min-h-0 flex-1 items-center justify-center bg-canvas p-8 text-xs text-ink-secondary">
-      Carregando…
-    </div>
-  );
+  return <Loading className="min-h-0 flex-1 bg-canvas">Carregando…</Loading>;
 }
 
 function TauriEventBridge() {
   const qc = useQueryClient();
   const navigate = useNavigate();
+  const navigateRef = useRef(navigate);
+  useEffect(() => {
+    navigateRef.current = navigate;
+  }, [navigate]);
+  useEffect(() => {
+    const sync = () => document.documentElement.classList.toggle('noel-hidden', document.hidden);
+    sync();
+    document.addEventListener('visibilitychange', sync);
+    return () => {
+      document.removeEventListener('visibilitychange', sync);
+      document.documentElement.classList.remove('noel-hidden');
+    };
+  }, []);
   const setDiscoveryProgress = useUiStore((s) => s.setDiscoveryProgress);
   const setDiscovering = useUiStore((s) => s.setDiscovering);
   const setBatchArtworkProgress = useUiStore((s) => s.setBatchArtworkProgress);
@@ -85,6 +96,18 @@ function TauriEventBridge() {
   useEffect(() => {
     if (!isTauriRuntime()) return;
 
+    let cancelled = false;
+    let sessionEventReceived = false;
+    let collectionsChanged = false;
+    const catalog = refreshQueue(() => {
+      if (collectionsChanged) {
+        collectionsChanged = false;
+        void qc.invalidateQueries({ queryKey: ['home-personal-collections'] });
+      }
+      for (const key of ['dashboard', 'games']) {
+        void qc.invalidateQueries({ queryKey: [key] });
+      }
+    });
     // Load persisted animation & theme preferences from SQLite on boot
     void nexusApi.getPreference('artwork_animation_mode').then((raw) => {
       if (!raw) return;
@@ -114,7 +137,7 @@ function TauriEventBridge() {
 
     // Hydrate currently active passive session (if any) on boot
     void nexusApi.getActiveSession().then((sess) => {
-      if (!sess) return;
+      if (cancelled || sessionEventReceived || !sess || sess.status !== 'active') return;
       setActiveSession({
         session_id: sess.id,
         game_id: sess.game_id,
@@ -127,12 +150,11 @@ function TauriEventBridge() {
     });
 
     const cleanups: Array<() => void> = [];
-    let cancelled = false;
 
     void Promise.all([
       nexusApi.onLogoUpdated((id) => {
-        void qc.invalidateQueries({ queryKey: ['dashboard'] });
-        void qc.invalidateQueries({ queryKey: ['games'] });
+        bumpArtworkRevision(id);
+        catalog.schedule();
         void qc.invalidateQueries({ queryKey: ['game-detail', id] });
       }),
       nexusApi.onGameMediaUpdated((gameId) => {
@@ -141,8 +163,8 @@ function TauriEventBridge() {
       nexusApi.onDiscoveryProgress((ev) => setDiscoveryProgress(ev)),
       nexusApi.onDiscoveryCompleted(() => {
         setDiscovering(false);
-        void qc.invalidateQueries({ queryKey: ['dashboard'] });
-        void qc.invalidateQueries({ queryKey: ['games'] });
+        collectionsChanged = true;
+        catalog.flush();
         void qc.invalidateQueries({ queryKey: ['game-detail'] });
         void qc.invalidateQueries({ queryKey: ['providers'] });
         void qc.invalidateQueries({ queryKey: ['volumes'] });
@@ -153,26 +175,29 @@ function TauriEventBridge() {
       nexusApi.onLaunchStatus((ev) => setLaunchStatus(ev)),
       nexusApi.onBatchArtworkProgress((ev) => {
         setBatchArtworkProgress(ev.done ? null : ev);
-        if (ev.updated > 0) {
+        if (ev.done && ev.updated > 0) {
           bumpArtworkRevision();
-          void qc.invalidateQueries({ queryKey: ['games'] });
-          void qc.invalidateQueries({ queryKey: ['dashboard'] });
+          collectionsChanged = true;
+          catalog.schedule();
         }
       }),
       nexusApi.onSyncCompleted(() => {
+        collectionsChanged = true;
         void qc.invalidateQueries({ queryKey: ['accounts'] });
         void qc.invalidateQueries({ queryKey: ['sync-runs'] });
         void qc.invalidateQueries({ queryKey: ['providers'] });
-        void qc.invalidateQueries({ queryKey: ['games'] });
-        void qc.invalidateQueries({ queryKey: ['dashboard'] });
+        catalog.schedule();
         void qc.invalidateQueries({ queryKey: ['gamer-statistics'] });
       }),
       nexusApi.onSessionUpdated((ev) => {
+        sessionEventReceived = true;
         setActiveSession(ev.active ? ev : null);
-        void qc.invalidateQueries({ queryKey: ['gamer-statistics'] });
-        void qc.invalidateQueries({ queryKey: ['dashboard'] });
         if (!ev.active) {
-          void qc.invalidateQueries({ queryKey: ['games'] });
+          collectionsChanged = true;
+          void qc.invalidateQueries({ queryKey: ['gamer-statistics'] });
+          catalog.flush();
+          void qc.invalidateQueries({ queryKey: ['recent-sessions-home'] });
+          void qc.invalidateQueries({ queryKey: ['game-play-sessions', ev.game_id] });
           void qc.invalidateQueries({ queryKey: ['game-detail', ev.game_id] });
         }
       }),
@@ -187,7 +212,7 @@ function TauriEventBridge() {
         }
       }),
       nexusApi.onOpenConsoleMode(() => {
-        navigate('/console');
+        navigateRef.current('/console');
       }),
     ]).then((unlisteners) => {
       if (cancelled) {
@@ -199,11 +224,11 @@ function TauriEventBridge() {
 
     return () => {
       cancelled = true;
+      catalog.clear();
       for (const u of cleanups) u();
     };
   }, [
     qc,
-    navigate,
     setDiscovering,
     setDiscoveryProgress,
     setBatchArtworkProgress,
@@ -222,6 +247,7 @@ export function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <HashRouter>
+        <AmbientController />
         <StartupSplash />
         <TauriEventBridge />
         <Suspense fallback={<PageLoadingFallback />}>

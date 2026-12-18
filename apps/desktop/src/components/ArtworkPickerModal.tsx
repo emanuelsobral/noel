@@ -1,13 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, ImagePlus, KeyRound, Loader2, RotateCcw, Search, Sparkles, X } from 'lucide-react';
+import { ImagePlus, KeyRound, Loader2, RotateCcw, Search, Sparkles, X } from 'lucide-react';
 import { type FormEvent, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-
+import { Loading, Notice } from '../components/Feedback';
 import { isTauriRuntime, nexusApi } from '../lib/ipc';
 import { useUiStore } from '../store/uiStore';
 import type { ArtworkKind, GameDetail, SteamGridDbAsset, SteamGridDbGame } from '../types/ipc';
+import { ArtworkMedia, isWebm } from './ArtworkMedia';
 import { ConsoleModalControls } from './ConsoleModalControls';
 import { ControllerButton } from './ControllerButton';
+import { dismissPanel } from './usePageMotion';
 
 interface ArtworkPickerModalProps {
   open: boolean;
@@ -120,10 +122,11 @@ export function ArtworkPickerModal({
   });
 
   const invalidateAfterArtworkChange = () => {
-    bumpArtworkRevision();
+    bumpArtworkRevision(game.id);
     void queryClient.invalidateQueries({ queryKey: ['game-detail', game.id] });
     void queryClient.invalidateQueries({ queryKey: ['games'] });
     void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+    void queryClient.invalidateQueries({ queryKey: ['home-personal-collections'] });
     void queryClient.invalidateQueries({ queryKey: ['achievements-overview'] });
     void queryClient.invalidateQueries({ queryKey: ['gamer-statistics'] });
   };
@@ -236,7 +239,9 @@ export function ArtworkPickerModal({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={(e) =>
+              dismissPanel(e.currentTarget.closest<HTMLElement>('[role="dialog"]'), onClose)
+            }
             aria-label="Fechar seletor de artes"
             className="rounded-md p-1.5 text-[#94A0B8] hover:bg-[#181E2B] hover:text-[#EEF2FA]"
           >
@@ -265,7 +270,7 @@ export function ArtworkPickerModal({
                   }}
                   className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
                     active
-                      ? 'bg-[#4C82FF] text-white'
+                      ? 'action-accent'
                       : 'border border-[#232B3D] bg-[#11151E] text-[#94A0B8] hover:text-[#EEF2FA]'
                   }`}
                 >
@@ -300,17 +305,7 @@ export function ArtworkPickerModal({
         </div>
 
         {feedback && (
-          <div
-            role="status"
-            className={`flex items-center gap-2 border-b border-[#232B3D] px-6 py-2.5 text-xs ${
-              feedback.kind === 'ok'
-                ? 'bg-[#2FD187]/10 text-[#8CF0BE]'
-                : 'bg-[#F05D6C]/10 text-[#F7A3AC]'
-            }`}
-          >
-            {feedback.kind === 'ok' && <Check className="h-3.5 w-3.5 shrink-0" />}
-            <span>{feedback.text}</span>
-          </div>
+          <Notice tone={feedback.kind === 'ok' ? 'success' : 'error'}>{feedback.text}</Notice>
         )}
 
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-6">
@@ -334,7 +329,7 @@ export function ArtworkPickerModal({
                   onClose();
                   navigate('/settings');
                 }}
-                className="mt-5 rounded-lg bg-[#4C82FF] px-4 py-2 text-xs font-semibold text-white hover:bg-[#3B71EE]"
+                className="mt-5 rounded-lg action-accent px-4 py-2 text-xs font-semibold"
               >
                 Abrir Configurações
               </button>
@@ -423,16 +418,13 @@ export function ArtworkPickerModal({
 
               <div className="mt-4 min-h-0 flex-1 overflow-y-auto p-3">
                 {autoResolveQuery.isLoading || searchMutation.isPending || assetsQuery.isLoading ? (
-                  <div className="flex h-48 items-center justify-center gap-2 text-xs text-[#94A0B8]">
-                    <Loader2 className="h-4 w-4 animate-spin text-[#4C82FF]" />
-                    Buscando artes no SteamGridDB...
-                  </div>
+                  <Loading>Buscando artes no SteamGridDB…</Loading>
                 ) : assetsQuery.isError ? (
-                  <div className="rounded-lg border border-[#F05D6C]/40 bg-[#F05D6C]/10 p-4 text-xs text-[#F7A3AC]">
+                  <Notice tone="error">
                     {assetsQuery.error instanceof Error
                       ? assetsQuery.error.message
                       : String(assetsQuery.error)}
-                  </div>
+                  </Notice>
                 ) : assets.length === 0 ? (
                   <div className="flex h-44 flex-col items-center justify-center rounded-xl border border-[#232B3D] bg-[#0D1017] text-center text-xs text-[#94A0B8]">
                     Nenhuma arte disponível nesta categoria para o título selecionado.
@@ -441,17 +433,11 @@ export function ArtworkPickerModal({
                   <div data-console-grid className={`grid gap-3.5 ${gridColsClass}`}>
                     {assets.map((asset, assetIdx) => {
                       const isApplying = applyingAssetId === asset.id;
-                      const isWebm =
-                        asset.mime === 'video/webm' ||
-                        asset.url.toLowerCase().endsWith('.webm') ||
-                        asset.thumb.toLowerCase().endsWith('.webm');
                       const isAnimatedPreview =
-                        isWebm ||
-                        asset.mime === 'image/webp' ||
+                        mediaFilter === 'animated' ||
+                        isWebm(asset.url, asset.mime) ||
                         asset.mime === 'image/gif' ||
-                        asset.url.toLowerCase().endsWith('.webp');
-                      const previewSrc =
-                        mediaFilter === 'animated' && !isWebm ? asset.url : asset.thumb;
+                        asset.mime === 'image/apng';
 
                       return (
                         <button
@@ -465,36 +451,17 @@ export function ArtworkPickerModal({
                           <div
                             className={`relative w-full overflow-hidden bg-[#141925] ${activeTab.aspectClass}`}
                           >
-                            {isWebm ? (
-                              <video
-                                src={
-                                  asset.thumb.toLowerCase().endsWith('.webm')
-                                    ? asset.thumb
-                                    : asset.url
-                                }
-                                autoPlay
-                                loop
-                                muted
-                                playsInline
-                                className={`h-full w-full ${
-                                  activeKind === 'logo' || activeKind === 'icon'
-                                    ? 'object-contain p-3'
-                                    : 'object-cover'
-                                }`}
-                              />
-                            ) : (
-                              <img
-                                src={previewSrc}
-                                alt={`${activeTab.label} ${asset.width}x${asset.height}`}
-                                loading="lazy"
-                                decoding="async"
-                                className={`h-full w-full ${
-                                  activeKind === 'logo' || activeKind === 'icon'
-                                    ? 'object-contain p-3'
-                                    : 'object-cover'
-                                }`}
-                              />
-                            )}
+                            <ArtworkMedia
+                              src={asset.url}
+                              mime={asset.mime}
+                              thumb={asset.thumb}
+                              alt={activeTab.label}
+                              className={
+                                activeKind === 'logo' || activeKind === 'icon'
+                                  ? 'h-full w-full object-contain p-3'
+                                  : 'h-full w-full object-cover'
+                              }
+                            />
                             {isAnimatedPreview && (
                               <span className="absolute left-2 top-2 rounded bg-[#8B6BFF]/90 px-1.5 py-0.5 text-[10px] font-semibold text-white">
                                 Animada
@@ -502,7 +469,7 @@ export function ArtworkPickerModal({
                             )}
                             {isApplying && (
                               <div className="absolute inset-0 flex items-center justify-center bg-black/70">
-                                <Loader2 className="h-5 w-5 animate-spin text-[#4C82FF]" />
+                                <Loader2 className="h-5 w-5 motion-safe:animate-spin text-accent" />
                               </div>
                             )}
                           </div>

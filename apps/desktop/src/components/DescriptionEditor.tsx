@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
+import { Notice } from '../components/Feedback';
 import { nexusApi } from '../lib/ipc';
 import type { DescriptionCandidate, GameDetail } from '../types/ipc';
 import { ControllerButton } from './ControllerButton';
@@ -41,7 +42,7 @@ export function DescriptionSourceLabel({ gameId }: { gameId: string }) {
           Ver fonte e créditos
         </button>
       )}
-      {error && <p role="alert">{error}</p>}
+      {error && <Notice tone="error">{error}</Notice>}
     </div>
   );
 }
@@ -106,9 +107,9 @@ export function DescriptionEditor({ game, onClose }: { game: GameDetail; onClose
           As chaves de API ficam em Configurações → APIs de descrições, imagens e notas.
         </p>
         {error && (
-          <p role="alert" className="mb-4 text-status-danger">
+          <Notice tone="error" className="my-3">
             {String(error)}
-          </p>
+          </Notice>
         )}
         <div className="grid gap-8 lg:grid-cols-2">
           <section>

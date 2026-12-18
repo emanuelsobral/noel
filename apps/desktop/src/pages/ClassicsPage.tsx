@@ -24,8 +24,8 @@ import {
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-
 import { ArtworkPickerModal } from '../components/ArtworkPickerModal';
+import { Notice } from '../components/Feedback';
 import { GameGrid } from '../components/GameGrid';
 import { RetroSystemArt } from '../components/RetroSystemShelf';
 import { groupRetroSystems } from '../lib/consoleRetro';
@@ -376,7 +376,7 @@ export function ClassicsPage() {
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="utility-screen flex min-h-0 flex-1 flex-col">
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-subtle-border bg-canvas px-6 py-4">
         <div>
           <div className="flex flex-wrap items-center gap-2.5">
@@ -384,7 +384,7 @@ export function ClassicsPage() {
               className="text-xl font-semibold tracking-tight text-ink-primary"
               style={{ fontFamily: 'var(--font-display)' }}
             >
-              Classics & Emuladores
+              Clássicos e emuladores
             </h1>
             <span className="rounded border border-accent/35 bg-accent/15 px-2 py-0.5 text-[11px] font-medium text-ink-primary">
               {detectedCount} emulador(es) detectado(s)
@@ -405,16 +405,16 @@ export function ClassicsPage() {
             className="inline-flex items-center gap-1.5 rounded-lg border border-subtle-border bg-elevated px-3 py-2 text-xs font-medium text-ink-primary hover:border-accent"
           >
             <Rocket className="h-3.5 w-3.5 text-accent" />
-            Recomps & Portes Nativos
+            Recomps e versões nativas
           </Link>
           <button
             type="button"
             disabled={scanRomsMutation.isPending}
             onClick={() => scanRomsMutation.mutate()}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-lg action-accent px-3.5 py-2 text-xs font-semibold"
           >
             <RefreshCw
-              className={`h-3.5 w-3.5 ${scanRomsMutation.isPending ? 'animate-spin' : ''}`}
+              className={`h-3.5 w-3.5 ${scanRomsMutation.isPending ? 'motion-safe:animate-spin' : ''}`}
             />
             Escanear ROMs
           </button>
@@ -449,17 +449,10 @@ export function ClassicsPage() {
         ))}
       </div>
 
-      {statusMessage && (
-        <div
-          role="status"
-          className="border-b border-accent/30 bg-elevated px-6 py-2.5 text-xs text-ink-primary"
-        >
-          {statusMessage}
-        </div>
-      )}
+      {statusMessage && <Notice className="noel-banner">{statusMessage}</Notice>}
 
       {activeTab === 'library' ? (
-        <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-hidden p-5">
+        <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto p-5">
           {/* Collapsible ROM Folders Box */}
           <section className="shrink-0 rounded-xl border border-subtle-border bg-surface">
             <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
@@ -596,7 +589,7 @@ export function ClassicsPage() {
                       type="button"
                       disabled={!romFolderInput.trim() || addRomFolderMutation.isPending}
                       onClick={() => addRomFolderMutation.mutate()}
-                      className="w-full rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
+                      className="w-full rounded-lg action-accent px-3 py-1.5 text-xs font-semibold"
                     >
                       Adicionar pasta
                     </button>
@@ -858,7 +851,7 @@ export function ClassicsPage() {
                 </button>
               </div>
             ) : (
-              <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-subtle-border bg-canvas">
+              <div className="flex min-h-64 flex-1 flex-col overflow-hidden rounded-xl border border-subtle-border bg-canvas">
                 <GameGrid
                   games={filteredGames}
                   viewMode={viewMode}
@@ -928,7 +921,7 @@ export function ClassicsPage() {
                         type="button"
                         disabled={launchEmuMutation.isPending}
                         onClick={() => launchEmuMutation.mutate(emu.id)}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#3B71EE]"
+                        className="inline-flex items-center gap-1.5 rounded-lg action-accent px-3 py-1.5 text-xs font-semibold"
                       >
                         <Play className="h-3.5 w-3.5" />
                         Abrir emulador
@@ -1002,7 +995,7 @@ export function ClassicsPage() {
                       type="button"
                       disabled={saveRaMutation.isPending}
                       onClick={() => saveRaMutation.mutate()}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 rounded-lg action-accent px-3.5 py-2 text-xs font-semibold"
                     >
                       <KeyRound className="h-3.5 w-3.5" />
                       Salvar credenciais
@@ -1014,7 +1007,7 @@ export function ClassicsPage() {
                       className="inline-flex items-center gap-1.5 rounded-lg border border-subtle-border bg-elevated px-3.5 py-2 text-xs font-medium text-ink-primary hover:border-[#F5B749] disabled:opacity-50"
                     >
                       <RefreshCw
-                        className={`h-3.5 w-3.5 ${syncRaMutation.isPending ? 'animate-spin' : ''}`}
+                        className={`h-3.5 w-3.5 ${syncRaMutation.isPending ? 'motion-safe:animate-spin' : ''}`}
                       />
                       Sincronizar RetroAchievements
                     </button>
@@ -1052,7 +1045,7 @@ export function ClassicsPage() {
                       className="inline-flex items-center gap-1.5 rounded-lg border border-[#38BDF8]/40 bg-[#38BDF8]/10 px-3.5 py-2 text-xs font-semibold text-[#BAE6FD] hover:bg-[#38BDF8]/20 disabled:opacity-50"
                     >
                       <RefreshCw
-                        className={`h-3.5 w-3.5 ${syncLocalTrophiesMutation.isPending ? 'animate-spin' : ''}`}
+                        className={`h-3.5 w-3.5 ${syncLocalTrophiesMutation.isPending ? 'motion-safe:animate-spin' : ''}`}
                       />
                       Importar troféus locais agora
                     </button>

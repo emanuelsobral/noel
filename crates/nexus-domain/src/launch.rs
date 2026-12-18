@@ -28,6 +28,8 @@ pub struct LaunchStatusEvent {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ManualGameInput {
+    #[serde(default)]
+    pub is_software: bool,
     pub title: String,
     pub executable_path: String,
     pub working_dir: Option<String>,

@@ -1,5 +1,25 @@
 # DATA_MODEL.md — Modelo Universal de Jogos e Persistência SQLite
 
+## D2 · Classificação manual · 14/12/2026
+
+Sem migração. O campo `games.game_kind` recebe `manual` para jogo manual e `software` para aplicativo. A origem continua sendo `manual`. A edição atualiza o mesmo ID em transação. As consultas de deduplicação por caminho e título separam software de jogos. Na ausência de `is_software`, o cadastro manual mantém o comportamento anterior de jogo.
+
+## 14/12/2026 · Lote 4
+
+Sem alteração de esquema. A duração persistida em play_sessions permanece em segundos inteiros. Somente sessões ativas recebem checkpoints ou finalização, preservando a maior duração confirmada na transação. Eventos atrasados não reabrem sessões concluídas ou recuperadas.
+
+## Sincronização incremental · migração 0013
+
+- `steam_software_ids` indexa os AppIDs válidos da preferência de classificação. A preferência e o índice são atualizados na mesma transação. O catálogo online só é renovado automaticamente depois de 24 horas desde a última atualização válida.
+- `discovery_fingerprints` guarda SHA-256 e instante da última gravação por vínculo e fonte. O prazo de 24 horas limita a reutilização. Mudanças de vínculo, arquivamento, remoção de instalação ou alteração do estado ou caminho normalizado invalidam os registros. A leitura dos manifestos continua necessária.
+- `steam_achievement_checks` armazena um hash do identificador da conta, AppID, motivo e instante de nova tentativa. AppID vazio representa privacidade da conta. Essa tabela não cria conquistas nem atribui percentuais.
+
+## Arquivamento de vínculos · migração 0012
+
+A coluna `provider_games.is_archived` começa em 0. A visão `active_provider_games` filtra os vínculos para a biblioteca, detalhes, descoberta de dependências, armazenamento e monitor de sessões. A chave única por provedor e identificador externo continua valendo para vínculos arquivados. A reimportação atualiza o vínculo original, preservando o UUID, sessões, conquistas e preferências. A limpeza automática não altera a opção manual de ocultar jogos.
+
+As transações de gravação usam `BEGIN IMMEDIATE` para obter o acesso de escrita antes da primeira leitura. O upsert idempotente de descoberta admite até duas novas tentativas após SQLITE_BUSY, inclusive os códigos estendidos. Cada tentativa reinicia toda a transação e respeita o timeout de 10 s da conexão. Não há repetição automática de ações manuais destrutivas.
+
 **Versão:** 2.0 (Fase 0 — Baseline do Modelo de Dados)  
 **Banco de dados:** SQLite 3 via SQLx (WAL, `PRAGMA foreign_keys = ON`, FTS5)
 

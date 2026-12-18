@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { Notice } from '../components/Feedback';
 
 import { GameArtwork } from '../components/GameArtwork';
 import {
@@ -77,15 +78,19 @@ export function StatisticsPage() {
 
   if (statsQuery.isLoading) {
     return (
-      <div className="min-h-0 flex-1 overflow-y-auto bg-canvas p-6">
+      <div
+        role="status"
+        aria-label="Carregando estatísticas"
+        className="min-h-0 flex-1 overflow-y-auto bg-canvas p-6"
+      >
         <div className="mx-auto w-full max-w-[1920px] space-y-6">
-          <div className="h-24 animate-pulse rounded-2xl bg-surface" />
+          <div className="h-24 noel-skeleton rounded-2xl bg-surface" />
           <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
             {['s1', 's2', 's3', 's4'].map((k) => (
-              <div key={k} className="h-24 animate-pulse rounded-2xl bg-surface" />
+              <div key={k} className="h-24 noel-skeleton rounded-2xl bg-surface" />
             ))}
           </div>
-          <div className="h-80 animate-pulse rounded-3xl bg-surface" />
+          <div className="h-80 noel-skeleton rounded-3xl bg-surface" />
         </div>
       </div>
     );
@@ -94,9 +99,7 @@ export function StatisticsPage() {
   if (statsQuery.isError || !data) {
     return (
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center bg-canvas p-8 text-center">
-        <p className="text-sm text-status-danger">
-          Não foi possível carregar as estatísticas gamer.
-        </p>
+        <Notice tone="error">Não foi possível carregar as estatísticas gamer.</Notice>
       </div>
     );
   }
@@ -129,19 +132,18 @@ export function StatisticsPage() {
                 className="text-2xl font-extrabold tracking-tight text-ink-primary"
                 style={{ fontFamily: 'var(--font-display)' }}
               >
-                Estatísticas Gamer
+                Estatísticas e Perfil Gamer
               </h1>
             </div>
             <p className="mt-1 text-xs text-ink-secondary">
-              Visão consolidada da sua semana, jogos mais jogados, plataformas e sessões — softwares
-              excluídos dos totais.
+              Sua semana, seus recordes e o tempo que você dedica a cada plataforma.
             </p>
           </div>
 
           <button
             type="button"
             onClick={() => navigate('/replay')}
-            className="inline-flex items-center gap-2 rounded-xl bg-accent px-4 py-2 text-xs font-bold text-canvas shadow-lg transition hover:opacity-90"
+            className="inline-flex items-center gap-2 rounded-xl action-accent px-4 py-2 text-xs font-bold shadow-lg transition"
           >
             <Sparkles className="h-4 w-4" />
             Abrir N.o.e.L Replay
@@ -210,10 +212,11 @@ export function StatisticsPage() {
             <button
               key={key}
               type="button"
+              aria-pressed={section === key}
               onClick={() => setSection(key)}
               className={`inline-flex items-center gap-2 rounded-xl border px-4 py-2 text-xs font-bold transition ${
                 section === key
-                  ? 'border-accent bg-accent text-canvas shadow-sm'
+                  ? 'border-accent action-accent shadow-sm'
                   : 'border-subtle-border bg-surface text-ink-secondary hover:border-accent/60 hover:text-ink-primary'
               }`}
             >
@@ -269,7 +272,7 @@ export function StatisticsPage() {
                             hasArtwork={Boolean(item.cover_cache_path)}
                             artworkPath={item.cover_cache_path}
                             kind="cover"
-                            fit="cover"
+                            fit="poster"
                           />
                         </div>
                         <div className="min-w-0 flex-1">
@@ -315,7 +318,7 @@ export function StatisticsPage() {
               <button
                 type="button"
                 onClick={() => navigate('/replay')}
-                className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-accent px-5 py-3 text-sm font-bold text-canvas shadow-xl transition hover:opacity-90"
+                className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-2xl action-accent px-5 py-3 text-sm font-bold shadow-xl transition"
               >
                 <Sparkles className="h-4 w-4" />
                 Iniciar N.o.e.L Replay
@@ -326,50 +329,59 @@ export function StatisticsPage() {
 
         {/* SECTION 2: MAIS JOGADOS (2:3 Visual Poster Ranking) */}
         {section === 'ranking' && (
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
-            {topGames.map((game, idx) => (
-              <Link
-                key={game.game_id}
-                to={`/game/${game.game_id}`}
-                className="group relative flex flex-col overflow-hidden rounded-2xl border border-subtle-border bg-surface transition-all duration-200 hover:-translate-y-1.5 hover:scale-[1.02] hover:border-accent hover:ring-2 hover:ring-accent/45 hover:shadow-2xl"
-              >
-                <div className="relative aspect-[2/3] w-full overflow-hidden bg-elevated">
-                  <GameArtwork
-                    gameId={game.game_id}
-                    title={game.canonical_title}
-                    providerId={game.primary_provider_id}
-                    hasArtwork={Boolean(game.cover_cache_path)}
-                    artworkPath={game.cover_cache_path}
-                    kind="cover"
-                    fit="cover"
-                    className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
-                  />
-                  <div className="pointer-events-none absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-canvas via-canvas/70 to-transparent" />
-                  <span
-                    className={`absolute left-2.5 top-2.5 rounded-lg border px-2.5 py-0.5 text-xs font-extrabold tabular-nums shadow-md backdrop-blur-md ${
-                      idx === 0
-                        ? 'border-amber-400/70 bg-amber-500/90 text-black'
-                        : idx === 1
-                          ? 'border-slate-300/70 bg-slate-200/90 text-black'
-                          : idx === 2
-                            ? 'border-amber-700/70 bg-amber-700/90 text-white'
-                            : 'border-white/15 bg-black/75 text-white'
-                    }`}
-                  >
-                    #{idx + 1}
-                  </span>
-                  <div className="absolute inset-x-3 bottom-3">
-                    <p className="line-clamp-2 text-xs font-bold leading-snug text-white drop-shadow">
+          <section className="space-y-4">
+            <div className="flex items-center gap-3">
+              <Crown className="h-5 w-5 text-amber-300" />
+              <h2 className="text-xl font-bold">Hall da Fama</h2>
+              <span className="text-xs text-ink-secondary">Por tempo jogado</span>
+            </div>
+            {!topGames.length && (
+              <p className="text-sm text-ink-secondary">Ainda não há tempo de jogo registrado.</p>
+            )}{' '}
+            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+              {topGames.map((game, idx) => (
+                <Link
+                  key={game.game_id}
+                  to={`/game/${game.game_id}`}
+                  className="group relative flex flex-col overflow-hidden rounded-2xl border border-subtle-border bg-surface transition-all duration-200 hover:-translate-y-1.5 hover:scale-[1.02] hover:border-accent hover:ring-2 hover:ring-accent/45 hover:shadow-2xl"
+                >
+                  <div className="relative aspect-[2/3] w-full overflow-hidden bg-elevated">
+                    <GameArtwork
+                      gameId={game.game_id}
+                      title={game.canonical_title}
+                      providerId={game.primary_provider_id}
+                      hasArtwork={Boolean(game.cover_cache_path)}
+                      artworkPath={game.cover_cache_path}
+                      kind="cover"
+                      fit="poster"
+                    />
+
+                    <span
+                      className={`absolute left-2.5 top-2.5 rounded-lg border px-2.5 py-0.5 text-xs font-extrabold tabular-nums shadow-md backdrop-blur-md ${
+                        idx === 0
+                          ? 'border-amber-400/70 bg-amber-500/90 text-black'
+                          : idx === 1
+                            ? 'border-slate-300/70 bg-slate-200/90 text-black'
+                            : idx === 2
+                              ? 'border-amber-700/70 bg-amber-700/90 text-white'
+                              : 'border-white/15 bg-black/75 text-white'
+                      }`}
+                    >
+                      #{idx + 1}
+                    </span>
+                  </div>
+                  <div className="p-3">
+                    <p className="line-clamp-2 text-xs font-bold leading-snug text-ink-primary">
                       {game.canonical_title}
                     </p>
                     <p className="mt-1 text-xs font-extrabold tabular-nums text-accent">
                       {formatPlaytime(game.total_playtime_seconds)}
                     </p>
                   </div>
-                </div>
-              </Link>
-            ))}
-          </div>
+                </Link>
+              ))}
+            </div>
+          </section>
         )}
 
         {/* SECTION 3: PLATAFORMAS & BACKLOG */}

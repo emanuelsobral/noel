@@ -12,6 +12,7 @@ use nexus_domain::{
 use nexus_providers::SteamProvider;
 use reqwest::Client;
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use sqlx::Row;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use tempfile::TempDir;
@@ -36,6 +37,29 @@ const STEAM_SCHEMA_FOR_GAME_URL: &str =
 const STEAM_GLOBAL_PERCENTAGES_URL: &str =
     "https://api.steampowered.com/ISteamUserStats/GetGlobalAchievementPercentagesForApp/v2/";
 const GOG_GAMEPLAY_ACHIEVEMENTS_BASE: &str = "https://gameplay.gog.com/clients";
+
+fn steam_scope(steam_id: &str) -> String {
+    format!("{:x}", Sha256::digest(steam_id.as_bytes()))
+}
+
+#[derive(Clone, Copy)]
+enum SteamCooldown {
+    Empty,
+    Unavailable,
+    Private,
+    Transient,
+}
+
+impl SteamCooldown {
+    fn policy(self, app_id: &str) -> (&str, &'static str, i64) {
+        match self {
+            Self::Empty => (app_id, "empty", 7 * 86400),
+            Self::Unavailable => (app_id, "unavailable", 86400),
+            Self::Private => ("", "private", 6 * 3600),
+            Self::Transient => (app_id, "transient", 1800),
+        }
+    }
+}
 
 #[derive(Debug, Deserialize)]
 struct SteamPlayerAchievementsEnvelope {
@@ -544,6 +568,7 @@ impl AchievementService {
 
         let mut total_upserted = 0usize;
         for chunk in records.chunks(500) {
+            crate::background::checkpoint().await;
             total_upserted += self.db.upsert_achievements_batch(chunk).await?;
         }
 
@@ -615,7 +640,11 @@ impl AchievementService {
 
         let targets = self
             .db
-            .list_steam_games_for_achievement_sync(None, only_unsynced_played)
+            .list_steam_games_for_achievement_sync(
+                None,
+                only_unsynced_played,
+                &steam_scope(&steam_id),
+            )
             .await?;
         let total = targets.len();
         if total == 0 {
@@ -638,7 +667,7 @@ impl AchievementService {
             cancelled: false,
         });
 
-        let sem = Arc::new(Semaphore::new(6));
+        let sem = Arc::new(Semaphore::new(crate::background::concurrency(6)));
         let api_key = Arc::new(api_key);
         let steam_id = Arc::new(steam_id);
         let mut join_set = JoinSet::new();
@@ -650,7 +679,7 @@ impl AchievementService {
             let sid_clone = Arc::clone(&steam_id);
             let token = cancel.clone();
 
-            join_set.spawn(async move {
+            join_set.spawn(crate::background::inherit(async move {
                 let permit = tokio::select! {
                     _ = token.cancelled() => return (title, None),
                     p = sem_clone.acquire_owned() => match p {
@@ -658,7 +687,7 @@ impl AchievementService {
                         Err(_) => return (title, None),
                     }
                 };
-                if token.is_cancelled() {
+                if !crate::background::proceed(&token).await {
                     drop(permit);
                     return (title, None);
                 }
@@ -669,7 +698,7 @@ impl AchievementService {
                     .await;
                 drop(permit);
                 (title, Some(res))
-            });
+            }));
         }
 
         let mut processed = 0usize;
@@ -988,6 +1017,7 @@ impl AchievementService {
 
         let mut total_upserted = 0usize;
         for chunk in records.chunks(500) {
+            crate::background::checkpoint().await;
             total_upserted += self.db.upsert_achievements_batch(chunk).await?;
         }
 
@@ -1176,6 +1206,7 @@ impl AchievementService {
 
         let mut total_upserted = 0usize;
         for chunk in records.chunks(500) {
+            crate::background::checkpoint().await;
             total_upserted += self.db.upsert_achievements_batch(chunk).await?;
         }
 
@@ -1248,7 +1279,7 @@ impl AchievementService {
             });
         }
 
-        let sem = Arc::new(Semaphore::new(6));
+        let sem = Arc::new(Semaphore::new(crate::background::concurrency(6)));
         let token_arc = Arc::new(access_token);
         let user_arc = Arc::new(user_id);
         let mut join_set = JoinSet::new();
@@ -1260,7 +1291,7 @@ impl AchievementService {
             let uid = Arc::clone(&user_arc);
             let cancel_clone = cancel.clone();
 
-            join_set.spawn(async move {
+            join_set.spawn(crate::background::inherit(async move {
                 let permit = tokio::select! {
                     _ = cancel_clone.cancelled() => return None,
                     p = sem_clone.acquire_owned() => match p {
@@ -1268,7 +1299,7 @@ impl AchievementService {
                         Err(_) => return None,
                     }
                 };
-                if cancel_clone.is_cancelled() {
+                if !crate::background::proceed(&cancel_clone).await {
                     drop(permit);
                     return None;
                 }
@@ -1277,7 +1308,7 @@ impl AchievementService {
                     .await;
                 drop(permit);
                 Some((title, res))
-            });
+            }));
         }
 
         let mut games_synced = 0usize;
@@ -1457,7 +1488,9 @@ impl AchievementService {
     /// Runs all offline local achievement importers (GOG Galaxy cache + Xbox App native AsyncCache + Hydra local).
     pub async fn sync_all_local_achievements(&self) -> Result<AchievementSyncSummary, CoreError> {
         let galaxy = self.sync_galaxy_local_achievements().await?;
+        crate::background::checkpoint().await;
         let xbox = self.sync_xbox_local_achievements().await?;
+        crate::background::checkpoint().await;
         let hydra = self.sync_hydra_local_achievements().await?;
 
         Ok(AchievementSyncSummary {
@@ -1480,7 +1513,17 @@ impl AchievementService {
         events: Arc<dyn EventSink>,
         cancel: CancellationToken,
     ) -> Result<AchievementSyncSummary, CoreError> {
-        let local = self.sync_all_local_achievements().await?;
+        // Startup already imports the local caches before account synchronization.
+        let local = if only_unsynced_played {
+            AchievementSyncSummary {
+                games_synced: 0,
+                achievements_upserted: 0,
+                unlocked_found: 0,
+                warning: None,
+            }
+        } else {
+            self.sync_all_local_achievements().await?
+        };
         let gog_online = if !cancel.is_cancelled() {
             self.sync_gog_online_achievements(auth, cancel.clone())
                 .await?
@@ -1497,6 +1540,9 @@ impl AchievementService {
             .await?;
 
         let mut warnings = Vec::new();
+        if let Some(w) = local.warning {
+            warnings.push(w);
+        }
         if let Some(w) = gog_online.warning {
             warnings.push(w);
         }
@@ -1511,6 +1557,22 @@ impl AchievementService {
                 + steam.achievements_upserted,
             unlocked_found: local.unlocked_found + gog_online.unlocked_found + steam.unlocked_found,
             warning: (!warnings.is_empty()).then(|| warnings.join(" ")),
+        })
+    }
+
+    async fn defer_steam_check(
+        &self,
+        steam_id: &str,
+        app_id: &str,
+        reason: SteamCooldown,
+    ) -> Result<AchievementSyncSummary, CoreError> {
+        let (key, outcome, delay) = reason.policy(app_id);
+        self.db
+            .record_steam_check(&steam_scope(steam_id), key, outcome, delay)
+            .await?;
+        Ok(AchievementSyncSummary {
+            games_synced: 0, achievements_upserted: 0, unlocked_found: 0,
+            warning: matches!(reason, SteamCooldown::Private).then(|| "Perfil Steam privado para conquistas. Verifique a privacidade dos detalhes de jogos.".into()),
         })
     }
 
@@ -1535,6 +1597,10 @@ impl AchievementService {
                     let retryable =
                         msg.contains("429") || msg.contains("503") || msg.contains("timed out");
                     if !retryable || attempt > 2 || cancel.is_cancelled() {
+                        if !cancel.is_cancelled() && matches!(err, CoreError::Config(_)) {
+                            self.defer_steam_check(steam_id, app_id, SteamCooldown::Transient)
+                                .await?;
+                        }
                         return Err(err);
                     }
                     let delay = Duration::from_millis(800 * u64::from(attempt));
@@ -1566,7 +1632,10 @@ impl AchievementService {
             .send()
             .await
             .map_err(|e| {
-                CoreError::Config(format!("erro de rede na Steam Web API (conquistas): {e}"))
+                CoreError::Config(format!(
+                    "Falha de rede nas conquistas Steam: {}",
+                    e.without_url()
+                ))
             })?;
 
         let status_code = player_resp.status().as_u16();
@@ -1575,50 +1644,44 @@ impl AchievementService {
                 "Steam Web API temporariamente ocupada (HTTP {status_code})"
             )));
         }
-        if status_code == 400 || status_code == 403 {
-            // Steam returns 400 for games without achievements or 403 for private profiles
-            let body_text = player_resp.text().await.unwrap_or_default();
-            let warning = if body_text.to_lowercase().contains("private") {
-                Some(
-                    "Perfil Steam privado para detalhes de jogos — torne 'Detalhes do jogo' público na Steam para ler conquistas."
-                        .into(),
-                )
+        if matches!(status_code, 400 | 403) {
+            let body = player_resp.text().await.unwrap_or_default();
+            let reason = if body.to_ascii_lowercase().contains("private") {
+                SteamCooldown::Private
+            } else if status_code == 400 {
+                SteamCooldown::Unavailable
             } else {
-                None
+                SteamCooldown::Transient
             };
-            return Ok(AchievementSyncSummary {
-                games_synced: 0,
-                achievements_upserted: 0,
-                unlocked_found: 0,
-                warning,
-            });
+            return self.defer_steam_check(steam_id, app_id, reason).await;
         }
-
-        let player_env: SteamPlayerAchievementsEnvelope =
-            player_resp.json().await.map_err(|e| {
-                CoreError::Config(format!("resposta inválida da Steam (conquistas): {e}"))
-            })?;
-
+        if !player_resp.status().is_success() {
+            return Err(CoreError::Config(format!(
+                "Falha de conquistas Steam (HTTP {status_code})"
+            )));
+        }
+        let player_env: SteamPlayerAchievementsEnvelope = player_resp
+            .json()
+            .await
+            .map_err(|_| CoreError::Config("Resposta inválida de conquistas Steam.".into()))?;
         let Some(stats) = player_env.playerstats else {
-            return Ok(AchievementSyncSummary {
-                games_synced: 0,
-                achievements_upserted: 0,
-                unlocked_found: 0,
-                warning: None,
-            });
+            return self
+                .defer_steam_check(steam_id, app_id, SteamCooldown::Unavailable)
+                .await;
         };
-
         if !stats.success || stats.achievements.is_empty() {
-            let warning = stats.error.filter(|e| e.to_lowercase().contains("private")).map(|_| {
-                "Perfil Steam privado para conquistas — ajuste a privacidade de 'Detalhes do jogo' na Steam."
-                    .into()
-            });
-            return Ok(AchievementSyncSummary {
-                games_synced: 0,
-                achievements_upserted: 0,
-                unlocked_found: 0,
-                warning,
-            });
+            let reason = if stats
+                .error
+                .as_deref()
+                .is_some_and(|e| e.to_ascii_lowercase().contains("private"))
+            {
+                SteamCooldown::Private
+            } else if stats.success {
+                SteamCooldown::Empty
+            } else {
+                SteamCooldown::Unavailable
+            };
+            return self.defer_steam_check(steam_id, app_id, reason).await;
         }
 
         // Fetch schema (icons, hidden flag, localized names/descriptions) and global rarity in parallel
@@ -1727,6 +1790,9 @@ impl AchievementService {
         }
 
         let upserted = self.db.upsert_achievements_batch(&records).await?;
+        self.db
+            .clear_steam_check(&steam_scope(steam_id), app_id)
+            .await?;
         Ok(AchievementSyncSummary {
             games_synced: usize::from(upserted > 0),
             achievements_upserted: upserted,

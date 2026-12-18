@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -60,6 +60,7 @@ describe('NEXUS Library Virtualization & Formatting', () => {
 
     const renderedCards = screen.queryAllByTestId('game-card');
     // Must mount a small viewport slice, nowhere near 5,000 nodes
+    expect(renderedCards.length).toBeGreaterThan(0);
     expect(renderedCards.length).toBeLessThan(120);
   });
 
@@ -71,4 +72,36 @@ describe('NEXUS Library Virtualization & Formatting', () => {
     expect(providerDisplayName('steam')).toBe('Steam');
     expect(providerDisplayName('manual')).toBe('Manual');
   });
+});
+
+it('keeps the visible game when changing density and starts a new filter at the top', () => {
+  const oldWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth');
+  Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, value: 1100 });
+  try {
+    const games = buildSyntheticLibrary(150);
+    const grid = (size: 'md' | 'sm', scope = 'all') => (
+      <MemoryRouter>
+        <GameGrid
+          games={games}
+          viewMode="grid"
+          scrollKey={scope}
+          cardSize={size}
+          onQuickLaunch={vi.fn()}
+          onToggleFavorite={vi.fn()}
+        />
+      </MemoryRouter>
+    );
+    const view = render(grid('md'));
+    const el = view.getByTestId('library-virtual-scroll');
+    el.scrollTop = 800;
+    fireEvent.scroll(el);
+    view.rerender(grid('sm'));
+    expect(el.scrollTop).toBeGreaterThan(0);
+    expect(el.scrollTop).toBeLessThan(800);
+    view.rerender(grid('sm', 'favorites'));
+    expect(el.scrollTop).toBe(0);
+  } finally {
+    if (oldWidth) Object.defineProperty(HTMLElement.prototype, 'clientWidth', oldWidth);
+    else Reflect.deleteProperty(HTMLElement.prototype, 'clientWidth');
+  }
 });

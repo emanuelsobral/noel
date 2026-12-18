@@ -12,9 +12,11 @@ import {
   Tag,
 } from 'lucide-react';
 import { useState } from 'react';
+import { Loading } from '../components/Feedback';
 import { formatBytes, formatPlaytime, providerDisplayName } from '../lib/format';
+import { preferPlannedGames } from '../lib/gameSuggestion';
 import { nexusApi } from '../lib/ipc';
-import type { GameCardSummary, RandomizerInput } from '../types/ipc';
+import type { RandomizerInput } from '../types/ipc';
 import { ConsoleModalControls } from './ConsoleModalControls';
 import { ControllerButton } from './ControllerButton';
 import { GameArtwork } from './GameArtwork';
@@ -27,10 +29,6 @@ const MAX_HOURS_OPTIONS = [
 ] as const;
 
 type MaxHoursValue = (typeof MAX_HOURS_OPTIONS)[number]['value'];
-
-function preference(game: GameCardSummary) {
-  return Number(game.backlog_status === 'plan_to_play') * 2 + Number(game.is_favorite);
-}
 
 function cycleNext<T>(items: readonly T[], current: T): T {
   if (items.length === 0) return current;
@@ -136,17 +134,9 @@ export function ConsoleGameSuggestion({
     retry: false,
   });
 
-  const draw = result.data;
-  const game =
-    draw?.picked &&
-    [draw.picked, ...draw.runners_up].reduce((best, candidate) =>
-      preference(candidate) > preference(best) ? candidate : best,
-    );
-  const alternatives = draw
-    ? [draw.picked, ...draw.runners_up].filter((item): item is GameCardSummary =>
-        Boolean(item && item.id !== game?.id),
-      )
-    : [];
+  const draw = result.data && preferPlannedGames(result.data);
+  const game = draw?.picked;
+  const alternatives = draw?.runners_up ?? [];
 
   const canRedraw = Boolean(
     game && draw && (draw.eligible_count > 1 || excluded.length > 0) && validSeed == null,
@@ -370,9 +360,7 @@ export function ConsoleGameSuggestion({
 
             {/* Spotlight Result */}
             {result.isPending ? (
-              <p role="status" className="py-8 text-center text-sm text-ink-secondary">
-                Escolhendo um jogo da biblioteca…
-              </p>
+              <Loading>Escolhendo um jogo da biblioteca…</Loading>
             ) : result.isError ? (
               <div className="py-6 text-center">
                 <button

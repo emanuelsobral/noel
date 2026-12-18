@@ -12,8 +12,9 @@ import {
   Trophy,
   X,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { Loading } from '../components/Feedback';
 
 import { GameArtwork } from '../components/GameArtwork';
 import { formatDateTimePtBr } from '../lib/format';
@@ -68,6 +69,13 @@ export function AchievementsPage() {
   const [sectionView, setSectionView] = useState<SectionView>('all');
   const [search, setSearch] = useState('');
   const [selectedGame, setSelectedGame] = useState<GameAchievementRollup | null>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const el = dialog.current;
+    if (!selectedGame || !el) return;
+    el.showModal();
+    return () => el.close();
+  }, [selectedGame]);
   const [achFilter, setAchFilter] = useState<'all' | 'unlocked' | 'locked'>('all');
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const queryClient = useQueryClient();
@@ -165,9 +173,11 @@ export function AchievementsPage() {
             type="button"
             disabled={syncMutation.isPending}
             onClick={() => syncMutation.mutate()}
-            className="inline-flex items-center gap-2 rounded-xl bg-accent px-4 py-2 text-xs font-bold text-canvas transition hover:opacity-90 disabled:opacity-50"
+            className="inline-flex items-center gap-2 rounded-xl action-accent px-4 py-2 text-xs font-bold transition"
           >
-            <RefreshCw className={`h-4 w-4 ${syncMutation.isPending ? 'animate-spin' : ''}`} />
+            <RefreshCw
+              className={`h-4 w-4 ${syncMutation.isPending ? 'motion-safe:animate-spin' : ''}`}
+            />
             {syncMutation.isPending ? 'Sincronizando…' : 'Sincronizar conquistas'}
           </button>
         </div>
@@ -228,9 +238,8 @@ export function AchievementsPage() {
               </div>
               <p className="mt-1.5 text-2xl font-extrabold tabular-nums text-emerald-300">
                 {data.total_achievements > 0
-                  ? ((data.unlocked_achievements / data.total_achievements) * 100).toFixed(1)
-                  : '0.0'}
-                %
+                  ? `${((data.unlocked_achievements / data.total_achievements) * 100).toFixed(1)}%`
+                  : 'Indisponível'}
               </p>
             </div>
           </div>
@@ -253,7 +262,7 @@ export function AchievementsPage() {
                 onClick={() => setSectionView(key)}
                 className={`rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition ${
                   sectionView === key
-                    ? 'border-accent bg-accent text-canvas shadow-sm'
+                    ? 'border-accent action-accent shadow-sm'
                     : 'border-subtle-border bg-surface text-ink-secondary hover:border-accent/60 hover:text-ink-primary'
                 }`}
               >
@@ -340,7 +349,9 @@ export function AchievementsPage() {
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
             {visibleGames.map((game) => {
               const isPerfect = game.unlocked_count >= game.total_count;
-              const pct = Math.min(100, Math.round(game.completion_percent));
+              const pct = Number.isFinite(game.completion_percent)
+                ? Math.min(isPerfect ? 100 : 99, Math.round(game.completion_percent))
+                : null;
               const source = SOURCE_LABELS[game.source] ?? {
                 label: game.provider_id,
                 tone: 'border-subtle-border bg-canvas text-ink-secondary',
@@ -363,8 +374,7 @@ export function AchievementsPage() {
                       hasArtwork={Boolean(game.cover_cache_path)}
                       artworkPath={game.cover_cache_path}
                       kind="cover"
-                      fit="cover"
-                      className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                      fit="poster"
                     />
                     <div className="pointer-events-none absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-canvas via-canvas/70 to-transparent" />
                     <span
@@ -386,12 +396,17 @@ export function AchievementsPage() {
                         <span>
                           {game.unlocked_count}/{game.total_count}
                         </span>
-                        <span className={isPerfect ? 'text-amber-300' : 'text-accent'}>{pct}%</span>
+                        <span className={isPerfect ? 'text-amber-300' : 'text-accent'}>
+                          {pct == null ? 'Indisponível' : `${pct}%`}
+                        </span>
                       </div>
-                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/15">
+                      <div
+                        hidden={pct === null}
+                        className="h-1.5 w-full overflow-hidden rounded-full bg-white/15"
+                      >
                         <div
                           className={`h-full rounded-full ${isPerfect ? 'bg-amber-400' : 'bg-accent'}`}
-                          style={{ width: `${pct}%` }}
+                          style={{ width: `${pct ?? 0}%` }}
                         />
                       </div>
                     </div>
@@ -405,11 +420,12 @@ export function AchievementsPage() {
 
       {/* Live Game Achievements Drawer Modal */}
       {selectedGame && (
-        <div
-          role="dialog"
+        <dialog
+          ref={dialog}
+          onCancel={() => setSelectedGame(null)}
           aria-modal="true"
           aria-label={`Conquistas de ${selectedGame.canonical_title}`}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-canvas/85 p-6 backdrop-blur-md"
+          className="m-auto w-full max-w-4xl rounded-3xl bg-transparent text-ink-primary backdrop:bg-black/80 backdrop:backdrop-blur-md"
         >
           <div className="flex max-h-[86vh] w-full max-w-4xl flex-col overflow-hidden rounded-3xl border border-subtle-border bg-surface shadow-2xl">
             <div className="flex flex-wrap items-center justify-between gap-4 border-b border-subtle-border p-6">
@@ -422,7 +438,13 @@ export function AchievementsPage() {
                 </h2>
                 <p className="mt-0.5 text-xs text-ink-secondary">
                   {selectedGame.unlocked_count} de {selectedGame.total_count} conquistas (
-                  {Math.round(selectedGame.completion_percent)}%)
+                  {Number.isFinite(selectedGame.completion_percent)
+                    ? `${Math.min(
+                        selectedGame.unlocked_count < selectedGame.total_count ? 99 : 100,
+                        Math.round(selectedGame.completion_percent),
+                      )}%`
+                    : 'progresso indisponível'}
+                  )
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -435,6 +457,7 @@ export function AchievementsPage() {
                 </Link>
                 <button
                   type="button"
+                  aria-label="Fechar conquistas"
                   onClick={() => setSelectedGame(null)}
                   className="rounded-xl border border-subtle-border bg-canvas p-2 text-ink-secondary hover:border-accent hover:text-ink-primary"
                 >
@@ -457,7 +480,7 @@ export function AchievementsPage() {
                   onClick={() => setAchFilter(key)}
                   className={`rounded-xl border px-3 py-1 text-xs font-semibold transition ${
                     achFilter === key
-                      ? 'border-accent bg-accent text-canvas'
+                      ? 'border-accent action-accent'
                       : 'border-subtle-border bg-surface text-ink-secondary hover:text-ink-primary'
                   }`}
                 >
@@ -468,7 +491,7 @@ export function AchievementsPage() {
 
             <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-6">
               {detailAchievementsQuery.isLoading ? (
-                <p className="text-xs text-ink-secondary">Carregando conquistas…</p>
+                <Loading>Carregando conquistas…</Loading>
               ) : detailItems.length === 0 ? (
                 <p className="text-xs text-ink-secondary">Nenhuma conquista nesta aba.</p>
               ) : (
@@ -527,7 +550,7 @@ export function AchievementsPage() {
               )}
             </div>
           </div>
-        </div>
+        </dialog>
       )}
     </div>
   );

@@ -1,5 +1,117 @@
 # ROADMAP.md — Plano Progressivo de Implementação
 
+## Revisão da Home e navegação · 18/12/2026
+
+- [x] Ajustar transições de volta, modais, indicador das abas, banner, botões e alinhamento das capas.
+- [ ] D5 — Conferir animações e recortes em WebView2 nativo e TV.
+
+## P6 · Ambientação dinâmica · 15/12/2026
+
+- [x] P6 — Iluminação por arte, fundo difuso e níveis compartilhados entre PC e Console.
+- [ ] D5 — Conferir no WebView2 com WebM, controle físico e biblioteca grande.
+
+## P4 · Busca global · 15/12/2026
+
+- [x] P4 — Busca global, histórico, ações rápidas e comandos no PC. Busca de conteúdo no início do Console.
+- [ ] D5 — Medir busca com acervo grande e validar atalhos, controle físico e abertura das lojas no Windows.
+
+## P3 · Início personalizável · 15/12/2026
+
+- [x] P3 — Editor do início com ordem, visibilidade, tamanho de capas, coleções, destaques e preferências independentes.
+- [ ] D5 — Conferir R3, teclado virtual, persistência e tamanhos na TV com biblioteca real.
+
+## P2 · Microinterações e transições · 15/12/2026
+
+- [x] P2 — Transições e microinterações no PC e Console.
+- [ ] D5 — Validar fluidez no WebView2 com controle físico e biblioteca grande.
+
+## P1.1 · Avisos e carregamentos · 14/12/2026
+
+- [x] Estender os avisos e carregamentos aos modais, à galeria, à Wishlist, às integrações e à ficha do Console.
+
+## P1 · Abertura e avisos · 14/12/2026
+
+- [x] Refinar a abertura e padronizar os principais avisos e carregamentos no PC e Console.
+- [ ] Conferir a abertura no aplicativo Windows empacotado.
+
+## Apresentação · Marca e instalador · 14/12/2026
+
+Validar no D5 os ícones no Windows e o instalador Tauri com payload de release em máquina de testes.
+
+## C4 · Revisão visual · 14/12/2026
+
+D5 · Regressão e desempenho. Incluir WebView2 nativo, reinício com temas locais, DPI do Windows, TV física e gamepad. Medir tempo de abertura, rolagem e consumo com biblioteca grande e WebM.
+
+## C3 · Temas personalizados · 14/12/2026
+
+Extensão de C3 implementada. Incluir criação, edição por teclado virtual e retorno ao padrão após exclusão no C4.
+
+## C3 · Temas e personalização · 14/12/2026
+
+C3 implementado. C4 para revisão visual e testes de escala, controle físico e persistência no app nativo antes do D5.
+
+## C2 · Tipografia e leitura · 14/12/2026
+
+C2 implementado nos principais fluxos de PC e Console. Próximo lote C3 para personalização e prévias. C4 deve revisar as demais telas e testar escala nativa e TV antes de D5.
+
+## C1 · Cor funcional · 14/12/2026
+
+C1 implementado. Próximo lote C2 para escala tipográfica em PC e Console. C3 para temas e C4 para revisão visual antes de D5.
+
+## D4 · Console e telas utilitárias · 14/12/2026
+
+D4 implementado. Próximo lote D5 para regressão e desempenho. Incluir validação em TV com controle físico.
+
+## D3.3 · Ficha, coleções, conquistas e Replay · 14/12/2026
+
+Ficha com navegação entre seções, edição identificada, galeria 16:9 com foco restaurado e filtros de DLC por loja, nome e instalação. Hall da Fama com capas completas em Estatísticas e Perfil Gamer. Revisados capítulos do Replay e diálogo de conquistas.
+Próximo lote D4 · Console, temas e telas utilitárias.
+
+## D3.2 · Complementos por plataforma e capas · 14/12/2026
+
+Na Biblioteca, os servidores de teste, trilhas sonoras e ferramentas com um jogo principal identificável na mesma loja ficam em Plataformas e instalações → Ferramentas e complementos. O botão principal ignora as instalações auxiliares. O agrupamento é calculado sem excluir cadastros. As capas da linha do tempo, do Início e da grade usam a imagem completa sobre um fundo desfocado.
+Próxima etapa prevista D3.3. Confirmar os fluxos dos clientes oficiais no aplicativo instalado.
+
+## D3.2 · Linha do tempo das franquias · 14/12/2026
+
+Linha por lançamento com datas desconhecidas ao final e categorias com texto e cor. Emuladores pode ser combinado com a categoria. O PC permite ordenar por nome e tempo jogado e recupera a seleção ao voltar da ficha.
+Próximo lote D3.3 · Coleções, ficha, conquistas e Replay. Avaliar metadados explícitos de edição e tipo de série antes de ampliar o backend.
+
+## D3.1 · Franquias e capas · 14/12/2026
+
+Cartões horizontais com capas em leque e fundo personalizável por franquia no PC e no modo Console. Ajustado o preenchimento das capas e o hover no Início e na grade da Biblioteca.
+Próximo lote D3.2 · Linha do tempo e divisões das sagas.
+
+## D2 · Início e Biblioteca · 14/12/2026
+
+Implementados destaque compacto, Continuar jogando antes das franquias, atalhos laterais, filtros, grade adaptável, lista, painel dividido e cadastro de jogos ou aplicativos. A próxima etapa prevista é D3.1, com leque e preservação dos fundos por franquia. A validação nativa continua pendente.
+
+## D1 · Implementado no frontend em 14/12/2026
+
+[Plano por lotes](docs/design-2026-12/NOEL-Plano-de-Lotes.md). Navegação, foco e busca validados em Chromium. Conferência nativa pendente. Próximo escopo previsto em D2 é Início, Biblioteca e filtros.
+
+## Design antes do lote 5 · 14/12/2026
+
+[Auditoria e critérios de aceitação](docs/design-2026-12/NOEL-Auditoria.md) · [Caderno visual](docs/design-2026-12/NOEL-Design.pdf) · [Comparador offline](docs/design-2026-12/NOEL-Comparador.html)
+
+Proposta em quatro lotes. D1 cobre hierarquia, contraste e navegação. D2 cobre Início, Biblioteca e estados. D3 cobre sagas, coleções, ficha do jogo, conquistas e Replay. D4 cobre Console, foco, temas e telas utilitárias. O lote 5 passa a integrar regressão visual, acessibilidade, dados e desempenho após a implementação do design.
+
+## Estabilização · lote 4 · 14/12/2026
+
+4A implementado para Home, rolagem, cache e pesquisa. 4B implementado para capas animadas, foco e controle no Console. 4C implementado para frações de segundo, checkpoints, finalizações e histórico. Próximo lote dedicado à regressão e às medições reais de desempenho.
+
+## Estabilização · lote 3 · 14/12/2026
+
+Prioridade à biblioteca local, manutenção adiada, leitura paginada da galeria e pausa cooperativa de filas automáticas durante partidas detectadas. Validar na janela real o tempo até interação e o uso de CPU, disco e memória durante uma partida. O lote 4 permanece reservado à fluidez da interface e precisão das sessões.
+
+## Estabilização · lote 2 · 14/12/2026
+
+Implementação concluída para persistência incremental, gravações em lote, índice de softwares Steam, controle de novas tentativas de conquistas e validação dos arquivos da Epic. O lote 3 fica reservado à inicialização, priorização de trabalho em segundo plano e consumo durante partidas.
+
+## Estabilização · lote 1 · 13/12/2026
+
+Escopo implementado para validação. Os critérios são manter os dados após desaparecimento e reimportação, tolerar escritores concorrentes, sinalizar importações parciais e manter o cancelamento vinculado à operação mais recente. O lote 2 permanece pendente, incluindo a revisão da consulta de classificação da Steam, conquistas repetidas e leitura do catálogo Epic.
+
 ## Big Picture · etapa 6 · 05/12/2026
 
 A revisão do armazenamento por unidade está implementada. A próxima tela do roteiro é Wishlist. [Roteiro e capturas](docs/big-picture/PALACIO_DE_MEMORIAS.md).

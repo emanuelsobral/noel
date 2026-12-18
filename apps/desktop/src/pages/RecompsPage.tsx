@@ -24,8 +24,8 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-
 import { ArtworkPickerModal } from '../components/ArtworkPickerModal';
+import { Notice } from '../components/Feedback';
 import { GameArtwork } from '../components/GameArtwork';
 import { GameGrid } from '../components/GameGrid';
 import { RemoveRecompModal, type RemoveRecompTarget } from '../components/RemoveRecompModal';
@@ -497,7 +497,7 @@ export function RecompsPage() {
           <button
             type="button"
             onClick={() => setAddModalOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#3B71EE]"
+            className="inline-flex items-center gap-1.5 rounded-lg action-accent px-3.5 py-2 text-xs font-semibold"
           >
             <Plus className="h-3.5 w-3.5" />
             Adicionar Recomp
@@ -533,7 +533,7 @@ export function RecompsPage() {
             title="Atualizar portes instalados do GameWave"
           >
             <RefreshCw
-              className={`h-3.5 w-3.5 ${refreshGameWaveMutation.isPending ? 'animate-spin' : ''}`}
+              className={`h-3.5 w-3.5 ${refreshGameWaveMutation.isPending ? 'motion-safe:animate-spin' : ''}`}
             />
             Sincronizar GameWave
           </button>
@@ -561,20 +561,21 @@ export function RecompsPage() {
       </div>
 
       {feedback && (
-        <div
-          role="status"
-          className="flex items-center justify-between border-b border-accent/30 bg-elevated px-6 py-2 text-xs text-ink-primary"
+        <Notice
+          className="noel-banner"
+          action={
+            <button
+              type="button"
+              onClick={() => setFeedback(null)}
+              className="rounded p-1 hover:bg-[#1E2B48]"
+              aria-label="Fechar aviso"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          }
         >
-          <span>{feedback}</span>
-          <button
-            type="button"
-            onClick={() => setFeedback(null)}
-            className="rounded p-1 hover:bg-[#1E2B48]"
-            aria-label="Fechar aviso"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
+          {feedback}
+        </Notice>
       )}
 
       {/* Quick Launch & Pin Management Strip (available Recomps only) */}
@@ -884,7 +885,7 @@ export function RecompsPage() {
                       <button
                         type="button"
                         onClick={() => void handleRelocateFolder(g)}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#3B71EE]"
+                        className="inline-flex items-center gap-1.5 rounded-lg action-accent px-3 py-1.5 text-xs font-semibold"
                       >
                         <FolderSync className="h-3.5 w-3.5" />
                         Alterar pasta
@@ -1089,7 +1090,7 @@ export function RecompsPage() {
                 type="button"
                 disabled={!newTitle.trim() || !newExe.trim() || addRecompMutation.isPending}
                 onClick={() => addRecompMutation.mutate()}
-                className="rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
+                className="rounded-lg action-accent px-4 py-2 text-xs font-semibold"
               >
                 {addRecompMutation.isPending ? 'Adicionando...' : 'Adicionar e buscar capa'}
               </button>
@@ -1209,7 +1210,7 @@ export function RecompsPage() {
                     batchCandidates.filter((c) => c.selected).length === 0
                   }
                   onClick={() => importBatchMutation.mutate()}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-lg action-accent px-4 py-2 text-xs font-semibold"
                 >
                   <Check className="h-3.5 w-3.5" />
                   {importBatchMutation.isPending ? 'Importando...' : 'Importar selecionados'}
@@ -1320,7 +1321,7 @@ export function RecompsPage() {
                 type="button"
                 disabled={!editExe.trim() || saveQuickEditMutation.isPending}
                 onClick={() => saveQuickEditMutation.mutate()}
-                className="rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
+                className="rounded-lg action-accent px-4 py-2 text-xs font-semibold"
               >
                 {saveQuickEditMutation.isPending ? 'Salvando...' : 'Salvar alterações'}
               </button>

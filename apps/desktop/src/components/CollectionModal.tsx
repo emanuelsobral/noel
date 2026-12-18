@@ -1,10 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { FolderHeart, Sparkles, X } from 'lucide-react';
 import { useState } from 'react';
-
+import { Notice } from '../components/Feedback';
 import { BACKLOG_LABELS, providerDisplayName } from '../lib/format';
 import { nexusApi } from '../lib/ipc';
 import type { BacklogStatus, DynamicCollectionRules } from '../types/ipc';
+import { dismissPanel } from './usePageMotion';
 
 interface CollectionModalProps {
   open: boolean;
@@ -96,6 +97,7 @@ export function CollectionModal({ open, onClose, onCreated }: CollectionModalPro
     },
     onSuccess: (created) => {
       void queryClient.invalidateQueries({ queryKey: ['collections'] });
+      void queryClient.invalidateQueries({ queryKey: ['home-personal-collections'] });
       void queryClient.invalidateQueries({ queryKey: ['games'] });
       setName('');
       setDescription('');
@@ -182,7 +184,9 @@ export function CollectionModal({ open, onClose, onCreated }: CollectionModalPro
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={(e) =>
+              dismissPanel(e.currentTarget.closest<HTMLElement>('[role="dialog"]'), onClose)
+            }
             aria-label="Fechar"
             className="rounded-lg p-1 text-[#94A0B8] hover:bg-[#1B2233] hover:text-white"
           >
@@ -519,15 +523,17 @@ export function CollectionModal({ open, onClose, onCreated }: CollectionModalPro
           )}
 
           {errorMsg && (
-            <p className="rounded-lg border border-[#F05D6C]/40 bg-[#F05D6C]/10 px-3 py-2 text-xs text-[#F7A3AC]">
+            <Notice className="my-2" tone="error">
               {errorMsg}
-            </p>
+            </Notice>
           )}
 
           <div className="flex justify-end gap-2 border-t border-[#232B3D] pt-4">
             <button
               type="button"
-              onClick={onClose}
+              onClick={(e) =>
+                dismissPanel(e.currentTarget.closest<HTMLElement>('[role="dialog"]'), onClose)
+              }
               className="rounded-lg border border-[#232B3D] px-4 py-2 text-xs text-[#94A0B8] hover:text-[#EEF2FA]"
             >
               Cancelar
@@ -535,7 +541,7 @@ export function CollectionModal({ open, onClose, onCreated }: CollectionModalPro
             <button
               type="submit"
               disabled={createMutation.isPending}
-              className="rounded-lg bg-[#4C82FF] px-4 py-2 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
+              className="rounded-lg action-accent px-4 py-2 text-xs font-semibold"
             >
               {createMutation.isPending ? 'Criando...' : 'Criar coleção'}
             </button>

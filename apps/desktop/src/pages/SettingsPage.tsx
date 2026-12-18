@@ -18,19 +18,40 @@ import {
   Trash2,
 } from 'lucide-react';
 import { type FormEvent, useEffect, useState } from 'react';
-
+import { useLocation } from 'react-router-dom';
+import { AmbientSettings } from '../components/Ambient';
+import {
+  ControllerButton,
+  ControllerContext,
+  type ControllerPreference,
+  readControllerPreference,
+} from '../components/ControllerButton';
 import { DescriptionApiSettings } from '../components/DescriptionApiSettings';
+import { Loading, Notice } from '../components/Feedback';
 import { ManualGameMerger } from '../components/ManualGameMerger';
+import { ThemeEditor } from '../components/ThemeEditor';
+import { ThemePreview } from '../components/ThemePreview';
 import { formatBytes, providerDisplayName } from '../lib/format';
 import { isTauriRuntime, nexusApi } from '../lib/ipc';
-import { THEME_PALETTES, type ThemePaletteId } from '../lib/themes';
+import { type ThemePaletteId, useThemeCatalog } from '../lib/themes';
 import { type ArtworkAnimationMode, useUiStore } from '../store/uiStore';
 import type { ExportBackupResult } from '../types/ipc';
 
 export function SettingsPage() {
+  const route = useLocation();
+  useEffect(() => {
+    const id = new URLSearchParams(route.search).get('section');
+    if (!id) return;
+    const node = document.getElementById(`setting-${id}`);
+    node?.focus({ preventScroll: true });
+    node?.scrollIntoView({ block: 'center' });
+  }, [route]);
   const queryClient = useQueryClient();
   const animationMode = useUiStore((s) => s.artworkAnimationMode);
   const setArtworkAnimationMode = useUiStore((s) => s.setArtworkAnimationMode);
+  const [prompts, setPrompts] = useState<ControllerPreference>(readControllerPreference);
+  const palettes = useThemeCatalog();
+  const [editingTheme, setEditingTheme] = useState<'new' | 'edit' | null>(null);
   const themePalette = useUiStore((s) => s.themePalette);
   const setThemePalette = useUiStore((s) => s.setThemePalette);
   const batchArtworkProgress = useUiStore((s) => s.batchArtworkProgress);
@@ -307,13 +328,14 @@ export function SettingsPage() {
     }
   };
 
+  const activeThemeDef = palettes.find((t) => t.id === themePalette) ?? palettes[0];
   const diag = diagQuery.data;
   const sgdb = sgdbStatusQuery.data;
   const steamWeb = steamWebStatusQuery.data;
   const conflicts = conflictsQuery.data ?? [];
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden p-6">
+    <div className="utility-screen min-h-0 flex-1 overflow-y-auto overflow-x-hidden p-6">
       <div className="border-b border-subtle-border pb-4">
         <h1
           className="text-xl font-semibold tracking-tight text-ink-primary"
@@ -322,24 +344,56 @@ export function SettingsPage() {
           Configurações e diagnóstico local
         </h1>
         <p className="mt-1 text-xs text-ink-secondary">
-          Armazenamento local-first sob Known Folders do Windows, credenciais no Credential Manager
-          e zero telemetria.
+          Personalize a aparência, os controles e o comportamento do launcher.
         </p>
       </div>
 
-      <div className="mt-6 grid w-full max-w-[1920px] grid-cols-1 gap-4 md:grid-cols-2">
+      <div className="mt-6 grid w-full grid-cols-1 gap-4 md:grid-cols-2">
         {/* Theme Palettes */}
-        <section className="rounded-xl border border-subtle-border bg-surface p-5 md:col-span-2">
+        <section
+          id="setting-appearance"
+          tabIndex={-1}
+          className="rounded-xl border border-subtle-border bg-surface p-5 md:col-span-2"
+        >
           <div className="flex items-center gap-2 text-sm font-semibold text-ink-primary">
             <Palette className="h-4 w-4 text-accent" />
-            Temas e Paletas de Cor
+            Aparência
           </div>
           <p className="mt-1 text-xs text-ink-secondary">
-            Personalize a aparência do NEXUS Gaming Hub instantaneamente. A paleta escolhida é salva
-            localmente no banco SQLite.
+            O tema selecionado vale para o PC e o Console. Os fundos das sagas são mantidos.
           </p>
+          <AmbientSettings />
+          <div className="mt-3 flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              className="action-accent rounded-lg px-4 py-2 text-sm font-bold"
+              onClick={() => setEditingTheme('new')}
+            >
+              + Criar tema
+            </button>
+            {themePalette.startsWith('custom-') && (
+              <button
+                type="button"
+                className="rounded-lg border border-subtle-border px-4 py-2 text-sm"
+                onClick={() => setEditingTheme('edit')}
+              >
+                Editar tema
+              </button>
+            )}
+            <span className="text-sm text-ink-secondary">
+              Base para o novo tema · {activeThemeDef.name}
+            </span>
+          </div>
+          {editingTheme && (
+            <ThemeEditor
+              base={activeThemeDef}
+              copy={editingTheme === 'new'}
+              close={() => setEditingTheme(null)}
+              select={handleChangeThemePalette}
+            />
+          )}
           <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
-            {THEME_PALETTES.map((t) => {
+            {palettes.map((t) => {
               const active = themePalette === t.id;
               return (
                 <button
@@ -347,40 +401,20 @@ export function SettingsPage() {
                   type="button"
                   onClick={() => handleChangeThemePalette(t.id)}
                   aria-pressed={active}
-                  className={`flex flex-col items-start rounded-xl border p-3 text-left transition ${
+                  className={`theme-choice flex min-w-0 flex-col items-start rounded-xl border p-3 text-left transition ${
                     active
-                      ? 'border-accent bg-elevated ring-1 ring-[#4C82FF]/50'
-                      : 'border-subtle-border bg-canvas hover:border-[#3A4868]'
+                      ? 'border-accent bg-elevated ring-1 ring-accent/50'
+                      : 'border-subtle-border bg-canvas hover:border-accent'
                   }`}
                 >
-                  <div className="flex w-full items-center justify-between gap-2">
-                    <div className="flex items-center gap-1">
-                      <span
-                        className="h-4 w-4 rounded-full border border-white/15"
-                        style={{ backgroundColor: t.canvas }}
-                      />
-                      <span
-                        className="h-4 w-4 rounded-full border border-white/15"
-                        style={{ backgroundColor: t.surface }}
-                      />
-                      <span
-                        className="h-4 w-4 rounded-full border border-white/25"
-                        style={{ backgroundColor: t.accent }}
-                      />
-                    </div>
-                    {active && <CheckCircle2 className="h-3.5 w-3.5 text-[#2FD187]" />}
-                  </div>
-                  <p className="mt-2.5 text-xs font-semibold text-ink-primary">{t.name}</p>
-                  <p className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-ink-secondary">
-                    {t.description}
-                  </p>
+                  <ThemePreview theme={t} active={active} />
                 </button>
               );
             })}
           </div>
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-subtle-border bg-canvas/80 px-4 py-3">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-secondary">
-              Pré-visualização ao vivo · superfícies, foco e destaque
+              Tema ativo · {palettes.find((t) => t.id === themePalette)?.name}
             </span>
             <div className="flex items-center gap-2">
               <span className="rounded-lg border border-subtle-border bg-elevated px-3 py-1 text-xs font-semibold text-ink-primary">
@@ -389,15 +423,52 @@ export function SettingsPage() {
               <span className="rounded-lg border border-accent bg-accent/15 px-3 py-1 text-xs font-bold text-ink-primary ring-2 ring-accent/50">
                 Item em foco
               </span>
-              <span className="rounded-lg bg-accent px-3 py-1 text-xs font-bold text-canvas">
-                Ação principal
+              <span className="rounded-lg bg-accent px-3 py-1 text-xs font-bold text-on-accent">
+                Jogar
               </span>
             </div>
           </div>
         </section>
 
+        <section
+          id="setting-controller"
+          tabIndex={-1}
+          className="rounded-xl border border-subtle-border bg-surface p-5 md:col-span-2"
+        >
+          <h2 className="text-base font-bold">Botões do modo Console</h2>
+          <p className="mt-1 text-sm text-ink-secondary">
+            Escolha os símbolos das ações. No modo automático, o controle conectado define o padrão.
+          </p>
+          <div className="mt-4 grid gap-3 lg:grid-cols-3">
+            {(['auto', 'xbox', 'playstation'] as const).map((id) => (
+              <button
+                key={id}
+                type="button"
+                className="saga-filter justify-center"
+                aria-pressed={prompts === id}
+                onClick={() => {
+                  localStorage.setItem('nexus.controllerPrompts', id);
+                  setPrompts(id);
+                }}
+              >
+                {id === 'auto' ? 'Automático' : id === 'xbox' ? 'Xbox' : 'PlayStation'}
+                {id !== 'auto' && (
+                  <ControllerContext.Provider value={id}>
+                    {(['A', 'B', 'X', 'Y'] as const).map((key) => (
+                      <ControllerButton key={key} button={key} />
+                    ))}
+                  </ControllerContext.Provider>
+                )}
+              </button>
+            ))}
+          </div>
+        </section>
         {/* System Tray & Game Mode */}
-        <section className="rounded-xl border border-subtle-border bg-surface p-5 md:col-span-2">
+        <section
+          id="setting-tray"
+          tabIndex={-1}
+          className="rounded-xl border border-subtle-border bg-surface p-5 md:col-span-2"
+        >
           <div className="flex items-center gap-2 text-sm font-semibold text-ink-primary">
             <MonitorDown className="h-4 w-4 text-accent" />
             Bandeja do Windows (System Tray) e Modo Leve
@@ -476,9 +547,13 @@ export function SettingsPage() {
         </section>
 
         {/* Library Platform Filters */}
-        <section className="rounded-xl border border-subtle-border bg-surface p-5 md:col-span-2">
+        <section
+          id="setting-filters"
+          tabIndex={-1}
+          className="rounded-xl border border-subtle-border bg-surface p-5 md:col-span-2"
+        >
           <div className="flex flex-wrap items-start justify-between gap-4">
-            <div className="max-w-2xl">
+            <div className="min-w-0 flex-[1_1_36rem]">
               <div className="flex items-center gap-2 text-sm font-semibold text-ink-primary">
                 <Filter className="h-4 w-4 text-accent" />
                 Filtros da biblioteca (Windows)
@@ -520,7 +595,11 @@ export function SettingsPage() {
             </button>
           </div>
         </section>
-        <section className="rounded-xl border border-subtle-border bg-surface p-5 md:col-span-2">
+        <section
+          id="setting-steam"
+          tabIndex={-1}
+          className="rounded-xl border border-subtle-border bg-surface p-5 min-w-0 md:col-span-2 xl:col-span-1"
+        >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2 text-sm font-semibold text-ink-primary">
               <CloudDownload className="h-4 w-4 text-accent" />
@@ -595,7 +674,7 @@ export function SettingsPage() {
                   saveSteamApiMutation.isPending ||
                   (!steamApiKeyDraft.trim() && !steamIdDraft.trim())
                 }
-                className="rounded-lg bg-elevated border border-subtle-border px-4 py-2 text-xs font-semibold text-ink-primary hover:border-[#3A4868] disabled:opacity-50"
+                className="rounded-lg bg-elevated border border-subtle-border px-4 py-2 text-xs font-semibold text-ink-primary hover:border-accent disabled:opacity-50"
               >
                 {saveSteamApiMutation.isPending ? 'Salvando...' : 'Salvar configuração'}
               </button>
@@ -606,7 +685,7 @@ export function SettingsPage() {
                     type="button"
                     disabled={syncSteamOwnedMutation.isPending}
                     onClick={() => syncSteamOwnedMutation.mutate()}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 rounded-lg action-accent px-4 py-2 text-xs font-semibold"
                   >
                     <CloudDownload className="h-3.5 w-3.5" />
                     {syncSteamOwnedMutation.isPending
@@ -629,18 +708,17 @@ export function SettingsPage() {
           </form>
 
           {steamMessage && (
-            <p
-              role="status"
-              className={`mt-3 text-xs ${
-                steamMessage.kind === 'ok' ? 'text-[#2FD187]' : 'text-[#F7A3AC]'
-              }`}
-            >
+            <Notice className="mt-3" tone={steamMessage.kind === 'ok' ? 'success' : 'error'}>
               {steamMessage.text}
-            </p>
+            </Notice>
           )}
         </section>
 
-        <section className="rounded-xl border border-subtle-border bg-surface p-5 md:col-span-2">
+        <section
+          id="setting-art"
+          tabIndex={-1}
+          className="rounded-xl border border-subtle-border bg-surface p-5 min-w-0 md:col-span-2 xl:col-span-1"
+        >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2 text-sm font-semibold text-ink-primary">
               <KeyRound className="h-4 w-4 text-accent" />
@@ -679,12 +757,12 @@ export function SettingsPage() {
               }
               aria-label="Chave de API do SteamGridDB"
               autoComplete="off"
-              className="min-w-[260px] flex-1 rounded-lg border border-subtle-border bg-canvas px-3 py-2 text-xs text-ink-primary placeholder:text-[#5B6780] focus:border-accent focus:outline-none"
+              className="min-w-0 flex-[1_1_16rem] rounded-lg border border-subtle-border bg-canvas px-3 py-2 text-xs text-ink-primary placeholder:text-[#5B6780] focus:border-accent focus:outline-none"
             />
             <button
               type="submit"
               disabled={saveKeyMutation.isPending || !apiKeyDraft.trim()}
-              className="rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
+              className="rounded-lg action-accent px-4 py-2 text-xs font-semibold"
             >
               {saveKeyMutation.isPending ? 'Salvando...' : 'Salvar chave'}
             </button>
@@ -713,20 +791,19 @@ export function SettingsPage() {
           </form>
 
           {keyMessage && (
-            <p
-              role="status"
-              className={`mt-3 text-xs ${
-                keyMessage.kind === 'ok' ? 'text-[#2FD187]' : 'text-[#F7A3AC]'
-              }`}
-            >
+            <Notice className="mt-3" tone={keyMessage.kind === 'ok' ? 'success' : 'error'}>
               {keyMessage.text}
-            </p>
+            </Notice>
           )}
         </section>
 
-        <DescriptionApiSettings />
+        <DescriptionApiSettings desktop />
 
-        <section className="rounded-xl border border-subtle-border bg-surface p-5 md:col-span-2">
+        <section
+          id="setting-motion"
+          tabIndex={-1}
+          className="rounded-xl border border-subtle-border bg-surface p-5 md:col-span-2"
+        >
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
               <div className="flex items-center gap-2 text-sm font-semibold text-ink-primary">
@@ -745,7 +822,7 @@ export function SettingsPage() {
                 onClick={() => handleChangeAnimationMode('always')}
                 className={`rounded-md px-3 py-1.5 text-xs font-medium ${
                   animationMode === 'always'
-                    ? 'bg-accent text-white'
+                    ? 'action-accent'
                     : 'text-ink-secondary hover:text-ink-primary'
                 }`}
               >
@@ -757,7 +834,7 @@ export function SettingsPage() {
                 onClick={() => handleChangeAnimationMode('hover')}
                 className={`rounded-md px-3 py-1.5 text-xs font-medium ${
                   animationMode === 'hover'
-                    ? 'bg-accent text-white'
+                    ? 'action-accent'
                     : 'text-ink-secondary hover:text-ink-primary'
                 }`}
               >
@@ -796,7 +873,7 @@ export function SettingsPage() {
                       type="button"
                       disabled={resolveConflictMutation.isPending}
                       onClick={() => resolveConflictMutation.mutate({ id: c.id, action: 'merge' })}
-                      className="rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#3B71EE]"
+                      className="rounded-md action-accent px-3 py-1.5 text-xs font-semibold"
                     >
                       Agrupar
                     </button>
@@ -806,7 +883,7 @@ export function SettingsPage() {
                       onClick={() =>
                         resolveConflictMutation.mutate({ id: c.id, action: 'keep_separate' })
                       }
-                      className="rounded-md border border-subtle-border bg-elevated px-3 py-1.5 text-xs text-ink-primary hover:border-[#3A4868]"
+                      className="rounded-md border border-subtle-border bg-elevated px-3 py-1.5 text-xs text-ink-primary hover:border-accent"
                     >
                       Manter separados
                     </button>
@@ -821,7 +898,11 @@ export function SettingsPage() {
           <ManualGameMerger />
         </section>
 
-        <section className="rounded-xl border border-subtle-border bg-surface p-5 md:col-span-2">
+        <section
+          id="setting-epic"
+          tabIndex={-1}
+          className="rounded-xl border border-subtle-border bg-surface p-5 min-w-0 md:col-span-2 xl:col-span-1"
+        >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2 text-sm font-semibold text-ink-primary">
               <Download className="h-4 w-4 text-accent" />
@@ -841,7 +922,7 @@ export function SettingsPage() {
               type="button"
               disabled={importEpicColsMutation.isPending}
               onClick={() => importEpicColsMutation.mutate()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-lg action-accent px-4 py-2 text-xs font-semibold"
             >
               {importEpicColsMutation.isPending
                 ? 'Importando coleções da Epic...'
@@ -862,7 +943,11 @@ export function SettingsPage() {
           </div>
         </section>
 
-        <section className="rounded-xl border border-subtle-border bg-surface p-5 md:col-span-2">
+        <section
+          id="setting-backup"
+          tabIndex={-1}
+          className="rounded-xl border border-subtle-border bg-surface p-5 min-w-0 md:col-span-2 xl:col-span-1"
+        >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2 text-sm font-semibold text-ink-primary">
               <Download className="h-4 w-4 text-[#2FD187]" />
@@ -883,7 +968,7 @@ export function SettingsPage() {
               type="button"
               disabled={exportJsonMutation.isPending}
               onClick={() => exportJsonMutation.mutate()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-lg action-accent px-4 py-2 text-xs font-semibold"
             >
               <FileJson className="h-3.5 w-3.5" />
               {exportJsonMutation.isPending ? 'Exportando JSON...' : 'Exportar biblioteca (JSON)'}
@@ -902,7 +987,7 @@ export function SettingsPage() {
             <button
               type="button"
               onClick={() => void handlePickBackupDir()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-subtle-border bg-elevated px-3 py-2 text-xs font-medium text-ink-primary/85 hover:border-[#3A4868]"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-subtle-border bg-elevated px-3 py-2 text-xs font-medium text-ink-primary/85 hover:border-accent"
             >
               <FolderOpen className="h-3.5 w-3.5" />
               {backupDir ? 'Alterar pasta de destino' : 'Escolher pasta (opcional)'}
@@ -926,16 +1011,13 @@ export function SettingsPage() {
           )}
 
           {backupError && (
-            <p role="alert" className="mt-3 text-xs text-[#F7A3AC]">
+            <Notice tone="error" className="mt-3">
               {backupError}
-            </p>
+            </Notice>
           )}
 
           {backupResult && (
-            <div
-              role="status"
-              className="mt-3 rounded-lg border border-[#2FD187]/35 bg-[#0F1F18] p-3 text-xs text-[#BCEFD6]"
-            >
+            <Notice tone="success" className="mt-3">
               <p className="font-semibold">
                 {backupResult.kind === 'json'
                   ? 'Exportação JSON concluída com sucesso!'
@@ -949,11 +1031,15 @@ export function SettingsPage() {
                 {backupResult.collections_count} coleções · {backupResult.tags_count} tags ·{' '}
                 {backupResult.wishlist_count} wishlist
               </p>
-            </div>
+            </Notice>
           )}
         </section>
 
-        <section className="rounded-xl border border-subtle-border bg-surface p-5">
+        <section
+          id="setting-database"
+          tabIndex={-1}
+          className="rounded-xl border border-subtle-border bg-surface p-5"
+        >
           <div className="flex items-center gap-2 text-sm font-semibold text-ink-primary">
             <Database className="h-4 w-4 text-accent" />
             Banco de dados e estatísticas
@@ -980,11 +1066,15 @@ export function SettingsPage() {
               </div>
             </dl>
           ) : (
-            <p className="mt-3 text-xs text-ink-secondary">Carregando diagnóstico...</p>
+            <Loading>Carregando diagnóstico…</Loading>
           )}
         </section>
 
-        <section className="rounded-xl border border-subtle-border bg-surface p-5">
+        <section
+          id="setting-security"
+          tabIndex={-1}
+          className="rounded-xl border border-subtle-border bg-surface p-5"
+        >
           <div className="flex items-center gap-2 text-sm font-semibold text-ink-primary">
             <ShieldCheck className="h-4 w-4 text-[#2FD187]" />
             Isolamento e segurança
@@ -998,7 +1088,11 @@ export function SettingsPage() {
         </section>
 
         {diag && (
-          <section className="rounded-xl border border-subtle-border bg-surface p-5 md:col-span-2">
+          <section
+            id="setting-paths"
+            tabIndex={-1}
+            className="rounded-xl border border-subtle-border bg-surface p-5 md:col-span-2"
+          >
             <div className="flex items-center gap-2 text-sm font-semibold text-ink-primary">
               <FileText className="h-4 w-4 text-accent" />
               Caminhos locais resolvidos dinamicamente

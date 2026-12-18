@@ -41,8 +41,10 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { AmbientWash } from '../components/Ambient';
+import { Notice } from '../components/Feedback';
 import {
   CONSOLE_SYSTEM_FAMILIES,
   CONSOLE_SYSTEM_OPTIONS,
@@ -57,16 +59,17 @@ import {
   providerDisplayName,
 } from '../lib/format';
 import { nexusApi } from '../lib/ipc';
+import { navigationScroll } from '../lib/motion';
 import { useUiStore } from '../store/uiStore';
-import type { BacklogStatus } from '../types/ipc';
+import type { BacklogStatus, GameExtra } from '../types/ipc';
 import { ArtworkPickerModal } from './ArtworkPickerModal';
 import { DescriptionEditor, DescriptionSourceLabel } from './DescriptionEditor';
 import { GameAchievementsCard } from './GameAchievementsCard';
 import { GameArtwork } from './GameArtwork';
 import { GameDlcSection } from './GameDlcSection';
+import { GameInfoBadges } from './GameInfoBadges';
 import { GameMediaGallery } from './GameMediaGallery';
 import { GameScreenshotsSection } from './GameScreenshotsSection';
-import { ProviderIcon } from './ProviderIcon';
 import { RemoveRecompModal } from './RemoveRecompModal';
 import { RetroSystemArt } from './RetroSystemShelf';
 
@@ -595,8 +598,22 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
   const [newTagName, setNewTagName] = useState('');
   const [newTagColor, setNewTagColor] = useState(TAG_PALETTE[0]);
 
+  const actionBar = useRef<HTMLDivElement>(null);
+  const hasGame = Boolean(detailQuery.data);
+  useLayoutEffect(() => {
+    const bar = actionBar.current;
+    const scroller = bar?.parentElement;
+    if (!hasGame || !bar || !scroller) return;
+    const measure = () =>
+      scroller.style.setProperty('--game-actions-height', `${bar.offsetHeight}px`);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(bar);
+    return () => observer.disconnect();
+  }, [hasGame]);
   const manageRef = useRef<HTMLDivElement>(null);
   const collectionsRef = useRef<HTMLDivElement>(null);
+  const [detailSection, setDetailSection] = useState<string>();
   const achievementsSectionRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -618,11 +635,38 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
     return () => document.removeEventListener('mousedown', onPointerDown);
   }, []);
 
+  useLayoutEffect(() => {
+    const root = manageMenuOpen
+      ? manageRef.current
+      : collectionsMenuOpen
+        ? collectionsRef.current
+        : null;
+    if (!root) return;
+    const menu = root.querySelector('div.absolute');
+    const scroller = actionBar.current?.parentElement;
+    if (menu && scroller) {
+      const excess =
+        menu.getBoundingClientRect().bottom - scroller.getBoundingClientRect().bottom + 12;
+      if (excess > 0) scroller.scrollTop += excess;
+    }
+    const close = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      setManageMenuOpen(false);
+      setCollectionsMenuOpen(false);
+      root.querySelector('button')?.focus({ preventScroll: true });
+    };
+    document.addEventListener('keydown', close, true);
+    return () => document.removeEventListener('keydown', close, true);
+  }, [manageMenuOpen, collectionsMenuOpen]);
+
   const invalidateAll = () => {
     void queryClient.invalidateQueries({ queryKey: ['game-detail', gameId] });
     void queryClient.invalidateQueries({ queryKey: ['games'] });
     void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
     void queryClient.invalidateQueries({ queryKey: ['collections'] });
+    void queryClient.invalidateQueries({ queryKey: ['home-personal-collections'] });
     void queryClient.invalidateQueries({ queryKey: ['tags'] });
     void queryClient.invalidateQueries({ queryKey: ['game-play-sessions', gameId] });
   };
@@ -673,7 +717,10 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
   });
 
   const launchMutation = useMutation({
-    mutationFn: (installationId?: string) => nexusApi.launchGame(gameId, installationId),
+    mutationFn: (target?: string | GameExtra) =>
+      typeof target === 'object'
+        ? nexusApi.launchGame(target.game_id, target.installation_id ?? undefined)
+        : nexusApi.launchGame(gameId, target),
     onSuccess: (event) => {
       setLaunchStatus(event);
       invalidateAll();
@@ -738,8 +785,12 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
   });
 
   const installMutation = useMutation({
-    mutationFn: (providerId: string) => nexusApi.requestInstallGame(gameId, providerId),
-    onSuccess: (_uri, providerId) => {
+    mutationFn: (provider: string | GameExtra) =>
+      typeof provider === 'string'
+        ? nexusApi.requestInstallGame(gameId, provider)
+        : nexusApi.requestInstallGame(gameId, provider.provider_id, provider.id),
+    onSuccess: (_uri, provider) => {
+      const providerId = typeof provider === 'string' ? provider : provider.provider_id;
       setLaunchStatus({
         game_id: gameId,
         installation_id: '',
@@ -861,9 +912,13 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
 
   if (detailQuery.isLoading) {
     return (
-      <div className="min-h-0 flex-1 overflow-y-auto p-6">
-        <div className="h-60 w-full animate-pulse rounded-xl bg-elevated" />
-        <div className="mt-4 h-16 w-full animate-pulse rounded-xl bg-surface" />
+      <div
+        role="status"
+        aria-label="Carregando detalhes do jogo"
+        className="min-h-0 flex-1 overflow-y-auto p-6"
+      >
+        <div className="h-60 w-full noel-skeleton rounded-xl bg-elevated" />
+        <div className="mt-4 h-16 w-full noel-skeleton rounded-xl bg-surface" />
       </div>
     );
   }
@@ -881,9 +936,9 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
             Voltar à biblioteca
           </button>
         )}
-        <p className="mt-4 text-sm text-[#F7A3AC]">
+        <Notice className="mt-4" tone="error">
           Não foi possível carregar os detalhes deste jogo.
-        </p>
+        </Notice>
       </div>
     );
   }
@@ -980,66 +1035,6 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
   const hasFormerGamePass = game.provider_games.some(
     (pg) => pg.entitlement_type === 'former_subscription',
   );
-  const epicV2Badges = (() => {
-    let cloudSaves = false;
-    let acquisitionDate: string | null = null;
-    let controllerSupport = game.game_kind === 'emulated';
-    const featureSet = new Set<string>();
-
-    for (const pg of game.provider_games) {
-      if (!pg.source_metadata_json) continue;
-      try {
-        const parsed = JSON.parse(pg.source_metadata_json) as {
-          epic_cloud_saves?: boolean;
-          acquisition_date?: string | null;
-          controller_support?: boolean | string | null;
-          features?: string[];
-        };
-        if (pg.provider_id === 'epic') {
-          if (parsed.epic_cloud_saves) cloudSaves = true;
-          if (
-            !acquisitionDate &&
-            typeof parsed.acquisition_date === 'string' &&
-            parsed.acquisition_date.length >= 10
-          ) {
-            acquisitionDate = parsed.acquisition_date.slice(0, 10);
-          }
-        }
-        if (
-          parsed.controller_support === true ||
-          (typeof parsed.controller_support === 'string' &&
-            parsed.controller_support.trim().length > 0 &&
-            parsed.controller_support.toLowerCase() !== 'none')
-        ) {
-          controllerSupport = true;
-        }
-        if (Array.isArray(parsed.features)) {
-          for (const rawFeat of parsed.features) {
-            const lower = rawFeat.trim().toLowerCase();
-            if (lower.includes('controller')) {
-              controllerSupport = true;
-            } else if (lower === 'single player' || lower === 'single-player') {
-              featureSet.add('Single Player');
-            } else if (lower === 'co-op' || lower === 'coop') {
-              featureSet.add('Co-op');
-            } else if (lower === 'multiplayer' || lower === 'multi-player') {
-              featureSet.add('Multiplayer');
-            } else if (lower === 'competitive') {
-              featureSet.add('Competitivo');
-            }
-          }
-        }
-      } catch {
-        // ignore malformed provider metadata
-      }
-    }
-    return {
-      cloudSaves,
-      acquisitionDate,
-      controllerSupport,
-      features: Array.from(featureSet),
-    };
-  })();
   const ownedUninstalledProviders = game.provider_games.filter(
     (pg) =>
       pg.entitlement_type !== 'former_subscription' &&
@@ -1070,11 +1065,11 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
   const hasBannerOrCover = Boolean(game.banner_cache_path || game.cover_cache_path);
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden bg-canvas text-ink-primary">
+    <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden bg-canvas text-ink-primary [scroll-padding-top:var(--game-actions-height)]">
       {/* Big Picture-aligned Full-Bleed Hero Banner with Ambient Glow */}
       <div
-        className={`relative w-full overflow-hidden border-b border-subtle-border bg-surface ${
-          embedded ? 'h-60' : 'h-80 md:h-[360px]'
+        className={`relative flex w-full items-end overflow-hidden border-b border-subtle-border bg-surface px-6 pb-6 pt-20 ${
+          embedded ? 'min-h-60' : 'min-h-80 md:min-h-[360px]'
         }`}
       >
         {hasBannerOrCover && (
@@ -1089,16 +1084,20 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
             />
           </div>
         )}
-        <GameArtwork
-          gameId={game.id}
-          title={game.canonical_title}
-          providerId={game.preferred_provider_id}
-          hasArtwork={Boolean(game.banner_cache_path)}
-          artworkPath={game.banner_cache_path}
-          kind="banner"
-          forceAnimate
-          className="opacity-80"
-        />
+        <div className="absolute inset-0">
+          <GameArtwork
+            gameId={game.id}
+            title={game.canonical_title}
+            providerId={game.preferred_provider_id}
+            hasArtwork={hasBannerOrCover}
+            artworkPath={game.banner_cache_path ?? game.cover_cache_path}
+            adaptiveBackdrop
+            kind={game.banner_cache_path ? 'banner' : 'cover'}
+            forceAnimate
+            className="opacity-80"
+          />
+          <AmbientWash source={game.id} />
+        </div>
         <div className="absolute inset-0 bg-gradient-to-t from-canvas via-canvas/55 to-canvas/20" />
         <div className="absolute inset-0 bg-gradient-to-r from-canvas/90 via-canvas/30 to-transparent" />
 
@@ -1131,10 +1130,10 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
           )}
         </div>
 
-        <div className="absolute bottom-6 left-6 right-6 flex items-end gap-5">
+        <div className="relative flex w-full items-end gap-5">
           <div
             className={`hidden shrink-0 overflow-hidden rounded-xl border border-subtle-border bg-elevated shadow-2xl sm:block ${
-              embedded ? 'h-32 w-22' : 'h-40 w-28'
+              embedded ? 'aspect-[2/3] w-24' : 'aspect-[2/3] w-32'
             }`}
           >
             <GameArtwork
@@ -1144,6 +1143,7 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
               hasArtwork={Boolean(game.cover_cache_path)}
               artworkPath={game.cover_cache_path}
               kind="cover"
+              fit="poster"
               forceAnimate
             />
           </div>
@@ -1164,8 +1164,8 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
               </div>
             ) : (
               <h1
-                className={`truncate font-extrabold tracking-tight text-ink-primary drop-shadow ${
-                  embedded ? 'text-2xl' : 'text-4xl'
+                className={`line-clamp-2 break-words font-bold tracking-tight text-ink-primary drop-shadow ${
+                  embedded ? 'text-2xl' : 'type-hero'
                 }`}
                 style={{ fontFamily: 'var(--font-display)' }}
               >
@@ -1173,20 +1173,11 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
               </h1>
             )}
 
-            <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[11px] text-ink-secondary">
-              {game.provider_games.map((pg) => (
-                <span
-                  key={pg.id}
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-0.5 font-semibold backdrop-blur-md ${
-                    pg.provider_id === game.preferred_provider_id
-                      ? 'border-accent/60 bg-accent/20 text-ink-primary'
-                      : 'border-subtle-border bg-surface/85 text-ink-secondary'
-                  }`}
-                >
-                  <ProviderIcon providerId={pg.provider_id} className="h-3.5 w-3.5 shrink-0" />
-                  {providerDisplayName(pg.provider_id)}
-                </span>
-              ))}
+            <div className="mt-3 flex flex-wrap items-center gap-2 text-sm text-ink-secondary">
+              <GameInfoBadges
+                sources={game.provider_games}
+                selected={primaryInstall?.provider_id ?? game.preferred_provider_id}
+              />
               <span
                 className={`rounded-lg px-2.5 py-0.5 font-semibold ${
                   canLaunch
@@ -1203,44 +1194,12 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                   Jogado no Game Pass (não adquirido)
                 </span>
               )}
-              {epicV2Badges.cloudSaves && (
-                <span
-                  title="Cloud Saves sincronizados no Epic Games Launcher v2"
-                  className="rounded-lg border border-sky-400/40 bg-sky-500/15 px-2.5 py-0.5 text-[11px] font-medium text-sky-300"
-                >
-                  Cloud Saves (Epic)
-                </span>
-              )}
-              {epicV2Badges.controllerSupport && (
-                <span
-                  title="Compatível com controle"
-                  className="rounded-lg border border-emerald-400/35 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300"
-                >
-                  Suporte a Controle
-                </span>
-              )}
-              {epicV2Badges.features.map((feat) => (
-                <span
-                  key={feat}
-                  className="rounded-lg border border-subtle-border bg-surface/85 px-2.5 py-0.5 text-[11px] font-medium text-ink-secondary"
-                >
-                  {feat}
-                </span>
-              ))}
-              {epicV2Badges.acquisitionDate && (
-                <span
-                  title={`Adquirido na Epic em ${epicV2Badges.acquisitionDate}`}
-                  className="rounded-lg border border-subtle-border bg-surface/85 px-2.5 py-0.5 text-[11px] text-ink-secondary"
-                >
-                  Na biblioteca desde {epicV2Badges.acquisitionDate.split('-').reverse().join('/')}
-                </span>
-              )}
               {game.editions?.map((ed) => (
                 <span
                   key={ed.id}
                   className="rounded-lg border border-accent/40 bg-accent/15 px-2.5 py-0.5 text-[11px] font-medium text-ink-primary"
                 >
-                  {ed.edition_name}
+                  Edição · {ed.edition_name}
                 </span>
               ))}
               {primaryInstall?.launcher_dependencies?.map((dep) => (
@@ -1263,7 +1222,10 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
       </div>
 
       {/* Attached Action Bar */}
-      <div className="sticky top-0 z-20 border-b border-subtle-border bg-surface/90 px-6 py-3.5 backdrop-blur-xl">
+      <div
+        ref={actionBar}
+        className="sticky top-0 z-30 border-b border-subtle-border bg-surface/90 px-6 py-3.5 backdrop-blur-xl"
+      >
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex flex-wrap items-center gap-5">
             {canLaunch ? (
@@ -1274,14 +1236,14 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                 className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-[#2FD187] to-[#20B471] px-6 py-2.5 text-sm font-extrabold tracking-wide text-[#07130D] shadow-lg shadow-[#2FD187]/20 transition hover:brightness-110 disabled:opacity-45"
               >
                 <Play className="h-4 w-4 fill-current" />
-                JOGAR
+                {game.game_kind === 'software' ? 'ABRIR' : 'JOGAR'}
               </button>
             ) : primaryUninstalledProvider ? (
               <button
                 type="button"
                 disabled={installMutation.isPending}
                 onClick={() => installMutation.mutate(primaryUninstalledProvider.provider_id)}
-                className="inline-flex items-center gap-2 rounded-xl bg-accent px-5 py-2.5 text-sm font-bold text-canvas shadow-lg transition-opacity hover:opacity-90 disabled:opacity-45"
+                className="inline-flex items-center gap-2 rounded-xl action-accent px-5 py-2.5 type-action font-bold shadow-lg transition-opacity"
               >
                 <Download className="h-4 w-4" />
                 {primaryUninstalledProvider.provider_id === 'steam'
@@ -1335,7 +1297,7 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                 <button
                   type="button"
                   onClick={() =>
-                    achievementsSectionRef.current?.scrollIntoView({ behavior: 'smooth' })
+                    achievementsSectionRef.current?.scrollIntoView({ behavior: navigationScroll() })
                   }
                   className="text-left transition hover:opacity-85"
                 >
@@ -1348,7 +1310,7 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                     </span>
                     <div className="h-1.5 w-16 overflow-hidden rounded-full bg-elevated">
                       <div
-                        className="h-full rounded-full bg-gradient-to-r from-[#4C82FF] to-[#2FD187]"
+                        className="h-full rounded-full bg-gradient-to-r from-accent to-status-installed"
                         style={{
                           width: `${Math.min(
                             100,
@@ -1380,7 +1342,10 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                   : 'border-subtle-border bg-elevated text-ink-secondary hover:text-ink-primary'
               }`}
             >
-              <Star className={`h-4 w-4 ${game.is_favorite ? 'fill-current' : ''}`} />
+              <Star
+                data-favorite={game.is_favorite}
+                className={`h-4 w-4 ${game.is_favorite ? 'fill-current' : ''}`}
+              />
             </button>
 
             <button
@@ -1405,6 +1370,7 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
 
             <div ref={collectionsRef} className="relative">
               <button
+                aria-expanded={collectionsMenuOpen}
                 type="button"
                 onClick={() => {
                   setCollectionsMenuOpen((v) => !v);
@@ -1422,7 +1388,7 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
               </button>
 
               {collectionsMenuOpen && (
-                <div className="absolute right-0 top-full z-30 mt-1.5 w-60 rounded-xl border border-subtle-border bg-surface p-2 shadow-2xl">
+                <div className="absolute right-0 top-full z-30 mt-1.5 max-h-[45vh] overflow-y-auto w-60 rounded-xl border border-subtle-border bg-surface p-2 shadow-2xl">
                   <p className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-ink-secondary">
                     Coleções manuais
                   </p>
@@ -1445,7 +1411,7 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                                 member: isMember,
                               })
                             }
-                            className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-ink-primary hover:bg-[#1B2233]"
+                            className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-ink-primary hover:bg-elevated"
                           >
                             <span className="flex min-w-0 items-center gap-2">
                               <span
@@ -1466,6 +1432,7 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
 
             <div ref={manageRef} className="relative">
               <button
+                aria-expanded={manageMenuOpen}
                 type="button"
                 onClick={() => {
                   setManageMenuOpen((v) => !v);
@@ -1479,14 +1446,14 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
               </button>
 
               {manageMenuOpen && (
-                <div className="absolute right-0 top-full z-30 mt-1.5 w-60 rounded-xl border border-subtle-border bg-surface p-1.5 shadow-2xl">
+                <div className="absolute right-0 top-full z-30 mt-1.5 max-h-[45vh] overflow-y-auto w-60 rounded-xl border border-subtle-border bg-surface p-1.5 shadow-2xl">
                   <button
                     type="button"
                     onClick={() => {
                       setManageMenuOpen(false);
                       setArtworkModalOpen(true);
                     }}
-                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-ink-primary hover:bg-[#1B2233]"
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-ink-primary hover:bg-elevated"
                   >
                     <ImageIcon className="h-3.5 w-3.5 text-accent" />
                     Personalizar artes
@@ -1499,7 +1466,7 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                         setManageMenuOpen(false);
                         openFolderMutation.mutate(primaryInstall.id);
                       }}
-                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-ink-primary hover:bg-[#1B2233]"
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-ink-primary hover:bg-elevated"
                     >
                       <FolderOpen className="h-3.5 w-3.5 text-ink-secondary" />
                       Explorar arquivos locais
@@ -1512,7 +1479,7 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                       setManageMenuOpen(false);
                       updateMutation.mutate({ is_hidden: !game.is_hidden });
                     }}
-                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-ink-primary hover:bg-[#1B2233]"
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-ink-primary hover:bg-elevated"
                   >
                     {game.is_hidden ? (
                       <>
@@ -1533,7 +1500,7 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                       <button
                         type="button"
                         onClick={() => void handleRelocateRecompFolder()}
-                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-ink-primary hover:bg-[#1B2233]"
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-ink-primary hover:bg-elevated"
                       >
                         <FolderSync className="h-3.5 w-3.5 text-accent" />
                         Alterar pasta de instalação
@@ -1541,7 +1508,7 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                       <button
                         type="button"
                         onClick={() => void handleLocateRecompExe()}
-                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-ink-primary hover:bg-[#1B2233]"
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-ink-primary hover:bg-elevated"
                       >
                         <Settings2 className="h-3.5 w-3.5 text-ink-secondary" />
                         Localizar executável
@@ -1549,7 +1516,7 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                       <button
                         type="button"
                         onClick={() => void handleVerifyRecomp()}
-                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-ink-primary hover:bg-[#1B2233]"
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-ink-primary hover:bg-elevated"
                       >
                         <RefreshCw className="h-3.5 w-3.5 text-[#2FD187]" />
                         Verificar instalação
@@ -1577,10 +1544,10 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                           setManageMenuOpen(false);
                           openEditManualGame(game);
                         }}
-                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-ink-primary hover:bg-[#1B2233]"
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-ink-primary hover:bg-elevated"
                       >
                         <Pencil className="h-3.5 w-3.5 text-accent" />
-                        Editar jogo manual
+                        {game.game_kind === 'software' ? 'Editar aplicativo' : 'Editar jogo manual'}
                       </button>
                       <button
                         type="button"
@@ -1591,7 +1558,7 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                         className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-[#F7A3AC] hover:bg-[#261217]"
                       >
                         <Trash2 className="h-3.5 w-3.5 text-[#F05D6C]" />
-                        Remover jogo manual
+                        Remover {game.game_kind === 'software' ? 'aplicativo' : 'jogo manual'}
                       </button>
                     </>
                   )}
@@ -1602,17 +1569,42 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
         </div>
       </div>
 
+      {!embedded && (
+        <nav
+          aria-label="Seções do jogo"
+          className="sticky top-[var(--game-actions-height)] z-20 flex gap-2 overflow-x-auto border-y border-subtle-border bg-canvas/95 px-6 py-3 backdrop-blur-xl"
+        >
+          {['Sobre', 'Galeria', 'Plataformas', 'Conquistas', 'Sessões', 'Organização'].map(
+            (label) => (
+              <button
+                key={label}
+                type="button"
+                className="shrink-0 rounded-lg px-3 py-2 text-sm font-semibold text-ink-secondary hover:bg-elevated hover:text-ink-primary focus-visible:ring-2 focus-visible:ring-accent motion-safe:transition-colors aria-[current=location]:bg-elevated aria-[current=location]:text-accent"
+                aria-current={detailSection === label ? 'location' : undefined}
+                onClick={(event) => {
+                  setDetailSection(label);
+                  const section = event.currentTarget
+                    .closest('nav')
+                    ?.nextElementSibling?.querySelector<HTMLElement>(`[data-detail="${label}"]`);
+                  section?.focus({ preventScroll: true });
+                  section?.scrollIntoView({
+                    block: 'start',
+                    behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+                      ? 'instant'
+                      : 'smooth',
+                  });
+                }}
+              >
+                {label}
+              </button>
+            ),
+          )}
+        </nav>
+      )}
       {/* Body Grid */}
       <div className="grid grid-cols-1 gap-6 p-6 xl:grid-cols-3">
-        <section className="space-y-6 xl:col-span-2">
-          {recompFeedback && (
-            <div
-              role="status"
-              className="rounded-xl border border-accent/35 bg-elevated px-4 py-3 text-xs text-ink-primary"
-            >
-              {recompFeedback}
-            </div>
-          )}
+        <section className="min-w-0 space-y-6 xl:col-span-2">
+          {recompFeedback && <Notice>{recompFeedback}</Notice>}
 
           {/* Steam Achievement Showcase Strip */}
           {achievementSummary && achievementSummary.total_count > 0 && (
@@ -1634,7 +1626,7 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                 <button
                   type="button"
                   onClick={() =>
-                    achievementsSectionRef.current?.scrollIntoView({ behavior: 'smooth' })
+                    achievementsSectionRef.current?.scrollIntoView({ behavior: navigationScroll() })
                   }
                   className="text-xs font-medium text-[#7AA2FF] hover:underline"
                 >
@@ -1647,7 +1639,7 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                   className={`h-full rounded-full transition-all ${
                     achievementSummary.unlocked_count === achievementSummary.total_count
                       ? 'bg-gradient-to-r from-[#F5B749] to-[#FFD67A]'
-                      : 'bg-gradient-to-r from-[#4C82FF] to-[#2FD187]'
+                      : 'bg-gradient-to-r from-accent to-status-installed'
                   }`}
                   style={{
                     width: `${Math.min(
@@ -1777,7 +1769,7 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                       onClick={() =>
                         launchDiscMutation.mutate({ discNumber: availableDiscs[0].disc_number })
                       }
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 rounded-lg action-accent px-3 py-1.5 text-xs font-semibold"
                     >
                       <Play className="h-3.5 w-3.5 fill-current" />
                       Iniciar Disco {availableDiscs[0].disc_number}
@@ -1866,7 +1858,11 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
             </div>
           )}
 
-          <div className="rounded-xl border border-subtle-border bg-surface p-5">
+          <div
+            data-detail="Sobre"
+            tabIndex={-1}
+            className="rounded-2xl border border-subtle-border bg-surface p-5"
+          >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-sm font-semibold text-ink-primary">Sobre o jogo</h2>
               {!editingReleaseDate && (
@@ -1891,14 +1887,8 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
               Buscar ou editar descrição
             </button>
             <DescriptionSourceLabel gameId={game.id} />
-            <GameMediaGallery gameId={game.id} onChooseReference={() => setDescriptionOpen(true)} />
-            <GameScreenshotsSection gameId={game.id} />
-            <GameDlcSection
-              gameId={game.id}
-              providerId={game.preferred_provider_id ?? game.provider_games[0]?.provider_id ?? null}
-            />
             {game.description && (
-              <p className="mt-2 text-xs leading-relaxed text-ink-primary/85">{game.description}</p>
+              <p className="mt-4 type-body text-ink-primary">{game.description}</p>
             )}
             <div className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-ink-secondary">
               {game.developer && (
@@ -2021,7 +2011,7 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                   <button
                     type="submit"
                     disabled={updateMutation.isPending}
-                    className="rounded-md bg-accent px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-50"
+                    className="rounded-md action-accent px-2.5 py-1 text-[11px] font-semibold"
                   >
                     Salvar
                   </button>
@@ -2097,7 +2087,22 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
             }
           })()}
 
-          <div className="rounded-xl border border-subtle-border bg-surface p-5">
+          <div data-detail="Galeria" tabIndex={-1} className="space-y-5">
+            {' '}
+            <GameMediaGallery gameId={game.id} onChooseReference={() => setDescriptionOpen(true)} />
+            <GameScreenshotsSection gameId={game.id} />
+            <GameDlcSection
+              key={game.id}
+              gameId={game.id}
+              providerId={game.preferred_provider_id}
+              providers={game.provider_games.map((pg) => pg.provider_id)}
+            />
+          </div>
+          <div
+            data-detail="Plataformas"
+            tabIndex={-1}
+            className="rounded-2xl border border-subtle-border bg-surface p-5"
+          >
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-sm font-semibold text-ink-primary">
                 Plataformas e instalações ({game.provider_games.length})
@@ -2110,7 +2115,12 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
             </div>
 
             <div className="mt-3 space-y-3">
-              {game.provider_games.map((pg) => {
+              {game.provider_games.map((pg, position) => {
+                const extras =
+                  game.provider_games.findIndex((item) => item.provider_id === pg.provider_id) ===
+                  position
+                    ? game.extras?.filter((extra) => extra.provider_id === pg.provider_id)
+                    : undefined;
                 const inst = game.installations.find((i) => i.provider_game_id === pg.id);
                 const isInstalled = inst?.install_state === 'installed';
                 const isPreferred = game.preferred_provider_id === pg.provider_id;
@@ -2198,10 +2208,10 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                           <button
                             type="button"
                             onClick={() => launchMutation.mutate(inst.id)}
-                            className="inline-flex items-center gap-1 rounded-md bg-accent px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#3B71EE]"
+                            className="inline-flex items-center gap-1 rounded-md action-accent px-2.5 py-1.5 text-xs font-semibold"
                           >
                             <Play className="h-3 w-3 fill-current" />
-                            Jogar
+                            {game.game_kind === 'software' ? 'Abrir' : 'Jogar'}
                           </button>
                         )}
                         {!isInstalled && supportsRemoteInstall && (
@@ -2255,13 +2265,54 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                         )}
                       </div>
                     </div>
+                    {extras?.length ? (
+                      <div className="mt-4 space-y-2 border-t border-subtle-border pt-3">
+                        <h4 className="text-xs font-semibold text-ink-secondary">
+                          Ferramentas e complementos
+                        </h4>
+                        {extras.map((extra) => (
+                          <div
+                            key={extra.id}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-surface px-3 py-2"
+                          >
+                            <span className="text-sm text-ink-primary">{extra.title}</span>
+                            {extra.installation_id ? (
+                              <button
+                                type="button"
+                                className="rounded-lg border border-subtle-border px-3 py-1.5 text-xs hover:border-accent"
+                                disabled={launchMutation.isPending}
+                                onClick={() => launchMutation.mutate(extra)}
+                              >
+                                Abrir
+                              </button>
+                            ) : supportsRemoteInstall && pg.provider_id !== 'xbox' ? (
+                              <button
+                                type="button"
+                                className="rounded-lg border border-subtle-border px-3 py-1.5 text-xs hover:border-accent"
+                                disabled={installMutation.isPending}
+                                onClick={() => installMutation.mutate(extra)}
+                              >
+                                Instalar
+                              </button>
+                            ) : (
+                              <span className="text-xs text-ink-secondary">Na plataforma</span>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}{' '}
                   </div>
                 );
               })}
             </div>
           </div>
 
-          <div ref={achievementsSectionRef} id="game-achievements-section">
+          <div
+            data-detail="Conquistas"
+            tabIndex={-1}
+            ref={achievementsSectionRef}
+            id="game-achievements-section"
+          >
             <GameAchievementsCard
               gameId={game.id}
               hasSteamLink={game.provider_games.some((pg) => pg.provider_id === 'steam')}
@@ -2269,7 +2320,11 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
           </div>
 
           {/* Diário de Sessões do Jogo */}
-          <div className="rounded-xl border border-subtle-border bg-surface p-5">
+          <div
+            data-detail="Sessões"
+            tabIndex={-1}
+            className="rounded-2xl border border-subtle-border bg-surface p-5"
+          >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <History className="h-4 w-4 text-accent" />
@@ -2349,7 +2404,7 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
         </section>
 
         {/* Right Sidebar: Backlog Status, Tags & Collections */}
-        <aside className="space-y-6">
+        <aside data-detail="Organização" tabIndex={-1} className="min-w-0 space-y-6">
           <div className="rounded-2xl border border-subtle-border bg-surface p-5 shadow-lg">
             <h2 className="text-sm font-bold text-ink-primary">Status na biblioteca</h2>
             <div className="mt-3 grid grid-cols-2 gap-2">
@@ -2524,7 +2579,7 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                 <button
                   type="submit"
                   disabled={!newTagName.trim() || createAndAssignTagMutation.isPending}
-                  className="inline-flex items-center gap-1 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#3B71EE] disabled:opacity-45"
+                  className="inline-flex items-center gap-1 rounded-lg action-accent px-3 py-1.5 text-xs font-semibold"
                 >
                   <Plus className="h-3.5 w-3.5" />
                   Criar
@@ -2618,10 +2673,12 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
           aria-modal="true"
         >
           <div className="w-full max-w-md rounded-xl border border-subtle-border bg-surface p-6 shadow-2xl">
-            <h2 className="text-base font-semibold text-ink-primary">Remover jogo manual?</h2>
+            <h2 className="text-base font-semibold text-ink-primary">
+              Remover {game.game_kind === 'software' ? 'aplicativo' : 'jogo manual'}?
+            </h2>
             <p className="mt-2 text-xs leading-relaxed text-ink-secondary">
               O registro de <strong className="text-ink-primary">{game.canonical_title}</strong>{' '}
-              será removido da biblioteca do NEXUS. Nenhum arquivo do jogo no disco será apagado.
+              será removido da biblioteca do NEXUS. Os arquivos no disco serão preservados.
             </p>
             <div className="mt-5 flex justify-end gap-2">
               <button

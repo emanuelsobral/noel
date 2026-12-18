@@ -354,7 +354,16 @@ export interface GameEditionView {
   edition_name: string;
 }
 
+export interface GameExtra {
+  id: string;
+  game_id: string;
+  provider_id: string;
+  title: string;
+  external_id: string;
+  installation_id: string | null;
+}
 export interface GameDetail {
+  extras?: GameExtra[];
   id: string;
   canonical_title: string;
   sort_title: string;
@@ -440,6 +449,7 @@ export interface UpdateGameUserData {
 }
 
 export interface ManualGameInput {
+  is_software: boolean;
   title: string;
   executable_path: string;
   working_dir: string | null;

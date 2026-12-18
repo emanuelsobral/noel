@@ -52,9 +52,10 @@ function readStoredThemePalette(): ThemePaletteId {
 }
 
 interface UiState {
-  sidebarCollapsed: boolean;
   viewMode: LibraryViewMode;
   cardSize: CardSize;
+  softwareOnly: boolean;
+  setSoftwareOnly: (value: boolean) => void;
   search: string;
   providerFilter: string | null;
   volumeFilter: string | null;
@@ -79,8 +80,8 @@ interface UiState {
   lastLaunchStatus: LaunchStatusEvent | null;
   activeSession: ActiveSessionEvent | null;
   artworkRevision: number;
+  artworkByGame: Record<string, number>;
 
-  toggleSidebar: () => void;
   setViewMode: (mode: LibraryViewMode) => void;
   setCardSize: (size: CardSize) => void;
   setSearch: (value: string) => void;
@@ -107,13 +108,14 @@ interface UiState {
   setAchievementSyncProgress: (event: AchievementSyncProgressEvent | null) => void;
   setLaunchStatus: (event: LaunchStatusEvent | null) => void;
   setActiveSession: (event: ActiveSessionEvent | null) => void;
-  bumpArtworkRevision: () => void;
+  bumpArtworkRevision: (id?: string) => void;
 }
 
 export const useUiStore = create<UiState>((set) => ({
-  sidebarCollapsed: false,
   viewMode: 'grid',
   cardSize: readStoredCardSize(),
+  softwareOnly: false,
+  setSoftwareOnly: (softwareOnly) => set({ softwareOnly }),
   search: '',
   providerFilter: null,
   volumeFilter: null,
@@ -138,8 +140,8 @@ export const useUiStore = create<UiState>((set) => ({
   lastLaunchStatus: null,
   activeSession: null,
   artworkRevision: 1,
+  artworkByGame: {},
 
-  toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
   setViewMode: (viewMode) => set({ viewMode }),
   setCardSize: (cardSize) => {
     try {
@@ -217,5 +219,18 @@ export const useUiStore = create<UiState>((set) => ({
   setAchievementSyncProgress: (achievementSyncProgress) => set({ achievementSyncProgress }),
   setLaunchStatus: (lastLaunchStatus) => set({ lastLaunchStatus }),
   setActiveSession: (activeSession) => set({ activeSession }),
-  bumpArtworkRevision: () => set((s) => ({ artworkRevision: s.artworkRevision + 1 })),
+  bumpArtworkRevision: (id) =>
+    set((s) => {
+      if (id)
+        return {
+          artworkByGame: {
+            ...s.artworkByGame,
+            [id]: (s.artworkByGame[id] ?? s.artworkRevision) + 1,
+          },
+        };
+      return {
+        artworkRevision: Math.max(s.artworkRevision, ...Object.values(s.artworkByGame)) + 1,
+        artworkByGame: {},
+      };
+    }),
 }));

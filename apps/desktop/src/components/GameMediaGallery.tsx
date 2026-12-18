@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronLeft, ChevronRight, Maximize2, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Loading, Notice } from '../components/Feedback';
 import { useConsoleGamepad } from '../hooks/useConsoleGamepad';
 import { nexusApi } from '../lib/ipc';
 import { ControllerButton } from './ControllerButton';
@@ -25,6 +26,9 @@ export function GameMediaGallery({
   const [slide, setSlide] = useState(0);
   const [lightbox, setLightbox] = useState(false);
   const [linkError, setLinkError] = useState('');
+  const preview = useRef<HTMLButtonElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const returning = useRef(false);
   const stripRef = useRef<HTMLDivElement>(null);
   const thumbRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const query = useQuery({
@@ -50,18 +54,45 @@ export function GameMediaGallery({
   );
 
   useEffect(() => {
-    if (!consoleMode || count <= 1) return;
+    if (count <= 1) return;
     const strip = stripRef.current;
     const thumb = thumbRefs.current[active];
     if (!strip || !thumb || typeof strip.scrollTo !== 'function') return;
     const targetLeft = thumb.offsetLeft - strip.clientWidth / 2 + thumb.clientWidth / 2;
-    strip.scrollTo({ left: Math.max(0, targetLeft), behavior: 'smooth' });
-  }, [active, consoleMode, count]);
+    strip.scrollTo({
+      left: Math.max(0, targetLeft),
+      behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+        ? 'instant'
+        : 'smooth',
+    });
+  }, [active, count]);
 
   useEffect(() => {
-    if (!lightbox) return;
+    if (!lightbox) {
+      if (returning.current) {
+        returning.current = false;
+        (thumbRefs.current[active] ?? preview.current)?.focus({ preventScroll: true });
+      }
+      return;
+    }
+    if (!returning.current) closeButton.current?.focus({ preventScroll: true });
+    returning.current = true;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
+      // The gamepad hook also maps keyboard events. Give the dialog one keyboard owner.
+      if (['Tab', 'Escape', 'ArrowLeft', 'ArrowRight', 'Enter', ' '].includes(event.key))
+        event.stopImmediatePropagation();
+      if (event.key === 'Tab') {
+        const buttons = Array.from(
+          closeButton.current
+            ?.closest('[role=dialog]')
+            ?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [],
+        );
+        if (buttons.length) {
+          event.preventDefault();
+          const i = buttons.findIndex((b) => b.matches(':focus'));
+          buttons[(i + (event.shiftKey ? -1 : 1) + buttons.length) % buttons.length]?.focus();
+        }
+      } else if (event.key === 'Escape') {
         event.preventDefault();
         setLightboxOpen(false);
       } else if (event.key === 'ArrowLeft') {
@@ -72,9 +103,9 @@ export function GameMediaGallery({
         if (count > 1) setSlide((s) => (s + 1) % count);
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [lightbox, count, setLightboxOpen]);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [lightbox, active, count, setLightboxOpen]);
 
   useConsoleGamepad(
     {
@@ -95,14 +126,12 @@ export function GameMediaGallery({
   return (
     <section
       className={
-        consoleMode
-          ? 'detail-gallery'
-          : 'mt-8 rounded-xl border border-subtle-border bg-surface p-5'
+        consoleMode ? 'detail-gallery' : 'rounded-2xl border border-subtle-border bg-surface p-5'
       }
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h3 className="text-xl font-bold tracking-tight">
-          {consoleMode ? 'Galeria' : 'Imagens e avaliações'}
+          {consoleMode ? 'Galeria' : 'Galeria e avaliações'}
         </h3>
         {consoleMode && media && (
           <div className="flex flex-wrap items-center gap-2.5">
@@ -140,10 +169,13 @@ export function GameMediaGallery({
             <button
               type="button"
               data-console-action
+              ref={preview}
               data-gallery-shelf={consoleMode ? '' : undefined}
               aria-label={consoleMode ? 'Galeria de imagens' : `Ampliar imagem ${active + 1}`}
               className={`group relative flex aspect-video w-full items-center justify-center overflow-hidden p-2 focus:outline-none ${
-                consoleMode ? 'max-h-[74vh]' : 'max-h-[58vh]'
+                consoleMode
+                  ? 'max-h-[74vh]'
+                  : 'focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent'
               }`}
               onClick={() => setLightboxOpen(true)}
             >
@@ -151,7 +183,7 @@ export function GameMediaGallery({
                 key={active}
                 src={imageUrl(active)}
                 alt={`Imagem ${active + 1} de ${media?.reference.title}`}
-                className="relative z-10 h-full w-full rounded-lg object-contain drop-shadow-2xl transition-transform duration-300 group-hover:scale-[1.01]"
+                className="relative z-10 h-full w-full rounded-lg object-contain drop-shadow-2xl "
               />
               <span
                 aria-live="polite"
@@ -239,6 +271,7 @@ export function GameMediaGallery({
             </div>
             <button
               type="button"
+              ref={closeButton}
               onClick={() => setLightboxOpen(false)}
               className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-4 py-2 text-xs font-semibold text-white transition hover:bg-white/20"
             >
@@ -301,11 +334,11 @@ export function GameMediaGallery({
         />
       )}
       {(query.error || linkError) && (
-        <p role="alert" className="mb-3 text-status-danger">
+        <Notice tone="error" className="my-3">
           {String(query.error || linkError)}
-        </p>
+        </Notice>
       )}
-      {query.isPending && <p role="status">Buscando imagens e avaliações…</p>}
+      {query.isPending && <Loading>Buscando imagens e avaliações…</Loading>}
       {!media && (
         <p className="mt-2 text-sm text-ink-secondary">
           A busca automática usa o título original e as APIs configuradas. Se não houver uma
@@ -433,8 +466,8 @@ export function GalleryOptions({
           Escolher jogo original · IGDB / RAWG
         </button>
       </div>
-      {refresh.isError && <p role="alert">{String(refresh.error)}</p>}
-      {refresh.isSuccess && <p role="status">Consulta da galeria concluída.</p>}
+      {refresh.isError && <Notice tone="error">{String(refresh.error)}</Notice>}
+      {refresh.isSuccess && <Notice tone="success">Consulta da galeria concluída.</Notice>}
     </>
   );
 }
