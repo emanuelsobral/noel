@@ -2654,8 +2654,7 @@ impl NexusDatabase {
                 }
             })
             .collect();
-        let franchise_shelves =
-            crate::franchises::build_franchise_shelves(franchise_candidates, 24);
+        let franchise_shelves = crate::franchises::build_franchise_shelves(franchise_candidates);
 
         let provider_rows = sqlx::query(
             r#"
@@ -8269,8 +8268,13 @@ mod tests {
             .extras
             .iter()
             .find(|e| e.external_id == "623990")
-            .unwrap();
-        let inst = Uuid::parse_str(server.installation_id.as_deref().unwrap())?;
+            .ok_or("test server not found")?;
+        let inst = Uuid::parse_str(
+            server
+                .installation_id
+                .as_deref()
+                .ok_or("missing test server installation")?,
+        )?;
         assert!(!siege.installations.iter().any(|i| i.id == inst));
         let explicit = db.detail_for_installation(ids[2], Some(inst)).await?;
         assert!(explicit.installations.iter().any(|i| i.id == inst));

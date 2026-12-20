@@ -833,7 +833,8 @@ impl HydraProvider {
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .map(str::to_string);
-            let retro_achievements_id = shop_meta.and_then(|m| m.retro_achievements_game_id.clone());
+            let retro_achievements_id =
+                shop_meta.and_then(|m| m.retro_achievements_game_id.clone());
 
             let size_bytes = rec
                 .installed_size_in_bytes

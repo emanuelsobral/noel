@@ -1,5 +1,20 @@
 # CHANGELOG.md — Histórico de Alterações
 
+## NOEL v0.1.6 — 20/12/2026
+
+- Removido o limite de 24 franquias na Home do PC e Console, preservando o ranking e os filtros de extras.
+- Corrigidos os erros de lint e a formatação Rust; refinamentos da Home e navegação posteriores à v0.1.5 incluídos.
+- Validação com 124 testes Rust e 89 testes frontend aprovados e 162 franquias na Home nativa em cópia da biblioteca.
+- A Central de Franquias F1–F3 permanece no planejamento futuro. Auditoria de dependências e parte da validação nativa do Console permanecem pendentes.
+
+## Manutenção técnica — 20/12/2026
+
+Formatação Rust global normalizada e erros de lint nos testes e scripts de inicialização/compilação corrigidos. Adicionado modo de diagnóstico local exclusivo de builds debug, sem tarefas automáticas, para testar a Home com cópias do banco sem autenticação ou sincronização.
+
+## Franquias na Home — 20/12/2026
+
+Removido o limite fixo de 24 franquias no dashboard compartilhado pelos modos PC e Console. Todas as franquias reconhecidas permanecem acessíveis na ordem de relevância, inclusive as recém-adquiridas. As regras de agrupamento e exclusão de extras não mudaram.
+
 ## Revisão da Home e navegação · 18/12/2026
 
 O indicador acompanha a aba ativa. A volta à página anterior tem animação própria. A Home ganhou um banner maior com ações arredondadas na base. As fileiras reservam espaço para a iluminação e para duas linhas de título.

@@ -268,7 +268,10 @@ impl LaunchEngine {
         game_id: Uuid,
         installation_id: Option<Uuid>,
     ) -> Result<LaunchStatusEvent, CoreError> {
-        let detail = self.db.detail_for_installation(game_id, installation_id).await?;
+        let detail = self
+            .db
+            .detail_for_installation(game_id, installation_id)
+            .await?;
 
         let installation = if let Some(req_id) = installation_id {
             detail

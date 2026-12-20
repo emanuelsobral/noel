@@ -1,5 +1,22 @@
 # PERFORMANCE.md — Metas de Desempenho, Medições e Modos de Execução
 
+## Validação da Home sem limite de franquias — 20/12/2026
+
+Base temporária consistente, `PRAGMA quick_check = ok`, 1.888 registros de jogos (1.845 jogos visíveis no dashboard). O executável debug com frontend embutido e tarefas automáticas suspensas mostrou 162 franquias na janela nativa WebView2; a rolagem horizontal do PC avançou normalmente, com capas reais. Nenhuma instalação ou sincronização foi executada.
+
+| Medida | Resultado |
+|---|---:|
+| Inicialização do núcleo até o dashboard (primeira leitura) | 595 ms |
+| Mediana das cinco repetições seguintes | 605 ms |
+| Processo Rust, working set após abertura (rodada 1) | 74–75 MiB |
+| Processo Rust, memória privada após abertura (rodada 1) | 20–21 MiB |
+| Pico amostrado de working set na abertura (rodada 1) | 390 MiB |
+| Processo Rust, working set usual durante interação (rodada 2) | 63–68 MiB |
+| Pico amostrado de working set durante interação (rodada 2) | 188 MiB |
+| CPU acumulada do processo Rust entre primeira e última amostra da rodada 2 | 4,93 s em aproximadamente 116 s |
+
+As medições do processo principal não incluem processos filhos do WebView2 (consulta CIM indisponível). Não constituem medição de FPS, de latência de interação ou do consumo com sincronização ativa. A navegação nativa do Console e a TV/controle físico ainda precisam de validação. Repetição do benchmark: `NEXUS_BENCH_DB` apontando para uma cópia estável e `cargo test -p nexus-core --test integration_phase1 benchmark_local_startup -- --ignored --nocapture`.
+
 ## Lote 4 · 14/12/2026
 
 A pesquisa espera 100 ms de pausa na digitação e descarta resultados de pesquisa inativos após 30 s. A fila de atualização da interface agrupou 100 notificações simuladas em uma execução após 800 ms em teste com relógio virtual. As atualizações de arte com ID preservam as capas dos outros jogos. O teste do controle verificou início e interrupção de leitura sem hardware real.

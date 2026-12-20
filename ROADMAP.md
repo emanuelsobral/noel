@@ -1,5 +1,21 @@
 # ROADMAP.md — Plano Progressivo de Implementação
 
+## Futuro — Central de Franquias (F1–F3)
+
+Planejamento registrado em 20/12/2026. Não iniciado; implementar somente em uma futura atualização autorizada.
+
+- [ ] **F1 — Acesso pela Home:** manter um bloco compacto de franquias em destaque e incluir o botão **Mostrar todas**, sem limitar o catálogo reconhecido pelo backend. Definir a quantidade de destaques quando o layout for revisado.
+- [ ] **F2 — Página exclusiva de franquias:** apresentar todas as franquias em uma grade com busca, ordenação e navegação fluida para bibliotecas extensas, tanto no PC quanto no Console. Abrir cada franquia em sua linha do tempo existente; preservar fundos personalizados e categorias.
+- [ ] **F3 — Gerenciamento de franquias:** permitir ocultar ou remover da franquia jogos associados incorretamente, adicionar jogos da biblioteca a franquias existentes e criar franquias personalizadas que ainda não estejam mapeadas. As escolhas manuais devem persistir após novas sincronizações, sem excluir jogos, instalações, horas, conquistas ou vínculos da biblioteca. Permitir desfazer exclusões e restaurar a classificação automática.
+
+## Correção de franquias — 20/12/2026
+
+- [x] Remover o limite de 24 franquias, preservando classificação e ordenação.
+- [x] Corrigir formatação e Clippy estrito do workspace; validar testes Rust e frontend.
+- [x] Validar Home PC com 162 franquias e rolagem nativa, e medir leitura do dashboard e memória do processo Rust.
+- [ ] Instalar e executar cargo-audit quando o registro estiver acessível.
+- [ ] D5 - Validar a rolagem nativa no Console e medir FPS, latência e consumo agregado do WebView2 com biblioteca extensa.
+
 ## Revisão da Home e navegação · 18/12/2026
 
 - [x] Ajustar transições de volta, modais, indicador das abas, banner, botões e alinhamento das capas.

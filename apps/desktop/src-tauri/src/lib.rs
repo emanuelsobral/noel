@@ -1958,14 +1958,19 @@ pub fn run() {
                 .map_err(|e| Box::new(e) as Box<dyn std::error::Error>)?;
             let core = Arc::new(core);
 
-            let bg_core = Arc::clone(&core);
-            let media_app = app.handle().clone();
-            tauri::async_runtime::spawn(async move {
-                bg_core.run_background(
-                    |id| { let _ = media_app.emit("nexus://logo-updated", id.to_string()); },
-                    |id| { let _ = media_app.emit("nexus://game-media-updated", id.to_string()); },
-                ).await;
-            });
+            // Native QA uses a disposable local database and must not start account sync or discovery.
+            // Release builds always keep their normal startup behavior.
+            let local_qa = cfg!(debug_assertions) && std::env::var_os("NEXUS_QA_LOCAL_ONLY").is_some();
+            if !local_qa {
+                let bg_core = Arc::clone(&core);
+                let media_app = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    bg_core.run_background(
+                        |id| { let _ = media_app.emit("nexus://logo-updated", id.to_string()); },
+                        |id| { let _ = media_app.emit("nexus://game-media-updated", id.to_string()); },
+                    ).await;
+                });
+            }
 
             let close_pref = tauri::async_runtime::block_on(
                 core.get_preference("minimize_to_tray_on_close"),

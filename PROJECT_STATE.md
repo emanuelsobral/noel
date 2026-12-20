@@ -1,5 +1,23 @@
 # PROJECT_STATE.md — Estado Vivo do Projeto
 
+## Empacotamento v0.1.6 — 20/12/2026
+
+Versões do workspace, frontend, desktop e instalador alinhadas em 0.1.6. Builds Windows x64 em release concluídos offline com frontend embutido. Verificados os metadados de versão dos dois executáveis e a igualdade byte a byte entre o payload descomprimido do instalador e o launcher. SHA-256 de ambos registrado junto aos artefatos locais. Nenhuma instalação realizada; a distribuição do instalador não foi validada de ponta a ponta. F1–F3 seguem exclusivamente em planejamento.
+
+## Planejamento futuro de franquias — 20/12/2026
+
+Registrado no ROADMAP.md o futuro lote F1–F3: bloco compacto na Home com botão Mostrar todas, página exclusiva de franquias e gerenciamento manual de associações e franquias personalizadas. Sem alteração funcional nesta sessão; o catálogo continua sem limite no backend. Aguardando autorização para implementação futura.
+
+## Validação de franquias e qualidade — 20/12/2026
+
+Corrigidos os `unwrap()` do teste de complementos, os `expect()` dos scripts de build e a propagação de erro na entrada do instalador; aplicada formatação Rust global. `cargo fmt --all -- --check`, Clippy estrito de todo o workspace, 124 testes Rust (13 ignorados), TypeScript, Biome (117 arquivos), 89 testes Vitest e build Vite passaram. O pnpm não conseguiu resolver sua versão pelo registro; usaram-se os executáveis locais. O cargo-audit não pôde ser instalado: o cache não contém o pacote e o DNS do crates.io está indisponível.
+
+Compilação nativa de diagnóstico aprovada com WebView2 e IPC reais. Modo debug `NEXUS_QA_LOCAL_ONLY` impede tarefas automáticas no ambiente de teste (não afeta releases). A Home mostrou 162 franquias e 1.845 jogos visíveis em uma cópia íntegra de 1.888 registros, incluindo Yakuza e Silent Hill; a seta de rolagem avançou o carrossel. O benchmark do núcleo e a amostragem de memória do processo Rust estão em PERFORMANCE.md. A navegação nativa do Console, controle/TV, FPS e consumo agregado do WebView2 não foram concluídos; os testes automatizados do Console passaram. Não foi instalada nem publicada uma nova versão.
+
+## Correção de franquias na Home — 20/12/2026
+
+O dashboard passa a retornar todas as franquias reconhecidas, sem o antigo limite de 24. PC e Console compartilham esse resultado; ranking, agrupamento, identificadores e exclusão de extras foram preservados. Teste de regressão com 31 franquias confirma a presença de Yakuza na última posição. `cargo test -p nexus-database` aprovou 26 testes (1 ignorado); rustfmt dos dois arquivos alterados e Clippy da biblioteca passaram. Clippy com todos os alvos continua bloqueado por dois `unwrap()` preexistentes de um teste em `repository.rs`; rustfmt global apresenta diferenças anteriores e cargo-audit não está instalado. Validação nativa, desempenho do carrossel completo e novo empacotamento pendentes. Banco original e instalação não foram alterados.
+
 ## Revisão da Home e navegação · 18/12/2026
 
 Revisão de P2, P3, P4 e P6 no frontend. Build, TypeScript, Biome nos arquivos alterados e 89 testes aprovados. Conferidos em Chromium com dados simulados os layouts de 1366 × 768 e 1920 × 1080, retorno, posição intermediária do indicador e modais. Alterações posteriores ao pacote v0.1.5.

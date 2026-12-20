@@ -64,7 +64,11 @@ fn escape_ps_single_quoted(s: &str) -> String {
     s.replace('\'', "''")
 }
 
-fn create_windows_shortcut(lnk_path: &Path, target_exe: &Path, description: &str) -> Result<(), String> {
+fn create_windows_shortcut(
+    lnk_path: &Path,
+    target_exe: &Path,
+    description: &str,
+) -> Result<(), String> {
     if let Some(parent) = lnk_path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
@@ -81,7 +85,14 @@ fn create_windows_shortcut(lnk_path: &Path, target_exe: &Path, description: &str
         escape_ps_single_quoted(description),
     );
     let status = Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &script])
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            &script,
+        ])
         .creation_flags(CREATE_NO_WINDOW)
         .status()
         .map_err(|e| format!("Falha ao executar PowerShell para criar atalho: {e}"))?;
@@ -175,8 +186,9 @@ async fn start_install(
             .unwrap_or(20_000_000)
             .max(1);
         let mut decoder = ZlibDecoder::new(PAYLOAD_ZLIB);
-        let mut out_file = File::create(&target_exe)
-            .map_err(|e| format!("Falha ao gravar Noel.exe (feche o app se estiver aberto): {e}"))?;
+        let mut out_file = File::create(&target_exe).map_err(|e| {
+            format!("Falha ao gravar Noel.exe (feche o app se estiver aberto): {e}")
+        })?;
 
         let mut buf = vec![0u8; 256 * 1024];
         let mut written: u64 = 0;
@@ -299,7 +311,7 @@ fn launch_installed_app(app: AppHandle, install_dir: String) -> Result<(), Strin
     Ok(())
 }
 
-fn main() {
+fn main() -> Result<(), tauri::Error> {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
@@ -309,5 +321,4 @@ fn main() {
             launch_installed_app,
         ])
         .run(tauri::generate_context!())
-        .expect("Erro ao iniciar o instalador do N.o.e.L");
 }

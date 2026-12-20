@@ -58,11 +58,8 @@ pub fn is_non_game_extra_or_dlc(title: &str) -> bool {
 
 type FranchiseBucket = (String, Vec<(Option<String>, FranchiseCandidate)>);
 
-/// Builds clean, ranked `FranchiseShelf` rows (with nested `sub_series` when >= 2 sub-series exist).
-pub fn build_franchise_shelves(
-    candidates: Vec<FranchiseCandidate>,
-    max_shelves: usize,
-) -> Vec<FranchiseShelf> {
+/// Builds all clean, ranked `FranchiseShelf` rows, without dropping lower-ranked franchises.
+pub fn build_franchise_shelves(candidates: Vec<FranchiseCandidate>) -> Vec<FranchiseShelf> {
     // Map normalized franchise slug -> (display_name, list of (sub_series, candidate))
     let mut grouped: HashMap<String, FranchiseBucket> = HashMap::new();
 
@@ -220,7 +217,6 @@ pub fn build_franchise_shelves(
             .then_with(|| a.name.cmp(&b.name))
     });
 
-    shelves.truncate(max_shelves);
     shelves
 }
 
@@ -1292,15 +1288,12 @@ mod tests {
 
     #[test]
     fn groups_batman_with_arkham_and_telltale_subseries() {
-        let shelves = build_franchise_shelves(
-            vec![
-                cand("Batman: Arkham Knight", 56, Some("2015-06-23")),
-                cand("Batman: Arkham Asylum GOTY Edition", 18, Some("2009-08-25")),
-                cand("Batman: Arkham City GOTY", 67, Some("2011-10-18")),
-                cand("Batman: The Telltale Series", 4, Some("2016-08-02")),
-            ],
-            20,
-        );
+        let shelves = build_franchise_shelves(vec![
+            cand("Batman: Arkham Knight", 56, Some("2015-06-23")),
+            cand("Batman: Arkham Asylum GOTY Edition", 18, Some("2009-08-25")),
+            cand("Batman: Arkham City GOTY", 67, Some("2011-10-18")),
+            cand("Batman: The Telltale Series", 4, Some("2016-08-02")),
+        ]);
         assert_eq!(shelves.len(), 1);
         let batman = &shelves[0];
         assert_eq!(batman.name, "Batman");
@@ -1317,23 +1310,20 @@ mod tests {
 
     #[test]
     fn groups_changing_prefix_sequels_and_roman_xvi() {
-        let shelves = build_franchise_shelves(
-            vec![
-                cand("Tomb Raider (2013)", 23, Some("2013-03-05")),
-                cand("Rise of the Tomb Raider", 15, Some("2015-11-10")),
-                cand("Shadow of the Tomb Raider", 12, Some("2018-09-14")),
-                cand("Tomb Raider II", 2, Some("1997-11-18")),
-                cand("The Forest", 20, Some("2018-04-30")),
-                cand("Sons Of The Forest", 10, Some("2024-02-22")),
-                cand(
-                    "FINAL FANTASY VII REMAKE INTERGRADE",
-                    40,
-                    Some("2020-04-10"),
-                ),
-                cand("FINAL FANTASY XVI", 20, Some("2023-06-22")),
-            ],
-            20,
-        );
+        let shelves = build_franchise_shelves(vec![
+            cand("Tomb Raider (2013)", 23, Some("2013-03-05")),
+            cand("Rise of the Tomb Raider", 15, Some("2015-11-10")),
+            cand("Shadow of the Tomb Raider", 12, Some("2018-09-14")),
+            cand("Tomb Raider II", 2, Some("1997-11-18")),
+            cand("The Forest", 20, Some("2018-04-30")),
+            cand("Sons Of The Forest", 10, Some("2024-02-22")),
+            cand(
+                "FINAL FANTASY VII REMAKE INTERGRADE",
+                40,
+                Some("2020-04-10"),
+            ),
+            cand("FINAL FANTASY XVI", 20, Some("2023-06-22")),
+        ]);
         let names: Vec<&str> = shelves.iter().map(|s| s.name.as_str()).collect();
         assert!(names.contains(&"Tomb Raider"));
         assert!(names.contains(&"The Forest"));
@@ -1352,40 +1342,34 @@ mod tests {
 
     #[test]
     fn filters_out_digital_goodies_staging_branches_and_single_game_editions() {
-        let shelves = build_franchise_shelves(
-            vec![
-                cand("Cyberpunk 2077", 200, Some("2020-12-10")),
-                cand("Cyberpunk 2077 Digital Goodies", 0, None),
-                cand("Rust", 25, Some("2018-02-08")),
-                cand("Rust - Staging Branch", 0, None),
-                cand("Metro Exodus", 14, Some("2019-02-15")),
-                cand("Metro Exodus Enhanced Edition", 1, Some("2021-05-06")),
-            ],
-            20,
-        );
+        let shelves = build_franchise_shelves(vec![
+            cand("Cyberpunk 2077", 200, Some("2020-12-10")),
+            cand("Cyberpunk 2077 Digital Goodies", 0, None),
+            cand("Rust", 25, Some("2018-02-08")),
+            cand("Rust - Staging Branch", 0, None),
+            cand("Metro Exodus", 14, Some("2019-02-15")),
+            cand("Metro Exodus Enhanced Edition", 1, Some("2021-05-06")),
+        ]);
         assert!(shelves.is_empty());
     }
 
     #[test]
     fn splits_gta_into_main_series_and_definitive_edition() {
-        let shelves = build_franchise_shelves(
-            vec![
-                cand("Grand Theft Auto III", 5, Some("2001-10-22")),
-                cand(
-                    "Grand Theft Auto III - The Definitive Edition",
-                    2,
-                    Some("2021-11-11"),
-                ),
-                cand("Grand Theft Auto: San Andreas", 40, Some("2004-10-26")),
-                cand(
-                    "Grand Theft Auto: San Andreas - The Definitive Edition",
-                    3,
-                    Some("2021-11-11"),
-                ),
-                cand("Grand Theft Auto V Legacy", 120, Some("2015-04-14")),
-            ],
-            10,
-        );
+        let shelves = build_franchise_shelves(vec![
+            cand("Grand Theft Auto III", 5, Some("2001-10-22")),
+            cand(
+                "Grand Theft Auto III - The Definitive Edition",
+                2,
+                Some("2021-11-11"),
+            ),
+            cand("Grand Theft Auto: San Andreas", 40, Some("2004-10-26")),
+            cand(
+                "Grand Theft Auto: San Andreas - The Definitive Edition",
+                3,
+                Some("2021-11-11"),
+            ),
+            cand("Grand Theft Auto V Legacy", 120, Some("2015-04-14")),
+        ]);
         assert_eq!(shelves.len(), 1);
         assert_eq!(shelves[0].name, "Grand Theft Auto");
         assert_eq!(shelves[0].games_count, 5);
@@ -1426,20 +1410,17 @@ mod tests {
         let bioshock_rem = cand("BioShock Remastered", 5, None);
         let bioshock_inf = cand("BioShock Infinite", 20, None);
 
-        let shelves = build_franchise_shelves(
-            vec![
-                re2_remake,
-                re2_classic,
-                re_cvx_emu,
-                re5,
-                zelda_tp,
-                zelda_ww,
-                bioshock_orig,
-                bioshock_rem,
-                bioshock_inf,
-            ],
-            20,
-        );
+        let shelves = build_franchise_shelves(vec![
+            re2_remake,
+            re2_classic,
+            re_cvx_emu,
+            re5,
+            zelda_tp,
+            zelda_ww,
+            bioshock_orig,
+            bioshock_rem,
+            bioshock_inf,
+        ]);
 
         let re = shelves.iter().find(|s| s.name == "Resident Evil");
         assert!(re.is_some());
@@ -1481,6 +1462,64 @@ mod tests {
             assert!(sub_names.contains(&"Remakes / Remasters"));
             assert!(sub_names.contains(&"Série Principal"));
         }
+    }
+
+    #[tokio::test]
+    async fn dashboard_keeps_franchises_beyond_the_previous_limit()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let db = crate::NexusDatabase::connect_in_memory().await?;
+        let now = chrono::Utc::now().to_rfc3339();
+        sqlx::query(
+            "INSERT OR IGNORE INTO providers (id, display_name, category, adapter_version, updated_at)
+             VALUES ('steam', 'Steam', 'storefront', '1.0.0', ?1)",
+        )
+        .bind(&now)
+        .execute(db.pool())
+        .await?;
+
+        let mut games = Vec::new();
+        for series in 0..30 {
+            for sequel in 1..=2 {
+                games.push((format!("FixtureSaga{series:02} {sequel}"), 360_000));
+            }
+        }
+        games.push(("Yakuza Kiwami".to_string(), 0));
+        games.push(("Yakuza Kiwami 2".to_string(), 0));
+
+        for (index, (title, playtime)) in games.iter().enumerate() {
+            let game_id = Uuid::new_v4().to_string();
+            sqlx::query(
+                "INSERT INTO games (id, canonical_title, sort_title, game_kind, backlog_status, total_playtime_seconds, data_source, created_at, updated_at)
+                 VALUES (?1, ?2, ?2, 'native', 'never_played', ?3, 'real', ?4, ?4)",
+            )
+            .bind(&game_id)
+            .bind(title)
+            .bind(playtime)
+            .bind(&now)
+            .execute(db.pool())
+            .await?;
+            sqlx::query(
+                "INSERT INTO provider_games (id, game_id, provider_id, external_id, raw_title, entitlement_type, grouping_origin, last_seen_at, created_at, updated_at)
+                 VALUES (?1, ?2, 'steam', ?3, ?4, 'owned', 'automatic', ?5, ?5, ?5)",
+            )
+            .bind(Uuid::new_v4().to_string())
+            .bind(&game_id)
+            .bind((9_000_000 + index).to_string())
+            .bind(title)
+            .bind(&now)
+            .execute(db.pool())
+            .await?;
+        }
+
+        let summary = db.get_dashboard_summary().await?;
+        assert_eq!(summary.franchise_shelves.len(), 31);
+        let last = summary
+            .franchise_shelves
+            .last()
+            .ok_or("missing franchise")?;
+        assert_eq!(last.name, "Yakuza / Like a Dragon");
+        assert_eq!(last.games_count, 2);
+        Ok(())
     }
 
     #[tokio::test]
