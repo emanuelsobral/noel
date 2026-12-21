@@ -1,5 +1,6 @@
 pub mod error;
 mod extras;
+mod franchise_catalog;
 pub mod franchises;
 pub mod repository;
 

@@ -1,0 +1,177 @@
+.franchise-page {
+  padding: 28px clamp(16px, 3vw, 48px);
+  color: var(--color-ink-primary);
+  overflow-y: auto;
+  min-height: 0;
+  flex: 1;
+}
+.franchise-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-bottom: 22px;
+}
+.franchise-header h1 {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 28px;
+  font-weight: 700;
+  margin-top: 16px;
+}
+.franchise-header h1 span {
+  font-size: 14px;
+  color: var(--color-ink-secondary);
+}
+.franchise-actions,
+.franchise-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.franchise-actions button,
+.franchise-tabs button,
+.franchise-toolbar > button,
+.franchise-back,
+.franchise-more,
+.franchise-manager button:not(.action-accent) {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 12px;
+  border: 1px solid var(--color-subtle-border);
+  border-radius: 9px;
+  background: var(--color-surface);
+}
+.franchise-tabs button:is([aria-current], [aria-pressed="true"]) {
+  color: var(--color-accent);
+  border-color: var(--color-accent);
+}
+.franchise-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 15px;
+  border: 1px solid var(--color-subtle-border);
+  background: var(--color-surface);
+  border-radius: 14px;
+}
+.franchise-toolbar .franchise-tabs {
+  width: 100%;
+}
+.franchise-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 260px;
+}
+.franchise-search,
+.franchise-toolbar select,
+.franchise-manager input {
+  border: 1px solid var(--color-subtle-border);
+  background: var(--color-canvas);
+  color: var(--color-ink-primary);
+  border-radius: 9px;
+  padding: 8px 11px;
+}
+.franchise-search input {
+  background: transparent;
+  width: 100%;
+  outline: none;
+  color: inherit;
+}
+.franchise-grid {
+  display: grid;
+  gap: 20px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 255px), 1fr));
+}
+.franchise-grid .console-franchise-card {
+  width: 100%;
+}
+.franchise-card-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  color: var(--color-ink-secondary);
+  font-size: 12px;
+  margin: 9px 0 5px;
+}
+.franchise-grid progress {
+  width: 100%;
+  height: 5px;
+  accent-color: var(--color-accent);
+  display: block;
+}
+.franchise-count {
+  color: var(--color-ink-secondary);
+  margin: 16px 0;
+  font-size: 13px;
+}
+.franchise-more {
+  display: block;
+  margin: 24px auto;
+}
+.franchise-back {
+  margin-bottom: 18px;
+}
+.franchise-manager {
+  margin: auto;
+  width: min(1000px, 94vw);
+  max-height: 88vh;
+  background: var(--color-canvas);
+  color: var(--color-ink-primary);
+  border: 1px solid var(--color-subtle-border);
+  border-radius: 16px;
+  padding: 20px;
+  overflow: auto;
+}
+.franchise-manager::backdrop {
+  background: #030914c9;
+}
+.franchise-manager-columns {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) minmax(0, 2fr);
+  gap: 18px;
+  margin-top: 16px;
+}
+.franchise-manager-list {
+  max-height: 54vh;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.franchise-manager-list button:not(.action-accent) {
+  text-align: left;
+  justify-content: space-between;
+}
+.franchise-manager-list button[aria-pressed="true"] {
+  border-color: var(--color-accent);
+}
+.franchise-manager-game {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--color-subtle-border);
+  font-size: 13px;
+}
+.franchise-manager-results {
+  max-height: 220px;
+  overflow: auto;
+}
+.franchise-manager button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+@media (max-width: 690px) {
+  .franchise-manager-columns {
+    grid-template-columns: 1fr;
+  }
+  .franchise-manager-list {
+    max-height: 160px;
+  }
+}

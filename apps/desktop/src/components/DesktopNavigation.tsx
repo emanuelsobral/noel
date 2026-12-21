@@ -89,7 +89,7 @@ export function DesktopNavigation() {
   return (
     <nav ref={navRef} aria-label="Navegação principal" className="desktop-nav">
       {primary.map(([to, label]) => (
-        <NavLink className="desktop-tab" key={to} to={to} end>
+        <NavLink className="desktop-tab" key={to} to={to} end={to !== '/library'}>
           {label}
         </NavLink>
       ))}

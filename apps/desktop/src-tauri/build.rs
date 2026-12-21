@@ -1,6 +1,14 @@
 use std::{env, fs, path::PathBuf, process::Command};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if env::var("PROFILE").as_deref() == Ok("release")
+        && env::var_os("CARGO_FEATURE_CUSTOM_PROTOCOL").is_none()
+    {
+        return Err(
+            "Release requires --features custom-protocol to embed the production frontend.".into(),
+        );
+    }
+
     println!("cargo:rerun-if-changed=icons/icon.ico");
     println!("cargo:rerun-if-changed=icons/128x128.png");
     println!("cargo:rerun-if-changed=icons/32x32.png");

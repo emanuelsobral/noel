@@ -2242,3 +2242,36 @@ button.action-accent,
     animation: panel-arrive 410ms cubic-bezier(0.18, 0.75, 0.24, 1);
   }
 }
+
+/* Console: link from Home to the complete Library franchise catalogue. */
+.console-franchise-all {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 20px;
+  text-align: center;
+  background: linear-gradient(
+    130deg,
+    color-mix(in srgb, var(--color-accent) 23%, #12151d),
+    #11141b
+  );
+  border: 1px solid color-mix(in srgb, var(--color-accent) 50%, transparent);
+}
+.console-franchise-all > .lucide {
+  color: var(--color-accent);
+}
+.console-mode .console-franchise-all > strong {
+  font-size: clamp(16px, 1.4vw, 22px);
+}
+.console-franchise-grid-row {
+  position: absolute;
+  inset: 0 0 auto;
+  display: grid;
+  gap: 20px;
+  padding: 10px 12px;
+}
+.console-franchise-grid-row .saga-box {
+  width: 100%;
+}

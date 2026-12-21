@@ -411,6 +411,19 @@ impl NexusCore {
         Ok(result)
     }
 
+    pub async fn get_franchise_catalog(
+        &self,
+    ) -> Result<Vec<nexus_domain::FranchiseCatalogEntry>, CoreError> {
+        Ok(self.db.get_franchise_catalog().await?)
+    }
+
+    pub async fn save_franchise(
+        &self,
+        input: nexus_domain::SaveFranchiseInput,
+    ) -> Result<String, CoreError> {
+        Ok(self.db.save_franchise(input).await?)
+    }
+
     pub async fn list_games(
         &self,
         filter: &LibraryFilter,

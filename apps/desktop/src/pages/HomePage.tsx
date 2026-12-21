@@ -292,7 +292,7 @@ export function HomePage() {
     [dashboardQuery.data?.continue_playing],
   );
   const franchiseShelves = useMemo(
-    () => dashboardQuery.data?.franchise_shelves?.filter((s) => s.games.length >= 2) ?? [],
+    () => dashboardQuery.data?.franchise_shelves?.filter((s) => s.games.length > 0) ?? [],
     [dashboardQuery.data?.franchise_shelves],
   );
 
@@ -569,6 +569,11 @@ export function HomePage() {
                 <FranchiseShelfSection
                   key={id}
                   shelves={home.prioritize(franchiseShelves)}
+                  totalCount={franchiseShelves.length}
+                  onShowAll={() => navigate('/library/franchises')}
+                  onManage={(id) =>
+                    navigate(`/library/franchises?manage=${encodeURIComponent(id)}`)
+                  }
                   onQuickLaunch={launchMutation.mutate}
                 />
               );

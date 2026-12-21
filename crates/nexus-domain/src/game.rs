@@ -602,6 +602,40 @@ pub struct FranchiseShelf {
     pub games: Vec<GameCardSummary>,
 }
 
+/// A persisted franchise overlay, separate from the automatically classified shelf.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FranchiseCatalogEntry {
+    pub shelf: FranchiseShelf,
+    pub is_custom: bool,
+    pub is_hidden: bool,
+    pub has_overrides: bool,
+    pub included_game_ids: Vec<Uuid>,
+    pub excluded_games: Vec<GameCardSummary>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FranchiseMembershipAction {
+    Include,
+    Exclude,
+    Automatic,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FranchiseMembershipEdit {
+    pub game_id: Uuid,
+    pub action: FranchiseMembershipAction,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SaveFranchiseInput {
+    pub id: Option<String>,
+    pub name: Option<String>,
+    pub is_hidden: bool,
+    pub reset_automatic: bool,
+    pub edits: Vec<FranchiseMembershipEdit>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DashboardSummary {
     pub hero_game: Option<GameCardSummary>,

@@ -1,3 +1,4 @@
+import { ArrowRight, LibraryBig } from 'lucide-react';
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { categories, type Entry, tones } from '../lib/sagaTimeline';
 import type { FranchiseShelf, GameCardSummary } from '../types/ipc';
@@ -5,7 +6,21 @@ import { ConsoleFranchiseMosaicCard, ConsoleHomeGameCard } from './ConsoleCards'
 
 export type ConsoleHomeRow =
   | { id: string; label: string; kind: 'games'; games: GameCardSummary[]; entries?: Entry[] }
-  | { id: string; label: string; kind: 'franchises'; shelves: FranchiseShelf[] };
+  | { id: string; label: string; kind: 'franchises'; shelves: FranchiseShelf[]; showAll?: boolean };
+
+export const CONSOLE_HOME_FRANCHISE_LIMIT = 25;
+
+export function consoleFranchiseHomeRow(
+  row: Extract<ConsoleHomeRow, { kind: 'franchises' }>,
+): ConsoleHomeRow {
+  return { ...row, shelves: row.shelves.slice(0, CONSOLE_HOME_FRANCHISE_LIMIT), showAll: true };
+}
+
+export function homeRowLength(row: ConsoleHomeRow) {
+  return row.kind === 'franchises'
+    ? row.shelves.length + Number(Boolean(row.showAll))
+    : row.games.length;
+}
 
 const ShelfCard = memo(function ShelfCard({
   entry,
@@ -48,6 +63,7 @@ export function ConsoleHomeRows({
   onFocus,
   onOpenGame,
   onOpenFranchise,
+  onOpenAllFranchises,
 }: {
   size?: number;
   rows: ConsoleHomeRow[];
@@ -56,6 +72,7 @@ export function ConsoleHomeRows({
   onFocus: (row: number, column: number) => void;
   onOpenGame: (id: string) => void;
   onOpenFranchise: (shelf: FranchiseShelf) => void;
+  onOpenAllFranchises?: () => void;
 }) {
   const actions = useRef({ activeRow, onFocus, onOpenGame, onOpenFranchise });
   useLayoutEffect(() => {
@@ -77,7 +94,10 @@ export function ConsoleHomeRows({
   const lastHorizontalMoveAt = useRef(0);
   const [translateY, setTranslateY] = useState(0);
   const activeId = rows[activeRow]?.id;
-  const column = columns[activeId ?? ''] ?? 0;
+  const column = Math.min(
+    columns[activeId ?? ''] ?? 0,
+    Math.max(0, rows[activeRow] ? homeRowLength(rows[activeRow]) - 1 : 0),
+  );
 
   useLayoutEffect(() => {
     const host = viewport.current;
@@ -141,7 +161,7 @@ export function ConsoleHomeRows({
         style={{ transform: `translate3d(0, ${translateY}px, 0)` }}
       >
         {rows.map((row, rowIndex) => {
-          const selected = columns[row.id] ?? 0;
+          const selected = Math.min(columns[row.id] ?? 0, Math.max(0, homeRowLength(row) - 1));
           const active = rowIndex === activeRow;
           return (
             <section
@@ -186,6 +206,20 @@ export function ConsoleHomeRows({
                     select={select}
                   />
                 ))}
+                {row.kind === 'franchises' && row.showAll && (
+                  <button
+                    type="button"
+                    className={`console-franchise-card saga-box console-franchise-all ${active && selected === row.shelves.length ? 'is-selected' : ''}`}
+                    onClick={() => {
+                      onFocus(rowIndex, row.shelves.length);
+                      onOpenAllFranchises?.();
+                    }}
+                  >
+                    <LibraryBig size={44} aria-hidden="true" />
+                    <strong>Ver todas as franquias</strong>
+                    <ArrowRight size={22} aria-hidden="true" />
+                  </button>
+                )}
               </div>
             </section>
           );

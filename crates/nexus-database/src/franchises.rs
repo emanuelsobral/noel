@@ -60,6 +60,13 @@ type FranchiseBucket = (String, Vec<(Option<String>, FranchiseCandidate)>);
 
 /// Builds all clean, ranked `FranchiseShelf` rows, without dropping lower-ranked franchises.
 pub fn build_franchise_shelves(candidates: Vec<FranchiseCandidate>) -> Vec<FranchiseShelf> {
+    build_registered_shelves(candidates, &HashSet::new())
+}
+
+pub(crate) fn build_registered_shelves(
+    candidates: Vec<FranchiseCandidate>,
+    registered: &HashSet<String>,
+) -> Vec<FranchiseShelf> {
     // Map normalized franchise slug -> (display_name, list of (sub_series, candidate))
     let mut grouped: HashMap<String, FranchiseBucket> = HashMap::new();
 
@@ -90,7 +97,7 @@ pub fn build_franchise_shelves(candidates: Vec<FranchiseCandidate>) -> Vec<Franc
             .iter()
             .map(|(_, c)| strip_edition_suffixes(&c.card.canonical_title))
             .collect();
-        if distinct_bases.len() < 2 {
+        if distinct_bases.len() < 2 && !registered.contains(&slug) {
             continue;
         }
 
@@ -220,7 +227,7 @@ pub fn build_franchise_shelves(candidates: Vec<FranchiseCandidate>) -> Vec<Franc
     shelves
 }
 
-fn shelf_relevance_score(s: &FranchiseShelf) -> i64 {
+pub(crate) fn shelf_relevance_score(s: &FranchiseShelf) -> i64 {
     let playtime_hours = s.total_playtime_seconds / 3600;
     let installed_bonus = (s.installed_count as i64) * 25;
     let completed_bonus = (s.completed_count as i64) * 15;
@@ -352,7 +359,7 @@ fn chronological_sort_key(c: &FranchiseCandidate) -> (u8, i32, u32, String) {
 /// 1. User-edited or store `games.release_date`
 /// 2. Parenthetical year in title, e.g. `(1998)`
 /// 3. Local curated release-year catalog (for classics, emulators, recomps, and franchises missing store dates)
-pub fn resolve_release_year(c: &FranchiseCandidate) -> Option<i32> {
+pub(crate) fn resolve_release_year(c: &FranchiseCandidate) -> Option<i32> {
     if let Some(rd) = c.release_date.as_deref()
         && let Some(prefix) = rd.trim().get(..4)
         && let Ok(y) = prefix.parse::<i32>()

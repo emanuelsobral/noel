@@ -115,6 +115,29 @@ async fn get_dashboard_summary(state: State<'_, AppState>) -> Result<DashboardSu
 }
 
 #[tauri::command]
+async fn get_franchise_catalog(
+    state: State<'_, AppState>,
+) -> Result<Vec<nexus_domain::FranchiseCatalogEntry>, String> {
+    state
+        .core
+        .get_franchise_catalog()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn save_franchise(
+    state: State<'_, AppState>,
+    input: nexus_domain::SaveFranchiseInput,
+) -> Result<String, String> {
+    state
+        .core
+        .save_franchise(input)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn list_games(
     state: State<'_, AppState>,
     filter: Option<LibraryFilter>,
@@ -2048,6 +2071,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_dashboard_summary,
+            get_franchise_catalog,
+            save_franchise,
             list_games,
             get_game_detail,
             fill_missing_game_description,

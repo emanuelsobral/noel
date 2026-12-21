@@ -1,5 +1,24 @@
 # CHANGELOG.md — Histórico de Alterações
 
+## NOEL v0.1.9 — Central de Franquias Console — 21/12/2026
+
+- Home Console: até 25 franquias e card final Ver todas as franquias.
+- Biblioteca Console: filtro Franquias, catálogo completo em grade virtualizada, abertura da timeline e retorno à seleção anterior por controle/teclado.
+- Builds release com custom-protocol, validação de abertura nativa do Console e do instalador final, ZIP portátil, release notes e SHA-256 concluídos. Sem instalação ou publicação externa.
+
+## NOEL v0.1.8 — Correção de inicialização — 21/12/2026
+
+- Corrigida a tentativa de acessar localhost:1420 ao abrir a versão instalada 0.1.7. Builds release do launcher e instalador agora exigem custom-protocol para incorporar a interface.
+- Script reproduzível de build e bloqueio preventivo do empacotamento sem o feature de produção.
+- Executável e instalador final validados no WebView2 nativo com perfil de teste isolado. Sem nova migração de banco; Central de Franquias PC mantida.
+
+## NOEL v0.1.7 — Central de Franquias PC — 20/12/2026
+
+- Adicionada a Central dentro de Biblioteca, com acesso Mostrar todas da Home e reutilização da timeline existente.
+- Busca por franquia ou jogo, filtros combinados, ordenação e carregamento incremental da grade sem limite de catálogo.
+- Gerenciamento de franquias personalizadas, ocultação e edição de associações persistidas no SQLite, com restauração automática.
+- Builds Windows x64 concluídos com empacotador de arquivo único e DLL WebView2 incluída. Testes Rust e frontend e migração em cópia da biblioteca aprovados. Auditoria, validação visual nativa e Central Console pendentes. Artefatos locais, sem publicação externa.
+
 ## NOEL v0.1.6 — 20/12/2026
 
 - Removido o limite de 24 franquias na Home do PC e Console, preservando o ranking e os filtros de extras.

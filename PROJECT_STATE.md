@@ -1,5 +1,36 @@
 # PROJECT_STATE.md — Estado Vivo do Projeto
 
+## Empacotamento v0.1.9 — 21/12/2026
+
+Versões alinhadas no workspace, frontend e Tauri. Builds Windows x64 release offline com custom-protocol aprovados. Corrigida a resolução de MinGW no script de build (PATH do ambiente). Validação nativa com biblioteca de teste isolada, inicialmente 32 franquias sintéticas e descoberta local automática: Home com 25 mosaicos + atalho, Biblioteca > Franquias com grade virtualizada, abertura da timeline além do limite e retorno aprovados. Origens internas do Tauri confirmadas no launcher e instalador autoextraível final; versão 0.1.9, fechamento e limpeza temporária do instalador aprovados sem instalar. Payload descomprimido exatamente igual ao launcher distribuído, DLL, PE x64 e ZIP verificados. TypeScript, Biome global, rustfmt e 96 testes frontend aprovados (testes na implementação anterior à alteração apenas de versão). Nenhuma migração nova, instalação real, teste com controle físico ou publicação externa. Cargo-audit permanece indisponível.
+
+Artefatos em releases/v0.1.9 e H:/workspace/NOEL-0.1.9.
+
+
+## Correção de inicialização v0.1.8 — 21/12/2026
+
+O usuário relatou ERR_CONNECTION_REFUSED após instalar a v0.1.7. Causa confirmada: a build manual release não habilitou o feature Tauri custom-protocol. Em Tauri 2.12.7, is_dev() depende desse feature, não do perfil Cargo; assim o launcher tentava o devUrl localhost:1420. Adicionado feature custom-protocol nos dois binários e bloqueio em build.rs contra release sem ele. Script scripts/build-release.ps1 padroniza a compilação correta. Não houve mudança na lógica de franquias ou nova migração.
+
+Validação do executável de produção real v0.1.8, com LOCALAPPDATA e WebView2 isolados: abriu http://tauri.localhost/, exibiu navegação e carregou Biblioteca > Franquias via IPC real sem erro. Instalador final autoextraível aberto no mesmo tipo de ambiente: origem http://tauri.localhost/, versão 0.1.8 recebida por IPC e fechamento/limpeza do bootstrap aprovados, sem clicar em instalar. 94 testes frontend, TypeScript, Biome, rustfmt e builds Windows x64 aprovados. O payload do instalador é idêntico ao launcher validado; ZIP, DLL e metadados conferidos. Banco de dados original não foi modificado pela validação. Sem instalação ou publicação externa. A validação de franquias com acervo real completo no ambiente nativo e a Central Console continuam pendentes.
+
+Artefatos em releases/v0.1.8 e H:/workspace/NOEL-0.1.8.
+
+## Empacotamento v0.1.7 — 20/12/2026
+
+Versão 0.1.7 alinhada no workspace, frontend, desktop e instalador. MinGW recuperado; build Vite e builds release Windows x64 do launcher e do instalador concluídos offline. A Central PC está incluída. O instalador personalizado incorpora WebView2Loader.dll e verifica o tamanho extraído; a correção do manifesto GNU foi aplicada ao setup. Como o makensis local falhou por realocação de DLL do sistema, um pequeno bootstrap Rust empacota o instalador e a DLL em um único EXE, preservando a interface existente. O bootstrap foi executado em fixture não destrutiva (DLL presente, retorno do processo filho propagado). O arquivo final contém exatamente o setup validado. Conferidos PE x64, versões dos executáveis, payload descomprimido idêntico ao launcher, DLL, integridade do ZIP e SHA-256.
+
+Validação: 125 testes Rust (13 ignorados), 94 testes Vitest, Clippy estrito do workspace, TypeScript, Biome, formatação e build Vite aprovados. O smoke test do dashboard passou com a migração 0014 em cópia íntegra dos 1.888 jogos, sem perda de registros. O cargo-audit permanece indisponível. Nenhuma instalação ou execução de jogo real, publicação GitHub/Steam ou validação visual da nova tela nativa realizada. A Central do Console continua pendente.
+
+Artefatos locais: releases/v0.1.7 — Noel.exe, WebView2Loader.dll, Noel_0.1.7_x64-setup.exe, Noel_0.1.7_x64-portable.zip, RELEASE_NOTES.md e SHA256SUMS.txt.
+
+## Central de Franquias F1-F3 — implementação PC — 20/12/2026
+
+Autorizada pelo usuário após a demonstração HTML. A Home mantém o carrossel existente sem limite e abre a timeline original; inclui Mostrar todas, que navega para Biblioteca > Franquias, sem adicionar aba à barra principal. A página apresenta catálogo integral, grade incremental de 24 cartões, busca por franquia/jogo, filtros combináveis (visibilidade, plataforma/sistema, instalação, progresso, quantidade e mapeamento), ordenação, detalhes via o mesmo componente de timeline e gerenciamento pesquisável.
+
+A migração 0014 guarda franquias personalizadas, ocultação de franquias e inclusões/exclusões por ID canônico independentemente das instalações. A restauração automática remove somente preferências da franquia. O dashboard respeita as alterações; fusões de jogos transportam vínculos manuais, com exclusão prevalecendo em caso de conflito. Nenhum banco real foi alterado.
+
+Validação: TypeScript, Biome, 93 testes Vitest (24 arquivos) em suíte completa, incluindo a abertura da mesma timeline nos dois caminhos, e build Vite aprovados. Um teste adicional do gerenciamento (edições só são enviadas ao salvar) também passou na execução direcionada, totalizando 94 testes distintos aprovados. Clippy estrito de nexus-core e nexus-database, cargo check de testes do banco, formatação Rust e teste independente do SQL da migração/conflitos/cascata em SQLite sintético aprovados. Testes Rust executáveis impedidos por dlltool ausente; Clippy do workspace completo impedido por windres ausente; cargo-audit indisponível. Sem validação visual/nativa da nova página ou do banco local, compilação do instalador, publicação ou nova versão. Central dedicada para Console/controle e bloco compacto opcional da Home aguardam revisão.
+
 ## Empacotamento v0.1.6 — 20/12/2026
 
 Versões do workspace, frontend, desktop e instalador alinhadas em 0.1.6. Builds Windows x64 em release concluídos offline com frontend embutido. Verificados os metadados de versão dos dois executáveis e a igualdade byte a byte entre o payload descomprimido do instalador e o launcher. SHA-256 de ambos registrado junto aos artefatos locais. Nenhuma instalação realizada; a distribuição do instalador não foi validada de ponta a ponta. F1–F3 seguem exclusivamente em planejamento.
@@ -315,3 +346,8 @@ A galeria inicia em segundo plano com prioridade para instalados. Passaram 47 te
 Home da Etapa 1 verificada com controle simulado em 1280×720 e 1920×1080. TypeScript, Vite, 49 testes do core e 19 do banco aprovados (1 teste de máquina ignorado). Busca de logos implementada, validação autenticada no executável pendente.
 
 Big Picture · 05/12/2026. Emuladores & Recomps ganhou seleção horizontal por sistema, pixel art do console e ícones da plataforma. TypeScript, build e 34 testes de frontend passaram. Biome aprovou os arquivos alterados. A verificação global ainda aponta a formatação de RecompsPage.tsx e avisos de CSS.
+
+### Central de Franquias no Console — 21/12/2026
+
+- Home Console exibe até 25 franquias após a priorização existente, seguidas do card Ver todas as franquias. Biblioteca ganhou filtro Franquias, com catálogo completo visível ordenado por nome e grade virtualizada. A timeline existente é aberta sem trocar para PC, e B restaura a seleção. Nenhuma alteração de dados, IPC ou Home PC.
+- Testes de regressão da fileira, navegação por teclado equivalente ao controle, catálogo além de 25 e retorno da timeline adicionados. Validação: 96 testes frontend, TypeScript, Biome global (124 arquivos) e build Vite aprovados. Validação física do controle, empacotamento e publicação não realizados nesta manutenção.

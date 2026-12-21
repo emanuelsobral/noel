@@ -1315,6 +1315,18 @@ impl NexusDatabase {
         .execute(&mut *tx)
         .await?;
 
+        // Preserve manual franchise decisions across canonical deduplication.
+        sqlx::query(
+            "INSERT INTO franchise_membership_overrides(franchise_id, game_id, action)
+             SELECT franchise_id, ?1, action FROM franchise_membership_overrides WHERE game_id = ?2
+             ON CONFLICT(franchise_id, game_id) DO UPDATE SET action =
+                 CASE WHEN franchise_membership_overrides.action = 'exclude' OR excluded.action = 'exclude' THEN 'exclude' ELSE 'include' END",
+        )
+        .bind(&target_str)
+        .bind(&source_str)
+        .execute(&mut *tx)
+        .await?;
+
         // Fill any missing metadata/art on target from source
         let src_fav: i64 = source_row.try_get("is_favorite")?;
         let src_desc: Option<String> = source_row.try_get("description")?;
@@ -2489,6 +2501,52 @@ impl NexusDatabase {
         })
     }
 
+    pub(crate) async fn franchise_candidates(
+        &self,
+        all_visible: &[GameCardSummary],
+    ) -> Result<Vec<crate::franchises::FranchiseCandidate>, DatabaseError> {
+        let release_rows = sqlx::query(
+            "SELECT id, release_date FROM games WHERE is_hidden = 0 AND game_kind != 'software' AND COALESCE(is_removed_from_launcher, 0) = 0 AND release_date IS NOT NULL",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        let mut release_dates: HashMap<Uuid, String> = HashMap::with_capacity(release_rows.len());
+        for rr in release_rows {
+            if let Ok(gid) = Uuid::parse_str(&rr.try_get::<String, _>("id")?)
+                && let Some(rd) = rr.try_get::<Option<String>, _>("release_date")?
+            {
+                release_dates.insert(gid, rd);
+            }
+        }
+        let steam_id_rows = sqlx::query(
+            "SELECT game_id, external_id FROM active_provider_games WHERE provider_id = 'steam'",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        let mut steam_app_ids_map: HashMap<Uuid, Vec<String>> = HashMap::new();
+        for sr in steam_id_rows {
+            if let Ok(gid) = Uuid::parse_str(&sr.try_get::<String, _>("game_id")?)
+                && let Ok(ext_id) = sr.try_get::<String, _>("external_id")
+            {
+                steam_app_ids_map.entry(gid).or_default().push(ext_id);
+            }
+        }
+        let franchise_candidates: Vec<crate::franchises::FranchiseCandidate> = all_visible
+            .iter()
+            .cloned()
+            .map(|card| {
+                let release_date = release_dates.get(&card.id).cloned();
+                let steam_app_ids = steam_app_ids_map.remove(&card.id).unwrap_or_default();
+                crate::franchises::FranchiseCandidate {
+                    card,
+                    release_date,
+                    steam_app_ids,
+                }
+            })
+            .collect();
+        Ok(franchise_candidates)
+    }
+
     /// Returns real aggregated home/dashboard shelves and storage/provider statistics from SQLite.
     pub async fn get_dashboard_summary(&self) -> Result<DashboardSummary, DatabaseError> {
         let all_visible = self
@@ -2615,46 +2673,13 @@ impl NexusDatabase {
         let (because_you_played, genre_shelves) =
             self.compute_personalized_home_shelves(&all_visible).await?;
 
-        let release_rows = sqlx::query(
-            "SELECT id, release_date FROM games WHERE is_hidden = 0 AND game_kind != 'software' AND COALESCE(is_removed_from_launcher, 0) = 0 AND release_date IS NOT NULL",
-        )
-        .fetch_all(&self.pool)
-        .await?;
-        let mut release_dates: HashMap<Uuid, String> = HashMap::with_capacity(release_rows.len());
-        for rr in release_rows {
-            if let Ok(gid) = Uuid::parse_str(&rr.try_get::<String, _>("id")?)
-                && let Some(rd) = rr.try_get::<Option<String>, _>("release_date")?
-            {
-                release_dates.insert(gid, rd);
-            }
-        }
-        let steam_id_rows = sqlx::query(
-            "SELECT game_id, external_id FROM active_provider_games WHERE provider_id = 'steam'",
-        )
-        .fetch_all(&self.pool)
-        .await?;
-        let mut steam_app_ids_map: HashMap<Uuid, Vec<String>> = HashMap::new();
-        for sr in steam_id_rows {
-            if let Ok(gid) = Uuid::parse_str(&sr.try_get::<String, _>("game_id")?)
-                && let Ok(ext_id) = sr.try_get::<String, _>("external_id")
-            {
-                steam_app_ids_map.entry(gid).or_default().push(ext_id);
-            }
-        }
-        let franchise_candidates: Vec<crate::franchises::FranchiseCandidate> = all_visible
-            .iter()
-            .cloned()
-            .map(|card| {
-                let release_date = release_dates.get(&card.id).cloned();
-                let steam_app_ids = steam_app_ids_map.remove(&card.id).unwrap_or_default();
-                crate::franchises::FranchiseCandidate {
-                    card,
-                    release_date,
-                    steam_app_ids,
-                }
-            })
+        let franchise_shelves = self
+            .franchise_catalog_for_games(&all_visible)
+            .await?
+            .into_iter()
+            .filter(|entry| !entry.is_hidden && !entry.shelf.games.is_empty())
+            .map(|entry| entry.shelf)
             .collect();
-        let franchise_shelves = crate::franchises::build_franchise_shelves(franchise_candidates);
 
         let provider_rows = sqlx::query(
             r#"
@@ -7683,6 +7708,145 @@ mod tests {
             },
             source_metadata_json: "{}".into(),
         }
+    }
+
+    #[tokio::test]
+    async fn franchise_overrides_preserve_library_and_restore_automatic()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use nexus_domain::{
+            FranchiseMembershipAction as Action, FranchiseMembershipEdit, SaveFranchiseInput,
+        };
+        let db = NexusDatabase::connect_in_memory().await?;
+        db.upsert_provider_descriptor(&sample_descriptor("steam", "Steam"))
+            .await?;
+        db.import_chunk(
+            &[
+                sample_installation("steam", "100", "Resident Evil 5"),
+                sample_installation("steam", "200", "Resident Evil 6"),
+                sample_installation("steam", "300", "Unrelated Adventure"),
+            ],
+            false,
+        )
+        .await?;
+        let before = db.get_franchise_catalog().await?;
+        let saga = before
+            .iter()
+            .find(|e| e.shelf.id == "resident-evil")
+            .ok_or("franchise missing")?;
+        assert_eq!(saga.shelf.games_count, 2);
+        let excluded = saga.shelf.games[0].id;
+        let unrelated = db
+            .list_games(&LibraryFilter::default())
+            .await?
+            .into_iter()
+            .find(|g| g.canonical_title == "Unrelated Adventure")
+            .ok_or("game missing")?
+            .id;
+        let id = saga.shelf.id.clone();
+        db.save_franchise(SaveFranchiseInput {
+            id: Some(id.clone()),
+            name: None,
+            is_hidden: true,
+            reset_automatic: false,
+            edits: vec![
+                FranchiseMembershipEdit {
+                    game_id: excluded,
+                    action: Action::Exclude,
+                },
+                FranchiseMembershipEdit {
+                    game_id: unrelated,
+                    action: Action::Include,
+                },
+            ],
+        })
+        .await?;
+        let changed = db.get_franchise_catalog().await?;
+        let changed = changed
+            .iter()
+            .find(|e| e.shelf.id == id)
+            .ok_or("modified missing")?;
+        assert!(changed.is_hidden && changed.has_overrides);
+        assert_eq!(changed.shelf.games_count, 2);
+        assert_eq!(changed.excluded_games[0].id, excluded);
+        assert!(changed.shelf.games.iter().any(|g| g.id == unrelated));
+        assert_eq!(db.list_games(&LibraryFilter::default()).await?.len(), 3);
+        assert!(
+            !db.get_dashboard_summary()
+                .await?
+                .franchise_shelves
+                .iter()
+                .any(|s| s.id == id)
+        );
+        db.import_chunk(
+            &[
+                sample_installation("steam", "100", "Resident Evil 5"),
+                sample_installation("steam", "200", "Resident Evil 6"),
+            ],
+            false,
+        )
+        .await?;
+        assert!(
+            db.get_franchise_catalog()
+                .await?
+                .iter()
+                .any(|e| e.shelf.id == id
+                    && e.is_hidden
+                    && e.excluded_games.iter().any(|g| g.id == excluded))
+        );
+        let custom = db
+            .save_franchise(SaveFranchiseInput {
+                id: None,
+                name: Some("My series".into()),
+                is_hidden: false,
+                reset_automatic: false,
+                edits: vec![FranchiseMembershipEdit {
+                    game_id: unrelated,
+                    action: Action::Include,
+                }],
+            })
+            .await?;
+        assert!(
+            db.get_franchise_catalog()
+                .await?
+                .iter()
+                .any(|e| e.shelf.id == custom && e.is_custom && e.shelf.games_count == 1)
+        );
+        let rejected = db
+            .save_franchise(SaveFranchiseInput {
+                id: Some(id.clone()),
+                name: None,
+                is_hidden: false,
+                reset_automatic: false,
+                edits: vec![FranchiseMembershipEdit {
+                    game_id: Uuid::new_v4(),
+                    action: Action::Include,
+                }],
+            })
+            .await;
+        assert!(rejected.is_err());
+        assert!(
+            db.get_franchise_catalog()
+                .await?
+                .iter()
+                .any(|e| e.shelf.id == id && e.is_hidden)
+        );
+        db.save_franchise(SaveFranchiseInput {
+            id: Some(id.clone()),
+            name: None,
+            is_hidden: false,
+            reset_automatic: true,
+            edits: vec![],
+        })
+        .await?;
+        let restored = db.get_franchise_catalog().await?;
+        let restored = restored
+            .iter()
+            .find(|e| e.shelf.id == id)
+            .ok_or("restored missing")?;
+        assert!(!restored.is_hidden && !restored.has_overrides);
+        assert!(restored.shelf.games.iter().any(|g| g.id == excluded));
+        assert!(!restored.shelf.games.iter().any(|g| g.id == unrelated));
+        Ok(())
     }
 
     #[tokio::test]

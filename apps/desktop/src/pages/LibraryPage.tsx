@@ -359,7 +359,7 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
     if (installedOnly) navigate('/library');
   };
   const typeTabs = (
-    <div className="inline-flex rounded-xl border border-subtle-border bg-canvas p-0.5 text-xs font-semibold">
+    <div className="inline-flex flex-wrap rounded-xl border border-subtle-border bg-canvas p-0.5 text-xs font-semibold">
       <button
         type="button"
         aria-pressed={!softwareOnly}
@@ -379,6 +379,13 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
         }`}
       >
         Aplicativos
+      </button>
+      <button
+        type="button"
+        onClick={() => navigate('/library/franchises')}
+        className="rounded-lg px-2 py-1 text-ink-secondary hover:text-ink-primary"
+      >
+        Franquias
       </button>
     </div>
   );

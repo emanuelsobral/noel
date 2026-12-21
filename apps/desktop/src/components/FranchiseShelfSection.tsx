@@ -21,6 +21,11 @@ import { GameArtwork } from './GameArtwork';
 
 interface FranchiseShelfSectionProps {
   shelves: FranchiseShelf[];
+  detailShelf?: FranchiseShelf;
+  totalCount?: number;
+  onShowAll?: () => void;
+  onCloseDetail?: () => void;
+  onManage?: (id: string) => void;
   onQuickLaunch: (game: GameCardSummary) => void;
 }
 
@@ -45,7 +50,15 @@ let last: {
   row: number;
   game: string;
 } | null = null;
-export function FranchiseShelfSection({ shelves, onQuickLaunch }: FranchiseShelfSectionProps) {
+export function FranchiseShelfSection({
+  shelves,
+  onQuickLaunch,
+  detailShelf,
+  totalCount = shelves.length,
+  onShowAll,
+  onCloseDetail,
+  onManage,
+}: FranchiseShelfSectionProps) {
   const navigate = useNavigate();
   const rowRef = useRef<HTMLDivElement | null>(null);
   const location = useLocation();
@@ -61,7 +74,7 @@ export function FranchiseShelfSection({ shelves, onQuickLaunch }: FranchiseShelf
   const [canLeft, setCanLeft] = useState(false);
   const [canRight, setCanRight] = useState(false);
 
-  const activeShelf = shelves.find((s) => s.id === selectedId) ?? null;
+  const activeShelf = detailShelf ?? shelves.find((s) => s.id === selectedId) ?? null;
 
   useEffect(() => {
     const el = rowRef.current;
@@ -72,11 +85,11 @@ export function FranchiseShelfSection({ shelves, onQuickLaunch }: FranchiseShelf
     };
     update();
     el.addEventListener('scroll', update, { passive: true });
-    const ro = new ResizeObserver(update);
-    ro.observe(el);
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(update) : null;
+    ro?.observe(el);
     return () => {
       el.removeEventListener('scroll', update);
-      ro.disconnect();
+      ro?.disconnect();
     };
   }, []);
 
@@ -110,7 +123,7 @@ export function FranchiseShelfSection({ shelves, onQuickLaunch }: FranchiseShelf
       strip.current.scrollLeft = 0;
     }
   }, [activeShelf?.id, saved]);
-  if (shelves.length === 0) return null;
+  if (shelves.length === 0 && !onShowAll && !detailShelf) return null;
 
   const scrollRow = (dir: -1 | 1) => {
     const el = rowRef.current;
@@ -134,10 +147,10 @@ export function FranchiseShelfSection({ shelves, onQuickLaunch }: FranchiseShelf
     sort,
   );
   const open = (game: GameCardSummary) => {
-    if (selectedId)
+    if (activeShelf)
       last = {
         key: location.key,
-        id: selectedId,
+        id: activeShelf.id,
         filter,
         emu,
         sort,
@@ -170,59 +183,71 @@ export function FranchiseShelfSection({ shelves, onQuickLaunch }: FranchiseShelf
   };
   return (
     <section className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <div className="flex items-center gap-2">
-            <Layers className="h-4 w-4 text-[#4C82FF]" />
-            <h2
-              className="type-section text-[#EEF2FA]"
-              style={{ fontFamily: 'var(--font-display)' }}
-            >
-              Suas franquias
-            </h2>
-            <span className="rounded-full border border-[#232B3D] bg-[#11151E] px-2 py-0.5 type-meta font-medium tabular-nums text-[#94A0B8]">
-              {shelves.length} {shelves.length === 1 ? 'franquia' : 'franquias'}
-            </span>
+      {!detailShelf && (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="flex items-center gap-2">
+                <Layers className="h-4 w-4 text-[#4C82FF]" />
+                <h2
+                  className="type-section text-[#EEF2FA]"
+                  style={{ fontFamily: 'var(--font-display)' }}
+                >
+                  Suas franquias
+                </h2>
+                <span className="rounded-full border border-[#232B3D] bg-[#11151E] px-2 py-0.5 type-meta font-medium tabular-nums text-[#94A0B8]">
+                  {totalCount} {totalCount === 1 ? 'franquia' : 'franquias'}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              {onShowAll && (
+                <button
+                  type="button"
+                  onClick={onShowAll}
+                  className="rounded-xl border border-subtle-border bg-surface px-3 py-2 text-sm hover:border-accent"
+                >
+                  Mostrar todas <ChevronRight className="inline h-4 w-4" />
+                </button>
+              )}
+              <button
+                type="button"
+                aria-label="Rolar franquias para a esquerda"
+                disabled={!canLeft}
+                onClick={() => scrollRow(-1)}
+                className="rounded-xl border border-subtle-border bg-surface p-2 text-ink-primary transition hover:border-accent disabled:opacity-30"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                aria-label="Rolar franquias para a direita"
+                disabled={!canRight}
+                onClick={() => scrollRow(1)}
+                className="rounded-xl border border-subtle-border bg-surface p-2 text-ink-primary transition hover:border-accent disabled:opacity-30"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
           </div>
-        </div>
 
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            aria-label="Rolar franquias para a esquerda"
-            disabled={!canLeft}
-            onClick={() => scrollRow(-1)}
-            className="rounded-xl border border-subtle-border bg-surface p-2 text-ink-primary transition hover:border-accent disabled:opacity-30"
+          {/* Horizontal Row of Big Picture Collector's Saga Boxes */}
+          <div
+            ref={rowRef}
+            className="-mx-2 flex gap-5 overflow-x-auto px-2 pb-4 pt-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
           >
-            <ChevronLeft className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            aria-label="Rolar franquias para a direita"
-            disabled={!canRight}
-            onClick={() => scrollRow(1)}
-            className="rounded-xl border border-subtle-border bg-surface p-2 text-ink-primary transition hover:border-accent disabled:opacity-30"
-          >
-            <ChevronRight className="h-4 w-4" />
-          </button>
-        </div>
-      </div>
-
-      {/* Horizontal Row of Big Picture Collector's Saga Boxes */}
-      <div
-        ref={rowRef}
-        className="-mx-2 flex gap-5 overflow-x-auto px-2 pb-4 pt-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-      >
-        {shelves.map((shelf) => (
-          <ConsoleFranchiseMosaicCard
-            key={shelf.id}
-            shelf={shelf}
-            focused={selectedId === shelf.id}
-            onSelect={() => handleToggleShelf(shelf)}
-          />
-        ))}
-      </div>
-
+            {shelves.map((shelf) => (
+              <ConsoleFranchiseMosaicCard
+                key={shelf.id}
+                shelf={shelf}
+                focused={selectedId === shelf.id}
+                onSelect={() => handleToggleShelf(shelf)}
+              />
+            ))}
+          </div>
+        </>
+      )}
       {/* Expandable Saga Drawer right below the row */}
       {activeShelf && (
         <div data-saga-drawer="" className="rounded-3xl border border-subtle-border bg-canvas p-6">
@@ -242,6 +267,15 @@ export function FranchiseShelfSection({ shelves, onQuickLaunch }: FranchiseShelf
               </span>
             </div>
             <div className="flex items-center gap-2">
+              {onManage && (
+                <button
+                  type="button"
+                  className="rounded-xl border border-subtle-border bg-canvas px-3 py-1.5 text-xs hover:border-accent"
+                  onClick={() => onManage(activeShelf.id)}
+                >
+                  Gerenciar
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setBgModalShelf(activeShelf)}
@@ -252,7 +286,7 @@ export function FranchiseShelfSection({ shelves, onQuickLaunch }: FranchiseShelf
               </button>
               <button
                 type="button"
-                onClick={() => setSelectedId(null)}
+                onClick={() => (onCloseDetail ? onCloseDetail() : setSelectedId(null))}
                 aria-label="Fechar detalhes da franquia"
                 className="inline-flex items-center gap-1 rounded-xl border border-subtle-border bg-canvas px-3 py-1.5 text-xs text-ink-secondary hover:border-accent hover:text-ink-primary"
               >

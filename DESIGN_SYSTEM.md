@@ -128,3 +128,7 @@ Duas famílias complementares com papéis claros (carregadas localmente sem depe
 
 ### Diretrizes para Console Mode (Fase 6)
 - Mesma árvore de dados e comandos IPC do Desktop Mode, com layout 10-foot UI (fontes escaladas `1.35x–1.5x`, overscan seguro de `48px`, foco espacial direcional controlado por XInput, barra inferior contextual mostrando mapeamento de botões `A Jogar · X Detalhes · Y Filtrar · B Voltar`).
+
+### Central de Franquias no modo Console
+
+A fileira de franquias da Home apresenta até 25 mosaicos, respeitando a priorização, e um último card de navegação distinto. Na Biblioteca, Franquias é um filtro LT/RT, não uma seção global; grade virtualizada com seleção direcional, A abre a timeline e B retorna à seleção.

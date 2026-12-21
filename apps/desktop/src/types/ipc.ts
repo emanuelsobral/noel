@@ -241,6 +241,28 @@ export interface FranchiseShelf {
   games: GameCardSummary[];
 }
 
+export interface FranchiseCatalogEntry {
+  shelf: FranchiseShelf;
+  is_custom: boolean;
+  is_hidden: boolean;
+  has_overrides: boolean;
+  included_game_ids: string[];
+  excluded_games: GameCardSummary[];
+}
+
+export type FranchiseMembershipAction = 'include' | 'exclude' | 'automatic';
+export interface FranchiseMembershipEdit {
+  game_id: string;
+  action: FranchiseMembershipAction;
+}
+export interface SaveFranchiseInput {
+  id: string | null;
+  name: string | null;
+  is_hidden: boolean;
+  reset_automatic: boolean;
+  edits: FranchiseMembershipEdit[];
+}
+
 export interface DashboardSummary {
   hero_game: GameCardSummary | null;
   continue_playing: GameCardSummary[];

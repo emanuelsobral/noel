@@ -29,6 +29,7 @@ import type {
   EmulatorView,
   EpicCollectionImportSummary,
   ExportBackupResult,
+  FranchiseCatalogEntry,
   GameAchievementSummary,
   GameCardSummary,
   GameDetail,
@@ -54,6 +55,7 @@ import type {
   RomFolderView,
   RomScanSummary,
   SaveBackupRecord,
+  SaveFranchiseInput,
   ScannedLocalGameCandidate,
   SteamGridDbAsset,
   SteamGridDbGame,
@@ -97,6 +99,10 @@ export function buildGameScreenshotUrl(gameId: string, filename: string): string
 export const nexusApi = {
   getDashboardSummary: (): Promise<DashboardSummary> =>
     invoke<DashboardSummary>('get_dashboard_summary'),
+
+  getFranchiseCatalog: (): Promise<FranchiseCatalogEntry[]> => invoke('get_franchise_catalog'),
+  saveFranchise: (input: SaveFranchiseInput): Promise<string> =>
+    invoke('save_franchise', { input }),
 
   listGames: (filter: LibraryFilter): Promise<GameCardSummary[]> =>
     invoke<GameCardSummary[]>('list_games', { filter }),

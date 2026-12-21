@@ -1,6 +1,11 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { type ConsoleHomeRow, ConsoleHomeRows } from '../components/ConsoleHomeRows';
+import {
+  type ConsoleHomeRow,
+  ConsoleHomeRows,
+  consoleFranchiseHomeRow,
+  homeRowLength,
+} from '../components/ConsoleHomeRows';
 import type { FranchiseShelf } from '../types/ipc';
 
 vi.mock('../components/ConsoleCards', () => ({
@@ -71,4 +76,57 @@ it('keeps the actual franchise strip and its horizontal position when moving dow
   );
   expect(screen.getByRole('button', { name: 'Franquia 9' })).toBeInTheDocument();
   unmount();
+});
+
+it('shows 25 franchises followed by the complete-catalogue shortcut without mutating input', () => {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  vi.stubGlobal('matchMedia', () => ({ matches: true }));
+  Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value: vi.fn() });
+  const shelves: FranchiseShelf[] = Array.from({ length: 72 }, (_, index) => ({
+    id: `shelf-${index}`,
+    name: `Franquia ${index}`,
+    games_count: 0,
+    installed_count: 0,
+    completed_count: 0,
+    total_playtime_seconds: 0,
+    games: [],
+    sub_series: [],
+  }));
+  const row = consoleFranchiseHomeRow({
+    id: 'franchises',
+    label: 'Franquias',
+    kind: 'franchises',
+    shelves,
+  });
+  expect(shelves).toHaveLength(72);
+  expect(homeRowLength(row)).toBe(26);
+  const openAll = vi.fn();
+  const onOpenFranchise = vi.fn();
+  const onFocus = vi.fn();
+  render(
+    <ConsoleHomeRows
+      rows={[row]}
+      activeRow={0}
+      columns={{ franchises: 25 }}
+      onFocus={onFocus}
+      onOpenGame={vi.fn()}
+      onOpenFranchise={onOpenFranchise}
+      onOpenAllFranchises={openAll}
+    />,
+  );
+  const shortcut = screen.getByRole('button', { name: 'Ver todas as franquias' });
+  expect(shortcut).toHaveClass('is-selected');
+  expect(screen.getByRole('button', { name: 'Franquia 24' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Franquia 25' })).not.toBeInTheDocument();
+  expect(shortcut.parentElement?.lastElementChild).toBe(shortcut);
+  fireEvent.click(shortcut);
+  expect(onFocus).toHaveBeenCalledWith(0, 25);
+  expect(openAll).toHaveBeenCalledOnce();
+  expect(onOpenFranchise).not.toHaveBeenCalled();
 });

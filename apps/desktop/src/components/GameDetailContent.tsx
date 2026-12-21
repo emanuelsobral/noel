@@ -665,6 +665,7 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
     void queryClient.invalidateQueries({ queryKey: ['game-detail', gameId] });
     void queryClient.invalidateQueries({ queryKey: ['games'] });
     void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+    void queryClient.invalidateQueries({ queryKey: ['franchise-catalog'] });
     void queryClient.invalidateQueries({ queryKey: ['collections'] });
     void queryClient.invalidateQueries({ queryKey: ['home-personal-collections'] });
     void queryClient.invalidateQueries({ queryKey: ['tags'] });
@@ -768,6 +769,7 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
       setConfirmRemoveRecomp(false);
       void queryClient.invalidateQueries({ queryKey: ['games'] });
       void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      void queryClient.invalidateQueries({ queryKey: ['franchise-catalog'] });
       void queryClient.invalidateQueries({ queryKey: ['providers'] });
       void queryClient.invalidateQueries({ queryKey: ['storage'] });
       void queryClient.invalidateQueries({ queryKey: ['gamer-statistics'] });
@@ -869,6 +871,7 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['games'] });
       void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      void queryClient.invalidateQueries({ queryKey: ['franchise-catalog'] });
       void queryClient.invalidateQueries({ queryKey: ['providers'] });
       if (onDeleted) {
         onDeleted();

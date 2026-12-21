@@ -25,6 +25,9 @@ const GameDetailPage = lazy(() =>
 const GameWavePage = lazy(() =>
   import('./pages/GameWavePage').then((m) => ({ default: m.GameWavePage })),
 );
+const FranchisesPage = lazy(() =>
+  import('./pages/FranchisesPage').then((m) => ({ default: m.FranchisesPage })),
+);
 const HomePage = lazy(() => import('./pages/HomePage').then((m) => ({ default: m.HomePage })));
 const HydraPage = lazy(() => import('./pages/HydraPage').then((m) => ({ default: m.HydraPage })));
 const IntegrationsPage = lazy(() =>
@@ -104,7 +107,7 @@ function TauriEventBridge() {
         collectionsChanged = false;
         void qc.invalidateQueries({ queryKey: ['home-personal-collections'] });
       }
-      for (const key of ['dashboard', 'games']) {
+      for (const key of ['dashboard', 'games', 'franchise-catalog']) {
         void qc.invalidateQueries({ queryKey: [key] });
       }
     });
@@ -261,6 +264,7 @@ export function App() {
                     <Routes>
                       <Route path="/" element={<HomePage />} />
                       <Route path="/library" element={<LibraryPage />} />
+                      <Route path="/library/franchises" element={<FranchisesPage />} />
                       <Route path="/installed" element={<LibraryPage installedOnly />} />
                       <Route path="/achievements" element={<AchievementsPage />} />
                       <Route path="/statistics" element={<StatisticsPage />} />

@@ -27,9 +27,15 @@ import { ArtworkMedia } from '../components/ArtworkMedia';
 import { ConsoleAchievementGallery } from '../components/ConsoleAchievementGallery';
 import { ConsoleAddRecompModal } from '../components/ConsoleAddRecompModal';
 import { ConsoleFranchiseBgModal } from '../components/ConsoleFranchiseBgModal';
+import { ConsoleFranchiseGrid } from '../components/ConsoleFranchiseGrid';
 import { ConsoleGameDetailOverlay } from '../components/ConsoleGameDetailOverlay';
 import { ConsoleGameSuggestion } from '../components/ConsoleGameSuggestion';
-import { type ConsoleHomeRow, ConsoleHomeRows } from '../components/ConsoleHomeRows';
+import {
+  type ConsoleHomeRow,
+  ConsoleHomeRows,
+  consoleFranchiseHomeRow,
+  homeRowLength,
+} from '../components/ConsoleHomeRows';
 import { ConsoleKeyboard } from '../components/ConsoleKeyboard';
 import { ConsoleLibraryGrid, libraryNeighbor } from '../components/ConsoleLibraryGrid';
 import { ConsoleModalControls } from '../components/ConsoleModalControls';
@@ -73,7 +79,7 @@ import {
 } from '../lib/franchiseBackground';
 import { isTauriRuntime, nexusApi } from '../lib/ipc';
 import { navigationScroll } from '../lib/motion';
-import { type Entry, ordered, timeline } from '../lib/sagaTimeline';
+import { ordered, timeline } from '../lib/sagaTimeline';
 import { useThemeCatalog } from '../lib/themes';
 import { useUiStore } from '../store/uiStore';
 import type { BacklogStatus, FranchiseShelf, GameCardSummary } from '../types/ipc';
@@ -113,11 +119,13 @@ type LibraryQuickFilter =
   | 'gog'
   | 'xbox'
   | 'playing'
-  | 'completed_100';
+  | 'completed_100'
+  | 'franchises';
 
 const LIBRARY_FILTERS: Array<{ id: LibraryQuickFilter; label: string }> = [
   { id: 'software', label: 'Softwares' },
   { id: 'all', label: 'Jogos' },
+  { id: 'franchises', label: 'Franquias' },
   { id: 'installed', label: 'Instalados' },
   { id: 'favorites', label: 'Favoritos' },
   { id: 'controller', label: 'Controle' },
@@ -316,7 +324,9 @@ export function ConsoleModePage() {
   const [catalogPositions, setCatalogPositions] = useState<
     Partial<Record<string, { id: string; index: number }>>
   >({});
-  const [libFilterIdx, setLibFilterIdx] = useState(2);
+  const [libFilterIdx, setLibFilterIdx] = useState(3);
+  const [franchiseIndex, setFranchiseIndex] = useState(0);
+  const [franchiseColumns, setFranchiseColumns] = useState(3);
   const [achievementColumns, setAchievementColumns] = useState(2);
   const [achievementPositions, setAchievementPositions] = useState<
     Partial<Record<AchFilterId, string>>
@@ -401,9 +411,25 @@ export function ConsoleModePage() {
   });
 
   const currentLibFilter = LIBRARY_FILTERS[libFilterIdx]?.id ?? 'installed';
+  const browsingFranchises = activeTab === 'library' && currentLibFilter === 'franchises';
+  const showingHome = activeTab === 'home' || (browsingFranchises && Boolean(expandedFranchise));
+  const franchiseQuery = useQuery({
+    queryKey: ['franchise-catalog'],
+    queryFn: nexusApi.getFranchiseCatalog,
+    enabled: browsingFranchises,
+  });
+  const franchiseShelves = useMemo(
+    () =>
+      (franchiseQuery.data ?? [])
+        .filter((entry) => !entry.is_hidden)
+        .map((entry) => entry.shelf)
+        .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')),
+    [franchiseQuery.data],
+  );
+  const safeFranchiseIndex = Math.min(franchiseIndex, Math.max(0, franchiseShelves.length - 1));
   const libraryQuery = useQuery({
     queryKey: ['games', 'console-lib', currentLibFilter],
-    enabled: activeTab === 'library',
+    enabled: activeTab === 'library' && !browsingFranchises,
     queryFn: () => {
       const providerId =
         currentLibFilter === 'steam' ||
@@ -572,9 +598,7 @@ export function ConsoleModePage() {
   }, []);
 
   // Home Rows
-  type HomeRow =
-    | { kind: 'franchises'; id: string; label: string; shelves: FranchiseShelf[] }
-    | { kind: 'games'; id: string; label: string; games: GameCardSummary[]; entries?: Entry[] };
+  type HomeRow = ConsoleHomeRow;
 
   const sagaTabs = useMemo(() => {
     if (!expandedFranchise) return [];
@@ -623,12 +647,12 @@ export function ConsoleModePage() {
         games: dash.continue_playing,
       });
     }
-    if (dash?.franchise_shelves?.length) {
+    if (dash) {
       list.push({
         kind: 'franchises',
         id: 'franchises',
         label: 'Suas Franquias e Sagas',
-        shelves: dash.franchise_shelves,
+        shelves: dash.franchise_shelves ?? [],
       });
     }
     if (installed.length) {
@@ -699,23 +723,22 @@ export function ConsoleModePage() {
       const row = available.get(id);
       if (!row) return [];
       if (row.kind === 'franchises' && id === 'franchises')
-        return [{ ...row, shelves: home.prioritize(row.shelves) }];
+        return [consoleFranchiseHomeRow({ ...row, shelves: home.prioritize(row.shelves) })];
       return [row];
     });
   }
   const safeHomeRowIdx = homeRows.length > 0 ? Math.min(homeRowIdx, homeRows.length - 1) : 0;
   const activeHomeRow = homeRows[safeHomeRowIdx];
-  const activeHomeLen = activeHomeRow
-    ? activeHomeRow.kind === 'franchises'
-      ? activeHomeRow.shelves.length
-      : activeHomeRow.games.length
-    : 0;
+  const activeHomeLen = activeHomeRow ? homeRowLength(activeHomeRow) : 0;
   const homeColIdx = homeColumns[activeHomeRow?.id ?? ''] ?? 0;
   const setHomeColIdx = (next: number | ((current: number) => number)) => {
     if (!activeHomeRow) return;
     setHomeColumns((columns) => ({
       ...columns,
-      [activeHomeRow.id]: typeof next === 'function' ? next(columns[activeHomeRow.id] ?? 0) : next,
+      [activeHomeRow.id]:
+        typeof next === 'function'
+          ? next(Math.min(columns[activeHomeRow.id] ?? 0, Math.max(0, activeHomeLen - 1)))
+          : next,
     }));
   };
   const safeHomeColIdx = activeHomeLen > 0 ? Math.min(homeColIdx, activeHomeLen - 1) : 0;
@@ -729,6 +752,31 @@ export function ConsoleModePage() {
 
   const focusedHomeFranchise: FranchiseShelf | null =
     activeHomeRow?.kind === 'franchises' ? (activeHomeRow.shelves[safeHomeColIdx] ?? null) : null;
+
+  const focusedAllFranchises =
+    showingHome &&
+    activeHomeRow?.kind === 'franchises' &&
+    activeHomeRow.showAll &&
+    safeHomeColIdx === activeHomeRow.shelves.length;
+
+  const openAllFranchises = () => {
+    setActiveTab('library');
+    setLibFilterIdx(LIBRARY_FILTERS.findIndex((filter) => filter.id === 'franchises'));
+    setExpandedFranchise(null);
+  };
+  const openLibraryFranchise = (index: number) => {
+    const shelf = franchiseShelves[index];
+    if (!shelf) return;
+    setFranchiseIndex(index);
+    homeReturnRow.current = safeHomeRowIdx;
+    setExpandedFranchise(shelf);
+    setExpandedSubIdx(0);
+    setHomeRowIdx(0);
+  };
+  const closeTimeline = () => {
+    setExpandedFranchise(null);
+    setHomeRowIdx(homeReturnRow.current);
+  };
 
   // Filtered tab lists
   const retroGames = useMemo(
@@ -1109,6 +1157,7 @@ export function ConsoleModePage() {
   }, [activeTab, gridIdx, settingsIdx, safeWishlistIdx]);
 
   const selectTab = (tab: ConsoleTabId) => {
+    if (expandedFranchise) closeTimeline();
     setActiveTab(tab);
     setGridIdx(0);
     setSettingsIdx(0);
@@ -1121,7 +1170,8 @@ export function ConsoleModePage() {
   };
 
   const switchSubTab = (delta: number) => {
-    if (activeTab === 'home' && expandedFranchise && sagaTabs.length > 1) {
+    if (showingHome && expandedFranchise) {
+      if (sagaTabs.length <= 1) return;
       const total = sagaTabs.length;
       setExpandedSubIdx((i) => (i + delta + total) % total);
       return;
@@ -1165,8 +1215,15 @@ export function ConsoleModePage() {
       onMenu: () => setSectionsOpen(true),
       onLeft: () => {
         if (activeTab === 'achievements') return moveAchievement('left');
-        if (activeTab === 'library' || browsingRetro) return moveCatalog('left');
-        if (activeTab === 'home') {
+        if (browsingFranchises && !expandedFranchise) {
+          if (!franchiseShelves.length) return;
+          setFranchiseIndex(
+            libraryNeighbor(safeFranchiseIndex, franchiseShelves.length, franchiseColumns, 'left'),
+          );
+          return;
+        }
+        if (!showingHome && (activeTab === 'library' || browsingRetro)) return moveCatalog('left');
+        if (showingHome) {
           setHomeColIdx((c) => Math.max(0, c - 1));
         } else if (activeTab === 'settings') {
           if (focusedSetting.id === 'theme') {
@@ -1197,8 +1254,15 @@ export function ConsoleModePage() {
       },
       onRight: () => {
         if (activeTab === 'achievements') return moveAchievement('right');
-        if (activeTab === 'library' || browsingRetro) return moveCatalog('right');
-        if (activeTab === 'home') {
+        if (browsingFranchises && !expandedFranchise) {
+          if (!franchiseShelves.length) return;
+          setFranchiseIndex(
+            libraryNeighbor(safeFranchiseIndex, franchiseShelves.length, franchiseColumns, 'right'),
+          );
+          return;
+        }
+        if (!showingHome && (activeTab === 'library' || browsingRetro)) return moveCatalog('right');
+        if (showingHome) {
           setHomeColIdx((c) => Math.min(Math.max(0, activeHomeLen - 1), c + 1));
         } else if (activeTab === 'settings') {
           if (
@@ -1215,8 +1279,15 @@ export function ConsoleModePage() {
       },
       onUp: () => {
         if (activeTab === 'achievements') return moveAchievement('up');
-        if (activeTab === 'library' || browsingRetro) return moveCatalog('up');
-        if (activeTab === 'home') {
+        if (browsingFranchises && !expandedFranchise) {
+          if (!franchiseShelves.length) return;
+          setFranchiseIndex(
+            libraryNeighbor(safeFranchiseIndex, franchiseShelves.length, franchiseColumns, 'up'),
+          );
+          return;
+        }
+        if (!showingHome && (activeTab === 'library' || browsingRetro)) return moveCatalog('up');
+        if (showingHome) {
           if (safeHomeRowIdx > 0) {
             setHomeRowIdx(safeHomeRowIdx - 1);
           }
@@ -1230,8 +1301,15 @@ export function ConsoleModePage() {
       },
       onDown: () => {
         if (activeTab === 'achievements') return moveAchievement('down');
-        if (activeTab === 'library' || browsingRetro) return moveCatalog('down');
-        if (activeTab === 'home') {
+        if (browsingFranchises && !expandedFranchise) {
+          if (!franchiseShelves.length) return;
+          setFranchiseIndex(
+            libraryNeighbor(safeFranchiseIndex, franchiseShelves.length, franchiseColumns, 'down'),
+          );
+          return;
+        }
+        if (!showingHome && (activeTab === 'library' || browsingRetro)) return moveCatalog('down');
+        if (showingHome) {
           if (safeHomeRowIdx < homeRows.length - 1) {
             setHomeRowIdx(safeHomeRowIdx + 1);
           }
@@ -1244,8 +1322,10 @@ export function ConsoleModePage() {
         }
       },
       onConfirm: () => {
-        if (activeTab === 'home') {
-          if (focusedHomeFranchise) {
+        if (showingHome) {
+          if (!expandedFranchise && focusedAllFranchises) {
+            openAllFranchises();
+          } else if (focusedHomeFranchise) {
             homeReturnRow.current = safeHomeRowIdx;
             setExpandedFranchise(focusedHomeFranchise);
             setExpandedSubIdx(0);
@@ -1253,6 +1333,11 @@ export function ConsoleModePage() {
           } else if (focusedHomeGame) {
             setDetailGameId(focusedHomeGame.id);
           }
+          return;
+        }
+        if (browsingFranchises) {
+          if (franchiseQuery.isError) void franchiseQuery.refetch();
+          else openLibraryFranchise(safeFranchiseIndex);
           return;
         }
         if (activeTab === 'library' || browsingRetro) {
@@ -1294,16 +1379,16 @@ export function ConsoleModePage() {
           setAddWishlistOpen(true);
           return;
         }
-        if (activeTab === 'home' && (expandedFranchise || focusedHomeFranchise)) {
+        if (showingHome && (expandedFranchise || focusedHomeFranchise)) {
           setFranchiseBgModalShelf(expandedFranchise ?? focusedHomeFranchise);
           return;
         }
-        if (activeTab === 'home' && focusedHomeGame) {
+        if (showingHome && focusedHomeGame) {
           toggleFavMutation.mutate({
             id: focusedHomeGame.id,
             next: !focusedHomeGame.is_favorite,
           });
-        } else if (activeTab === 'library' && catalogGames[catalogIndex]) {
+        } else if (activeTab === 'library' && !browsingFranchises && catalogGames[catalogIndex]) {
           const g = catalogGames[catalogIndex];
           toggleFavMutation.mutate({ id: g.id, next: !g.is_favorite });
         }
@@ -1313,18 +1398,17 @@ export function ConsoleModePage() {
           if (!syncWishlistMutation.isPending) syncWishlistMutation.mutate();
           return;
         }
-        if (activeTab === 'home' && focusedHomeGame && !focusedHomeFranchise) {
+        if (showingHome && focusedHomeGame && !focusedHomeFranchise) {
           if (focusedHomeGame.is_installed) {
             if (!launchMutation.isPending) launchMutation.mutate(focusedHomeGame.id);
           } else setDetailGameId(focusedHomeGame.id);
-        } else if (activeTab === 'library' && catalogGames[catalogIndex])
+        } else if (activeTab === 'library' && !browsingFranchises && catalogGames[catalogIndex])
           openCatalogGame(catalogIndex);
         else if (browsingRetro) setRetroToolsOpen(true);
       },
       onBack: () => {
-        if (activeTab === 'home' && expandedFranchise) {
-          setExpandedFranchise(null);
-          setHomeRowIdx(homeReturnRow.current);
+        if (showingHome && expandedFranchise) {
+          closeTimeline();
           return;
         }
         if (browsingRetro && !systemShelfFocused) {
@@ -1356,11 +1440,12 @@ export function ConsoleModePage() {
       activeTab === 'storage',
   );
 
-  const heroGame =
-    activeTab === 'home'
-      ? home.banner?.banner_cache_path || home.banner?.cover_cache_path
-        ? home.banner
-        : focusedHomeGame
+  const heroGame = showingHome
+    ? home.banner?.banner_cache_path || home.banner?.cover_cache_path
+      ? home.banner
+      : focusedHomeGame
+    : browsingFranchises
+      ? franchiseShelves[safeFranchiseIndex]?.games[0]
       : activeTab === 'library' || browsingRetro
         ? catalogGames[catalogIndex]
         : null;
@@ -1370,13 +1455,16 @@ export function ConsoleModePage() {
     | { kind: 'url'; url: string }
     | null;
 
-  const backdropShelf = expandedFranchise ?? focusedHomeFranchise;
-  const targetBackdrop: BackdropTarget =
-    activeTab === 'home' && backdropShelf
-      ? resolveFranchiseBackdrop(backdropShelf, franchiseBgMap)
-      : heroGame && (heroGame.banner_cache_path || heroGame.cover_cache_path)
-        ? { kind: 'game', game: heroGame }
-        : null;
+  const backdropShelf = showingHome
+    ? (expandedFranchise ?? focusedHomeFranchise)
+    : browsingFranchises
+      ? franchiseShelves[safeFranchiseIndex]
+      : null;
+  const targetBackdrop: BackdropTarget = backdropShelf
+    ? resolveFranchiseBackdrop(backdropShelf, franchiseBgMap)
+    : heroGame && (heroGame.banner_cache_path || heroGame.cover_cache_path)
+      ? { kind: 'game', game: heroGame }
+      : null;
 
   // Debounce full-screen backdrop artwork by 140ms so rapid D-pad scrolling never
   // triggers full-resolution banner decodes on intermediate cards.
@@ -1919,13 +2007,13 @@ export function ConsoleModePage() {
           data-section={activeTab}
           className="nexus-page relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden"
         >
-          {activeTab !== 'home' && (
+          {!showingHome && (
             <h1 className="nexus-section-title">
               {CONSOLE_TABS.find((t) => t.id === activeTab)?.label}
             </h1>
           )}
           {/* ================= HOME TAB ================= */}
-          {activeTab === 'home' && (
+          {showingHome && (
             <div className="flex min-h-0 flex-1 flex-col">
               <div className="console-home-hero">
                 <p className="type-meta font-medium text-ink-secondary">
@@ -1937,9 +2025,13 @@ export function ConsoleModePage() {
                 </p>
                 <h1
                   className="console-title-art"
-                  aria-label={focusedHomeFranchise?.name ?? focusedHomeGame?.canonical_title}
+                  aria-label={
+                    (focusedAllFranchises
+                      ? 'Ver todas as franquias'
+                      : focusedHomeFranchise?.name) ?? focusedHomeGame?.canonical_title
+                  }
                 >
-                  {focusedHomeFranchise?.name ??
+                  {(focusedAllFranchises ? 'Ver todas as franquias' : focusedHomeFranchise?.name) ??
                     (focusedHomeGame ? (
                       <GameArtwork
                         key={focusedHomeGame.id}
@@ -1960,14 +2052,7 @@ export function ConsoleModePage() {
 
               {expandedFranchise && (
                 <div className="console-saga-actions flex items-center gap-4 px-10 py-2">
-                  <button
-                    type="button"
-                    className="console-button"
-                    onClick={() => {
-                      setExpandedFranchise(null);
-                      setHomeRowIdx(homeReturnRow.current);
-                    }}
-                  >
+                  <button type="button" className="console-button" onClick={closeTimeline}>
                     ← {expandedFranchise.id.startsWith('collection:') ? 'Coleções' : 'Franquias'}{' '}
                     <ControllerButton button="B" />
                   </button>
@@ -2003,6 +2088,9 @@ export function ConsoleModePage() {
                   As fileiras visíveis estão vazias. Use Personalizar para escolher outras.
                 </Notice>
               )}
+              {expandedFranchise && !expandedFranchise.games.length && (
+                <Notice>Esta franquia ainda não tem jogos.</Notice>
+              )}
               <ConsoleHomeRows
                 size={home.value.size}
                 rows={homeRows}
@@ -2013,6 +2101,7 @@ export function ConsoleModePage() {
                   setHomeColumns((prev) => ({ ...prev, [homeRows[row].id]: col }));
                 }}
                 onOpenGame={setDetailGameId}
+                onOpenAllFranchises={openAllFranchises}
                 onOpenFranchise={(shelf) => {
                   homeReturnRow.current = safeHomeRowIdx;
                   setExpandedFranchise(shelf);
@@ -2024,7 +2113,7 @@ export function ConsoleModePage() {
           )}
 
           {/* ================= LIBRARY TAB (LT / RT filters + PC-grade Full-Bleed Poster Grid) ================= */}
-          {(activeTab === 'library' || browsingRetro) && (
+          {!showingHome && (activeTab === 'library' || browsingRetro) && (
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-10 py-5">
               <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                 <TriggerBar
@@ -2050,10 +2139,16 @@ export function ConsoleModePage() {
                     </button>
                   </div>
                 )}
-                {catalogQuery.isSuccess && (
-                  <span className="text-sm tabular-nums text-ink-secondary">
-                    {catalogGames.length} {catalogFilter === 'software' ? 'aplicativos' : 'jogos'}
+                {browsingFranchises ? (
+                  <span className="text-sm text-ink-secondary">
+                    {franchiseShelves.length} franquias
                   </span>
+                ) : (
+                  catalogQuery.isSuccess && (
+                    <span className="text-sm tabular-nums text-ink-secondary">
+                      {catalogGames.length} {catalogFilter === 'software' ? 'aplicativos' : 'jogos'}
+                    </span>
+                  )
                 )}
               </div>
               {browsingRetro && selectedSystem && (
@@ -2067,7 +2162,28 @@ export function ConsoleModePage() {
                   }}
                 />
               )}
-              {catalogQuery.isPending ? (
+              {browsingFranchises ? (
+                franchiseQuery.isPending ? (
+                  <Loading>Carregando franquias.</Loading>
+                ) : franchiseQuery.isError ? (
+                  <button
+                    type="button"
+                    className="console-button self-start"
+                    onClick={() => void franchiseQuery.refetch()}
+                  >
+                    Falha ao carregar franquias — Tentar novamente <ControllerButton button="A" />
+                  </button>
+                ) : !franchiseShelves.length ? (
+                  <Notice>Nenhuma franquia visível na biblioteca.</Notice>
+                ) : (
+                  <ConsoleFranchiseGrid
+                    shelves={franchiseShelves}
+                    selected={safeFranchiseIndex}
+                    onColumns={setFranchiseColumns}
+                    onOpen={openLibraryFranchise}
+                  />
+                )
+              ) : catalogQuery.isPending ? (
                 <Loading>Carregando biblioteca…</Loading>
               ) : catalogQuery.isError ? (
                 <button
@@ -2600,7 +2716,9 @@ export function ConsoleModePage() {
               <b>
                 <ControllerButton button="A" />
               </b>{' '}
-              {activeTab === 'home' && !focusedHomeFranchise ? 'Detalhes' : 'Selecionar'}
+              {showingHome && !focusedHomeFranchise && !focusedAllFranchises
+                ? 'Detalhes'
+                : 'Selecionar'}
             </span>
             {activeTab === 'home' && focusedHomeFranchise && (
               <button
@@ -2617,7 +2735,7 @@ export function ConsoleModePage() {
                 {focusedHomeGame.is_favorite ? 'Desfavoritar' : 'Favoritar'}
               </span>
             )}
-            {activeTab === 'home' && !focusedHomeFranchise && focusedHomeGame?.is_installed && (
+            {showingHome && !focusedHomeFranchise && focusedHomeGame?.is_installed && (
               <span>
                 <b>
                   <ControllerButton button="Y" />

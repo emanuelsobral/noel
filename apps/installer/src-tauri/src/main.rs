@@ -15,6 +15,8 @@ use winreg::enums::{HKEY_CURRENT_USER, KEY_READ};
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 const PAYLOAD_ZLIB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/noel.zlib"));
+const WEBVIEW2_LOADER: &[u8] =
+    include_bytes!(concat!(env!("OUT_DIR"), "/noel-webview2-loader.dll"));
 const PAYLOAD_UNCOMPRESSED_SIZE_STR: &str = env!("NOEL_PAYLOAD_UNCOMPRESSED_SIZE");
 const UNINSTALL_REG_PATH: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Noel";
 
@@ -215,6 +217,13 @@ async fn start_install(
             .flush()
             .map_err(|e| format!("Falha ao finalizar Noel.exe: {e}"))?;
         drop(out_file);
+        if written != expected_total {
+            return Err("O tamanho do aplicativo extraído não corresponde ao pacote.".into());
+        }
+        if !WEBVIEW2_LOADER.is_empty() {
+            std::fs::write(target_dir.join("WebView2Loader.dll"), WEBVIEW2_LOADER)
+                .map_err(|e| format!("Falha ao instalar WebView2Loader.dll: {e}"))?;
+        }
 
         emit_progress(&app_clone, 82, "Preparando desinstalador...");
         let uninstaller_exe = target_dir.join("Noel-Uninstall.exe");

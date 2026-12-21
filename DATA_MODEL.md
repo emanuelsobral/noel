@@ -1,5 +1,11 @@
 # DATA_MODEL.md — Modelo Universal de Jogos e Persistência SQLite
 
+## Central de Franquias — migração 0014
+
+- `franchise_preferences`: ID automático (slug estável) ou `custom:<uuid>`, nome, chave normalizada única, marcadores de criação manual e ocultação.
+- `franchise_membership_overrides`: chave composta franquia + ID canônico do jogo, ação include/exclude; FKs com cascata e índice por jogo. As alterações são transacionais, não alteram propriedade, instalação, horas nem conquistas. Remover a preferência automática restaura a classificação sem apagar jogos; fusões de jogos preservam os vínculos, com exclusões prevalecendo em conflitos.
+- Catálogo e dashboard usam a mesma composição da classificação automática com preferências manuais; franquias criadas ou já editadas podem conter um único jogo ou ficar vazias (vazias não são exibidas na Home).
+
 ## D2 · Classificação manual · 14/12/2026
 
 Sem migração. O campo `games.game_kind` recebe `manual` para jogo manual e `software` para aplicativo. A origem continua sendo `manual`. A edição atualiza o mesmo ID em transação. As consultas de deduplicação por caminho e título separam software de jogos. Na ausência de `is_software`, o cadastro manual mantém o comportamento anterior de jogo.

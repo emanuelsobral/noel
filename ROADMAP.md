@@ -1,12 +1,23 @@
 # ROADMAP.md — Plano Progressivo de Implementação
 
-## Futuro — Central de Franquias (F1–F3)
+## Correção de inicialização — 21/12/2026
 
-Planejamento registrado em 20/12/2026. Não iniciado; implementar somente em uma futura atualização autorizada.
+- [x] Corrigir release Tauri sem custom-protocol (ERR_CONNECTION_REFUSED).
+- [x] Gerar v0.1.8 e validar abertura nativa do executável, acesso à Central e UI do instalador final sem instalar.
+- [ ] Confirmar atualização sobre a instalação real e publicar após autorização.
 
-- [ ] **F1 — Acesso pela Home:** manter um bloco compacto de franquias em destaque e incluir o botão **Mostrar todas**, sem limitar o catálogo reconhecido pelo backend. Definir a quantidade de destaques quando o layout for revisado.
-- [ ] **F2 — Página exclusiva de franquias:** apresentar todas as franquias em uma grade com busca, ordenação e navegação fluida para bibliotecas extensas, tanto no PC quanto no Console. Abrir cada franquia em sua linha do tempo existente; preservar fundos personalizados e categorias.
-- [ ] **F3 — Gerenciamento de franquias:** permitir ocultar ou remover da franquia jogos associados incorretamente, adicionar jogos da biblioteca a franquias existentes e criar franquias personalizadas que ainda não estejam mapeadas. As escolhas manuais devem persistir após novas sincronizações, sem excluir jogos, instalações, horas, conquistas ou vínculos da biblioteca. Permitir desfazer exclusões e restaurar a classificação automática.
+## Central de Franquias (F1-F3) — implementação PC iniciada em 20/12/2026
+
+- [x] **F1 — Acesso pela Home PC:** botão Mostrar todas; a seleção continua abrindo a timeline existente. O carrossel permanece integral por enquanto, preservando a remoção anterior do limite.
+- [x] **F2 — Página Biblioteca > Franquias no PC:** grade incremental, busca, filtros e ordenação; abre a mesma timeline, com fundos e categorias existentes.
+- [x] **F3 — Gerenciamento PC:** criar franquias, ocultar franquias e jogos, incluir/retirar vínculos manuais, restaurar a classificação automática; migração SQLite e regressões implementadas.
+- [x] Testes Rust executáveis e migração/dashboard em cópia íntegra da biblioteca real.
+- [ ] Validar visualmente a Central F1-F3 no aplicativo nativo.
+- [x] Adaptar a Central à Biblioteca do Console, Home com 25 franquias + atalho e validar navegação por teclado equivalente ao controle e abertura nativa.
+- [ ] Validar com controle físico e TV.
+- [x] Empacotar e validar abertura nativa da versão 0.1.9.
+- [x] Gerar executável, instalador, ZIP portátil, release notes e SHA-256 da versão 0.1.7.
+- [ ] Publicar a versão após autorização do usuário.
 
 ## Correção de franquias — 20/12/2026
 
@@ -247,3 +258,7 @@ Home aprovada. Página do jogo implementada e em revisão, com ação principal 
 ### Galerias automáticas — 2026-12-04
 
 Manutenção pós-Fase 6 implementou a busca automática da galeria, o cache por instalação e a identificação de referências IGDB/RAWG para ISOs e Recomps.
+
+### Manutenção de franquias — Console (21/12/2026)
+
+Central de franquias acessível dentro da Biblioteca Console e pelo último card da Home (25 franquias + atalho). Catálogo sem limite de apresentação; timeline compartilhada e retorno à seleção preservados. Não inicia nova fase.
