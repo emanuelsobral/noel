@@ -370,7 +370,7 @@ impl LaunchEngine {
                 )
             }
             LaunchTargetKind::ValidatedExecutable => {
-                let is_recomp = matches!(installation.provider_id.as_str(), "recomps" | "gamewave");
+                let is_recomp = installation.provider_id == "recomps";
                 let exe = if is_recomp {
                     validate_recomp_launch_path(&target.target_value)?
                 } else {
@@ -581,7 +581,7 @@ impl LaunchEngine {
         Ok(uri)
     }
 
-    /// Opens a validated external `https://` URL (e.g. a GameWave web game or project page)
+    /// Opens a validated external `https://` URL (e.g. a project page)
     /// strictly in the user's default browser — NEVER inside NEXUS's privileged WebView.
     pub fn open_external_url(&self, raw_url: &str) -> Result<String, CoreError> {
         let validated = validate_external_https_url(raw_url)?;
@@ -590,7 +590,7 @@ impl LaunchEngine {
         Ok(validated)
     }
 
-    /// Launches the detected client executable of a registered provider (e.g., `gamewave`, `hydra`),
+    /// Launches the detected client executable of a registered provider (e.g., `hydra`),
     /// strictly resolved from SQLite (`providers.client_exe_path`) and validated as an `.exe`.
     pub async fn launch_provider_client(&self, provider_id: &str) -> Result<u32, CoreError> {
         let providers = self.db.list_provider_statuses().await?;

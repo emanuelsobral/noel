@@ -1,19 +1,19 @@
 import { expect, it } from 'vitest';
-import { groupRetroSystems, matchesRetroFilter, retroArtSources } from '../lib/consoleRetro';
+import {
+  groupRetroSystems,
+  matchesRetroFilter,
+  retroArtSources,
+  retroSystemKey,
+} from '../lib/consoleRetro';
 
-it('shows installed native GameWave ports in Recomps and excludes the web and uninstalled catalog', () => {
-  const port = { provider_ids: ['gamewave'], game_kind: 'native' as const, is_installed: true };
-  expect(matchesRetroFilter(port, 'recomps')).toBe(true);
-  expect(matchesRetroFilter(port, 'classics')).toBe(false);
-  expect(matchesRetroFilter({ ...port, is_installed: false }, 'all')).toBe(false);
-  expect(matchesRetroFilter({ ...port, game_kind: 'web_game' }, 'all')).toBe(false);
+it('shows native recomps only in the Recomps and All filters', () => {
+  const recomp = { provider_ids: ['recomps'] };
+  expect(matchesRetroFilter(recomp, 'recomps')).toBe(true);
+  expect(matchesRetroFilter(recomp, 'classics')).toBe(false);
+  expect(matchesRetroFilter(recomp, 'all')).toBe(true);
 });
 it('keeps registered ROMs and manual recomps visible and honors the selected source on grouped games', () => {
-  const game = {
-    provider_ids: ['classics', 'gamewave'],
-    game_kind: 'emulated' as const,
-    is_installed: false,
-  };
+  const game = { provider_ids: ['classics'] };
   expect(matchesRetroFilter(game, 'classics')).toBe(true);
   expect(matchesRetroFilter(game, 'recomps')).toBe(false);
   expect(matchesRetroFilter({ ...game, provider_ids: ['recomps'] }, 'recomps')).toBe(true);
@@ -27,6 +27,10 @@ it('groups aliases while keeping other systems and unlabeled games accessible', 
   expect(groups.find((system) => system.key === 'gc')?.games).toHaveLength(2);
   expect(groups).toHaveLength(4);
   expect(groups.at(-1)?.name).toBe('Outros sistemas');
+});
+it('maps Xbox Series S and X to the Xbox One art', () => {
+  expect(retroSystemKey('Xbox Series S')).toBe('xboxone');
+  expect(retroSystemKey('Xbox Series X')).toBe('xboxone');
 });
 it('uses the console before its logo and selects the appropriate carousel variant', () => {
   expect(retroArtSources('gc', 'hero').map((url) => url.split('/').slice(-2).join('/'))).toEqual([

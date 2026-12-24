@@ -60,13 +60,11 @@ export const CONSOLE_SYSTEM_FAMILIES: readonly ConsoleSystemFamily[] = [
 export const CONSOLE_SYSTEM_OPTIONS = CONSOLE_SYSTEM_FAMILIES.flatMap((f) => [...f.systems]);
 
 export function matchesRetroFilter(
-  game: Pick<GameCardSummary, 'provider_ids' | 'game_kind' | 'is_installed'>,
+  game: Pick<GameCardSummary, 'provider_ids'>,
   filter: RetroFilterId,
 ) {
   const classic = game.provider_ids.includes('classics');
-  const recomp =
-    game.provider_ids.includes('recomps') ||
-    (game.provider_ids.includes('gamewave') && game.is_installed && game.game_kind !== 'web_game');
+  const recomp = game.provider_ids.includes('recomps');
   return (filter !== 'recomps' && classic) || (filter !== 'classics' && recomp);
 }
 
@@ -101,6 +99,8 @@ const aliases = new Map(
     xboxone: 'xboxone',
     'xboxseriesx|s': 'xboxone',
     xboxseriesxs: 'xboxone',
+    xboxseriess: 'xboxone',
+    xboxseriesx: 'xboxone',
     'pc/ports': 'pc',
     segadreamcast: 'dreamcast',
     segasaturn: 'saturn',

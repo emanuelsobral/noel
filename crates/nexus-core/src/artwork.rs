@@ -775,7 +775,7 @@ impl ArtworkService {
     }
 
     /// Automatically populates the first SteamGridDB artwork (cover, banner, logo) for games of
-    /// specialized local providers (e.g., `hydra`, `gamewave`) that don't ship local covers.
+    /// specialized local providers (e.g., `hydra`) that don't ship local covers.
     /// - Uses verified `cover_url` from `source_metadata_json` directly if available (no API key needed).
     /// - When a SteamGridDB API key is configured in Windows Credential Manager, resolves the game
     ///   (by exact Steam AppID first, then title search) and caches the first Grid, Hero, and Logo.
@@ -824,7 +824,7 @@ impl ArtworkService {
 
             let mut any_updated = false;
 
-            // 1. Direct verified SteamGridDB CDN cover_url embedded in provider metadata (e.g., GameWave library.json)
+            // 1. Direct verified SteamGridDB CDN cover_url embedded in provider metadata
             if needs_cover {
                 let meta_cover = self
                     .db

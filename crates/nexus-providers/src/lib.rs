@@ -5,7 +5,6 @@ pub mod ea;
 pub mod epic;
 pub mod error;
 pub mod galaxy_cache;
-pub mod gamewave;
 pub mod gog;
 pub mod horizon;
 pub mod hydra;
@@ -26,7 +25,6 @@ pub use dependencies::{DetectedLauncherDependency, detect_installation_dependenc
 pub use ea::EaProvider;
 pub use epic::EpicProvider;
 pub use error::ProviderError;
-pub use gamewave::GameWaveProvider;
 pub use gog::GogProvider;
 pub use horizon::HorizonProvider;
 pub use hydra::HydraProvider;

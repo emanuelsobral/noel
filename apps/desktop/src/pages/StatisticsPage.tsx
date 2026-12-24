@@ -39,7 +39,6 @@ const PLATFORM_COLORS: Record<string, string> = {
   classics: '#EC4899',
   recomps: '#14B8A6',
   hydra: '#FB7185',
-  gamewave: '#22D3EE',
   manual: '#94A0B8',
 };
 

@@ -131,8 +131,8 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
       software_only: softwareOnly,
       search: search.trim() ? search.trim() : null,
       provider_id: providerFilter,
-      // Hydra and GameWave live in their own dedicated tabs so they don't clutter main Library
-      exclude_providers: providerFilter ? [] : ['hydra', 'gamewave'],
+      // Hydra lives in its own dedicated tab so it doesn't clutter main Library
+      exclude_providers: providerFilter ? [] : ['hydra'],
       installed_only: installedOnly || (!formerGamePassOnly && installFilter === 'installed'),
       not_installed_only:
         !formerGamePassOnly && !installedOnly && installFilter === 'not_installed',
@@ -303,7 +303,6 @@ export function LibraryPage({ installedOnly = false }: LibraryPageProps) {
       (providersQuery.data ?? []).filter(
         (p) =>
           p.id !== 'hydra' &&
-          p.id !== 'gamewave' &&
           (p.implementation_status === 'implemented' ||
             p.implementation_status === 'experimental' ||
             p.total_games_count > 0),

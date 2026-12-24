@@ -2,7 +2,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
   Check,
-  Compass,
   FolderOpen,
   FolderSearch,
   FolderSync,
@@ -41,7 +40,7 @@ import type {
   ScannedLocalGameCandidate,
 } from '../types/ipc';
 
-type OriginFilter = 'all' | 'recomps' | 'gamewave' | 'unavailable';
+type OriginFilter = 'all' | 'recomps' | 'unavailable';
 
 const CONSOLE_ORIGINS = [
   'PlayStation 5',
@@ -54,6 +53,8 @@ const CONSOLE_ORIGINS = [
   'Nintendo Switch',
   'Xbox 360',
   'Xbox / Xbox One',
+  'Xbox Series S',
+  'Xbox Series X',
   'Dreamcast',
   'SNES / NES',
   'GBA / DS',
@@ -106,9 +107,8 @@ export function RecompsPage() {
   const filter: LibraryFilter = useMemo(
     () => ({
       search: localSearch.trim() ? localSearch.trim() : null,
-      provider_id: originFilter === 'recomps' || originFilter === 'gamewave' ? originFilter : null,
-      provider_ids:
-        originFilter === 'all' || originFilter === 'unavailable' ? ['recomps', 'gamewave'] : [],
+      provider_id: originFilter === 'recomps' ? 'recomps' : null,
+      provider_ids: originFilter === 'all' || originFilter === 'unavailable' ? ['recomps'] : [],
       installed_only: false,
       favorites_only: false,
       include_hidden: false,
@@ -167,15 +167,6 @@ export function RecompsPage() {
     }, 45_000);
     return () => window.clearInterval(timer);
   }, [queryClient]);
-
-  const refreshGameWaveMutation = useMutation({
-    mutationFn: () => nexusApi.runDiscovery('gamewave'),
-    onSuccess: () => {
-      setFeedback('Portes nativos do GameWave sincronizados com sucesso.');
-      invalidateAll();
-    },
-    onError: (err) => setFeedback(err instanceof Error ? err.message : String(err)),
-  });
 
   const addRecompMutation = useMutation({
     mutationFn: () => {
@@ -454,10 +445,6 @@ export function RecompsPage() {
     () => availableGames.filter((g) => g.provider_ids.includes('recomps')).length,
     [availableGames],
   );
-  const gamewaveCount = useMemo(
-    () => availableGames.filter((g) => g.provider_ids.includes('gamewave')).length,
-    [availableGames],
-  );
   const exclusions = exclusionsQuery.data ?? [];
 
   return (
@@ -488,8 +475,8 @@ export function RecompsPage() {
           </div>
           <p className="mt-1 text-xs text-ink-secondary">
             Central dedicada a recompilações nativas e portes de PC (Zelda 64, Sonic Unleashed,
-            OpenGOAL, Ship of Harkinian, CBFD-Recompiled) — unificando seus Recomps locais (
-            {customCount}) com os instalados pelo GameWave ({gamewaveCount}).
+            OpenGOAL, Ship of Harkinian, CBFD-Recompiled) — {customCount} Recomp(s) local(is)
+            instalado(s).
           </p>
         </div>
 
@@ -525,19 +512,6 @@ export function RecompsPage() {
             Verificar instalações
           </button>
 
-          <button
-            type="button"
-            disabled={refreshGameWaveMutation.isPending}
-            onClick={() => refreshGameWaveMutation.mutate()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-subtle-border bg-elevated px-3 py-2 text-xs font-medium text-ink-primary hover:border-[#3A4868]"
-            title="Atualizar portes instalados do GameWave"
-          >
-            <RefreshCw
-              className={`h-3.5 w-3.5 ${refreshGameWaveMutation.isPending ? 'motion-safe:animate-spin' : ''}`}
-            />
-            Sincronizar GameWave
-          </button>
-
           {exclusions.length > 0 && (
             <button
               type="button"
@@ -549,14 +523,6 @@ export function RecompsPage() {
               Exclusões ({exclusions.length})
             </button>
           )}
-
-          <Link
-            to="/gamewave"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-subtle-border bg-surface px-3 py-2 text-xs font-medium text-ink-secondary hover:border-[#3A4868] hover:text-ink-primary"
-          >
-            <Compass className="h-3.5 w-3.5" />
-            Catálogo GameWave
-          </Link>
         </div>
       </div>
 
@@ -587,7 +553,6 @@ export function RecompsPage() {
               Acesso rápido:
             </span>
             {availableGames.map((g) => {
-              const isUserRecomp = g.provider_ids.includes('recomps');
               return (
                 <div
                   key={g.id}
@@ -604,7 +569,7 @@ export function RecompsPage() {
                     {g.canonical_title}
                   </Link>
                   <span className="rounded bg-canvas/70 px-1.5 py-0.5 text-[9px] text-ink-secondary">
-                    {isUserRecomp ? 'Local' : 'GameWave'}
+                    Local
                   </span>
                   <button
                     type="button"
@@ -673,7 +638,6 @@ export function RecompsPage() {
               [
                 { id: 'all', label: `Disponíveis (${availableGames.length})` },
                 { id: 'recomps', label: 'Meus Recomps' },
-                { id: 'gamewave', label: 'GameWave' },
                 { id: 'unavailable', label: `Indisponíveis (${unavailableGames.length})` },
               ] as const
             ).map((opt) => (

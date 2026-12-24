@@ -477,9 +477,9 @@ export function ConsoleModePage() {
         provider_id: null,
         provider_ids:
           currentRetroFilter === 'all'
-            ? ['classics', 'recomps', 'gamewave']
+            ? ['classics', 'recomps']
             : currentRetroFilter === 'recomps'
-              ? ['recomps', 'gamewave']
+              ? ['recomps']
               : ['classics'],
         installed_only: false,
         favorites_only: false,

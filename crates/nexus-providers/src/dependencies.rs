@@ -20,10 +20,7 @@ pub fn detect_installation_dependencies(
     }
 
     // Only cross-check storefront/manual installations against secondary publisher launchers
-    if matches!(
-        owner_provider_id,
-        "hydra" | "gamewave" | "hytale" | "horizon"
-    ) {
+    if matches!(owner_provider_id, "hydra" | "hytale" | "horizon") {
         return Vec::new();
     }
 

@@ -12,14 +12,14 @@ use nexus_domain::{
     BatchArtworkSummary, BatchImportLocalGameItem, BatchImportSummary, ClassicsOverview,
     CollectionView, ConflictResolutionAction, CreateCollectionInput, CreateTagInput,
     CreateWishlistItemInput, DashboardSummary, DiscoverySummary, EmulatorView, ExportBackupResult,
-    GameAchievementSummary, GameCardSummary, GameDetail, GameDlcsView, GameWaveCatalogView,
-    GamerStatisticsOverview, ImportConflictView, LaunchStatusEvent, LibraryFilter,
-    MAX_ARTWORK_BYTES, ManualGameInput, OAuthStartResult, PlaySessionView, ProviderStatusView,
-    RandomizerInput, RandomizerResult, RecompVerificationSummary, ReimportExclusionView,
-    RelocateRecompResult, RemoveRecompResult, RetroAchievementsStatus, RomFolderView,
-    RomScanSummary, SaveBackupRecord, ScannedLocalGameCandidate, SteamGridDbAsset, SteamGridDbGame,
-    SteamGridDbStatus, SteamWebApiStatus, SteamWebApiSyncSummary, StorageOverview,
-    SyncProgressEvent, SyncProviderResult, SyncRunView, SyncSummary, TagView, UpdateGameUserData,
+    GameAchievementSummary, GameCardSummary, GameDetail, GameDlcsView, GamerStatisticsOverview,
+    ImportConflictView, LaunchStatusEvent, LibraryFilter, MAX_ARTWORK_BYTES, ManualGameInput,
+    OAuthStartResult, PlaySessionView, ProviderStatusView, RandomizerInput, RandomizerResult,
+    RecompVerificationSummary, ReimportExclusionView, RelocateRecompResult, RemoveRecompResult,
+    RetroAchievementsStatus, RomFolderView, RomScanSummary, SaveBackupRecord,
+    ScannedLocalGameCandidate, SteamGridDbAsset, SteamGridDbGame, SteamGridDbStatus,
+    SteamWebApiStatus, SteamWebApiSyncSummary, StorageOverview, SyncProgressEvent,
+    SyncProviderResult, SyncRunView, SyncSummary, TagView, UpdateGameUserData,
     UpdateLocalLaunchInput, WishlistItemView, WishlistSyncSummary, detect_valid_image_extension,
 };
 use serde::Serialize;
@@ -523,15 +523,6 @@ async fn launch_provider_client(
     state
         .core
         .launch_provider_client(provider_id.trim())
-        .await
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-async fn get_gamewave_catalog(state: State<'_, AppState>) -> Result<GameWaveCatalogView, String> {
-    state
-        .core
-        .get_gamewave_catalog()
         .await
         .map_err(|e| e.to_string())
 }
@@ -2106,7 +2097,6 @@ pub fn run() {
             open_installation_folder,
             open_external_url,
             launch_provider_client,
-            get_gamewave_catalog,
             get_preference,
             set_preference,
             get_steam_web_api_status,

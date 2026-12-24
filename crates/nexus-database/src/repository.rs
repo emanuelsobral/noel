@@ -906,11 +906,11 @@ impl NexusDatabase {
             }
         }
 
-        // Keep manual, Hydra (LocalUnmanaged), GameWave (community ports), Classics (emulated),
+        // Keep manual, Hydra (LocalUnmanaged), Classics (emulated),
         // and Recomps cleanly isolated from commercial storefronts unless explicitly merged by the user.
         if matches!(
             item.provider_id.as_str(),
-            "manual" | "hydra" | "gamewave" | "classics" | "recomps"
+            "manual" | "hydra" | "classics" | "recomps"
         ) {
             return Ok(None);
         }
@@ -1410,7 +1410,7 @@ impl NexusDatabase {
     /// Automatically merges duplicate canonical entries that belong to the same store provider
     /// and share the exact same `normalize_dedup_title` (e.g. Ubisoft Connect returning both
     /// "Splinter Cell Blacklist" and "Tom Clancy's Splinter Cell Blacklist").
-    /// Skips `classics`, `recomps`, `gamewave`, and `software` to preserve intentional multi-system entries.
+    /// Skips `classics`, `recomps`, and `software` to preserve intentional multi-system entries.
     pub async fn deduplicate_exact_provider_duplicates(&self) -> Result<usize, DatabaseError> {
         let rows = sqlx::query(
             r#"
@@ -1428,7 +1428,7 @@ impl NexusDatabase {
             FROM games g
             JOIN provider_games pg ON pg.game_id = g.id
             WHERE g.game_kind != 'software'
-              AND pg.provider_id NOT IN ('classics', 'recomps', 'gamewave', 'manual')
+              AND pg.provider_id NOT IN ('classics', 'recomps', 'manual')
             "#,
         )
         .fetch_all(&self.pool)
@@ -1868,7 +1868,7 @@ impl NexusDatabase {
         Ok(())
     }
 
-    /// Hydra and GameWave retain inactive links and installations for recovery.
+    /// Hydra retains inactive links and installations for recovery.
     /// Reconciles on-disk `installations` for `provider_id` after a full discovery scan.
     ///
     /// For every persisted installation under `provider_id` whose `(external_id, normalized_path)`
@@ -1907,7 +1907,7 @@ impl NexusDatabase {
             .collect();
 
         // Empty scans cannot distinguish an unreadable local file from an empty library.
-        let local_catalog = matches!(provider_id, "hydra" | "gamewave");
+        let local_catalog = provider_id == "hydra";
         if local_catalog {
             if active_installations.is_empty() {
                 tx.rollback().await?;
@@ -3361,6 +3361,7 @@ impl NexusDatabase {
                  JOIN installations i ON i.provider_game_id = pg.id
                  WHERE pg.provider_id = p.id AND i.install_state = 'installed') AS installed_games
             FROM providers p
+            WHERE p.is_enabled = 1
             ORDER BY
                 CASE p.implementation_status WHEN 'implemented' THEN 0 WHEN 'experimental' THEN 1 ELSE 2 END,
                 p.display_name ASC
@@ -5356,7 +5357,7 @@ impl NexusDatabase {
     }
 
     /// Deletes a user-added Recomp entry from SQLite (never touches files on disk; refuses
-    /// to delete commercial storefront or GameWave entries).
+    /// to delete commercial storefront entries).
     pub async fn delete_recomp_game(&self, game_id: Uuid) -> Result<(), DatabaseError> {
         let _write_guard = self.write_lock.lock().await;
         let id_str = game_id.to_string();
@@ -5720,7 +5721,7 @@ impl NexusDatabase {
         let mut tx = self.begin_write().await?;
 
         let pg_row = sqlx::query(
-            "SELECT id, provider_id FROM provider_games WHERE game_id = ?1 AND provider_id IN ('hydra', 'manual', 'classics', 'recomps', 'gamewave') LIMIT 1",
+            "SELECT id, provider_id FROM provider_games WHERE game_id = ?1 AND provider_id IN ('hydra', 'manual', 'classics', 'recomps') LIMIT 1",
         )
         .bind(&id_str)
         .fetch_optional(&mut *tx)
@@ -6187,7 +6188,7 @@ impl NexusDatabase {
             FROM installations i
             JOIN provider_games pg ON pg.id = i.provider_game_id
             JOIN games g ON g.id = pg.game_id
-            WHERE pg.provider_id IN ('recomps', 'gamewave')
+            WHERE pg.provider_id = 'recomps'
               AND g.is_removed_from_launcher = 0
             "#,
         )
@@ -6227,7 +6228,7 @@ impl NexusDatabase {
         Ok(())
     }
 
-    /// Relocates an existing Recomp/GameWave installation to a new folder & executable,
+    /// Relocates an existing Recomp installation to a new folder & executable,
     /// preserving game ID, playtime, sessions, favorites, covers, notes, metadata, and args.
     pub async fn relocate_recomp_installation(
         &self,
@@ -6241,7 +6242,7 @@ impl NexusDatabase {
         let mut tx = self.begin_write().await?;
 
         let pg_row = sqlx::query(
-            "SELECT id, provider_id FROM provider_games WHERE game_id = ?1 AND provider_id IN ('recomps', 'gamewave') LIMIT 1",
+            "SELECT id, provider_id FROM provider_games WHERE game_id = ?1 AND provider_id IN ('recomps') LIMIT 1",
         )
         .bind(&id_str)
         .fetch_optional(&mut *tx)
@@ -6383,7 +6384,7 @@ impl NexusDatabase {
         self.get_game_detail(game_id).await
     }
 
-    /// Removes a Recomp or GameWave entry from the launcher (never deletes physical files).
+    /// Removes a Recomp entry from the launcher (never deletes physical files).
     /// - `delete_local_history = false` (default): soft-removes from active library & search,
     ///   preserving playtime, play_sessions, favorites, notes, and covers for Statistics and future recovery.
     /// - `delete_local_history = true`: removes the database record and local history permanently.
@@ -6417,7 +6418,7 @@ impl NexusDatabase {
         if pg_rows.is_empty()
             || !pg_rows.iter().all(|r| {
                 r.try_get::<String, _>("provider_id")
-                    .is_ok_and(|p| matches!(p.as_str(), "recomps" | "gamewave"))
+                    .is_ok_and(|p| p == "recomps")
             })
         {
             return Err(DatabaseError::NotFound {
@@ -6586,7 +6587,7 @@ impl NexusDatabase {
         Ok(count > 0)
     }
 
-    /// Attempts to recover a previously soft-removed Recomp/GameWave game by normalized title
+    /// Attempts to recover a previously soft-removed Recomp game by normalized title
     /// so re-adding it restores original `game_id`, playtime, sessions, favorites, notes, and covers.
     #[allow(clippy::too_many_arguments)]
     pub async fn restore_removed_recomp_if_exists(
@@ -6605,7 +6606,7 @@ impl NexusDatabase {
             FROM games g
             JOIN provider_games pg ON pg.game_id = g.id
             WHERE g.is_removed_from_launcher = 1
-              AND pg.provider_id IN ('recomps', 'gamewave')
+              AND pg.provider_id IN ('recomps')
             "#,
         )
         .fetch_all(&self.pool)
@@ -6625,7 +6626,7 @@ impl NexusDatabase {
             let _write_guard = self.write_lock.lock().await;
             let norm_dir = normalize_windows_path(new_install_dir);
             sqlx::query(
-                "DELETE FROM reimport_exclusions WHERE provider_id IN ('recomps', 'gamewave') AND (normalized_title = ?1 OR (normalized_path != '' AND normalized_path = ?2))",
+                "DELETE FROM reimport_exclusions WHERE provider_id IN ('recomps') AND (normalized_title = ?1 OR (normalized_path != '' AND normalized_path = ?2))",
             )
             .bind(&norm_title)
             .bind(&norm_dir)
@@ -6656,7 +6657,7 @@ impl NexusDatabase {
         let _write_guard = self.write_lock.lock().await;
         let norm_dir = normalize_windows_path(new_install_dir);
         sqlx::query(
-            "DELETE FROM reimport_exclusions WHERE game_id = ?1 OR (provider_id IN ('recomps', 'gamewave') AND (normalized_title = ?2 OR (normalized_path != '' AND normalized_path = ?3)))",
+            "DELETE FROM reimport_exclusions WHERE game_id = ?1 OR (provider_id IN ('recomps') AND (normalized_title = ?2 OR (normalized_path != '' AND normalized_path = ?3)))",
         )
         .bind(game_id.to_string())
         .bind(&norm_title)
@@ -7639,7 +7640,6 @@ fn extract_card_platform_metadata(
                 | "manual"
                 | "hytale"
                 | "horizon"
-                | "gamewave"
         );
         if !is_storefront_slug {
             system_name = Some(origin.to_string());
@@ -8467,9 +8467,49 @@ mod tests {
         Ok(())
     }
     #[tokio::test]
+    async fn gamewave_removal_migration_hides_provider_and_preserves_history()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let db = NexusDatabase::connect_in_memory().await?;
+        db.upsert_provider_descriptor(&sample_descriptor("gamewave", "GameWave"))
+            .await?;
+        let item = sample_installation("gamewave", "port-1", "Port Fixture");
+        let id = db.upsert_discovered_installation(&item).await?;
+        let session = db
+            .start_play_session(id, None, "gamewave", None, None)
+            .await?;
+        db.finish_play_session(session, 120).await?;
+
+        for statement in include_str!("../migrations/0015_remove_gamewave.sql")
+            .split(';')
+            .map(str::trim)
+            .filter(|s| {
+                s.lines()
+                    .any(|l| !l.trim().is_empty() && !l.trim().starts_with("--"))
+            })
+        {
+            sqlx::query(statement).execute(&db.pool).await?;
+        }
+
+        assert!(
+            !db.list_provider_statuses()
+                .await?
+                .iter()
+                .any(|p| p.id == "gamewave")
+        );
+        assert!(db.list_games(&LibraryFilter::default()).await?.is_empty());
+        let sessions: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM play_sessions WHERE game_id = ?1")
+                .bind(id.to_string())
+                .fetch_one(&db.pool)
+                .await?;
+        assert_eq!(sessions, 1);
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn incomplete_scans_preserve_identity_and_history()
     -> Result<(), Box<dyn std::error::Error>> {
-        for provider in ["hydra", "gamewave", "epic", "gog"] {
+        for provider in ["hydra", "epic", "gog"] {
             let db = NexusDatabase::connect_in_memory().await?;
             db.upsert_provider_descriptor(&sample_descriptor(provider, provider))
                 .await?;

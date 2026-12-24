@@ -167,47 +167,6 @@ export interface StorageOverview {
   volumes: StorageVolumeGroup[];
 }
 
-export interface GameWavePortItem {
-  id: string;
-  name: string;
-  category: string | null;
-  source_platform: string | null;
-  description: string | null;
-  project_url: string | null;
-  cover_url: string | null;
-  tags: string[];
-  folder_name: string | null;
-  executable_name: string | null;
-  installed: boolean;
-  install_path: string | null;
-  executable_path: string | null;
-}
-
-export interface GameWaveWebGameItem {
-  id: string;
-  name: string;
-  category: string | null;
-  source_platform: string | null;
-  browser_tech: string | null;
-  play_mode: string | null;
-  play_url: string | null;
-  project_url: string | null;
-  description: string | null;
-  cover_url: string | null;
-  tags: string[];
-}
-
-export interface GameWaveCatalogView {
-  detected: boolean;
-  client_exe_path: string | null;
-  games_folder: string | null;
-  installed_count: number;
-  total_ports: number;
-  total_web_games: number;
-  ports: GameWavePortItem[];
-  web_games: GameWaveWebGameItem[];
-}
-
 export interface BecauseYouPlayedShelf {
   title: string;
   subtitle: string;

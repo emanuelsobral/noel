@@ -1,5 +1,10 @@
 # CHANGELOG.md — Histórico de Alterações
 
+## NOEL v0.1.10 — Remoção do GameWave e Xbox Series S/X em Recomps — 24/12/2026
+
+- Removida a integração GameWave: rota e aba `/gamewave`, item de navegação, catálogo, botões de sincronização (Recomps, Biblioteca e modo Console), filtros, cores, rótulos e tipos IPC. A migração 0015 é mantida para que os vínculos já importados continuem arquivados.
+- Recomps: adicionadas as opções Xbox Series S e Xbox Series X em Console / Plataforma original. No modo Console, ambas usam o ícone do Xbox One.
+
 ## NOEL v0.1.9 — Central de Franquias Console — 21/12/2026
 
 - Home Console: até 25 franquias e card final Ver todas as franquias.

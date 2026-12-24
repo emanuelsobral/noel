@@ -18,7 +18,7 @@ A descoberta Epic v2 aceita BOM UTF-8 e repete uma leitura com erro após 120 ms
 
 ## Estabilização · lote 1 · 13/12/2026
 
-- Hydra e GameWave preservam o catálogo anterior quando uma varredura local não retorna itens. Se a leitura retornar um conjunto parcial sem indicar erro, os vínculos ausentes podem sair temporariamente da lista. Uma nova leitura válida restaura os IDs originais.
+- Hydra preserva o catálogo anterior quando uma varredura local não retorna itens. Se a leitura retornar um conjunto parcial sem indicar erro, os vínculos ausentes podem sair temporariamente da lista. Uma nova leitura válida restaura os IDs originais.
 - A Epic arquiva os conteúdos identificados como DLC. A GOG arquiva títulos provisórios numéricos. A inicialização não executa mais fusão automática de cadastros existentes.
 - Steam contabiliza apenas gravações bem-sucedidas. A GOG sinaliza falhas de leitura, de lote HTTP e de gravação. A sincronização geral preserva resultados parciais. A rotina manual de atualização após descoberta também participa do controle de cancelamento.
 - Validação local com fixtures e uma cópia temporária do banco. Não houve autenticação ou validação de rede nesta revisão.
@@ -192,22 +192,7 @@ A descoberta Epic v2 aceita BOM UTF-8 e repete uma leitura com erro após 120 ms
 
 ---
 
-## 12. GameWave (`provider_id = "gamewave"`) — **Implementada e Validada (Fase 2B · Aba Dedicada `/gamewave`)**
-
-### Evidências Locais Verificadas (2026-11-30)
-- **Aplicação:** `%LOCALAPPDATA%\Programs\GameWave\GameWave.exe` (v`1.3.0-alpha16`, .NET + Avalonia UI).
-- **Preferências (`%LOCALAPPDATA%\GameWave\Launcher\preferences.json`):** `gamesFolder` configurável (atualmente `0` ports instalados no disco).
-- **Schemas reais verificados:**
-  - `%LOCALAPPDATA%\Programs\GameWave\catalog.json`: objeto raiz com array **`apps`** (**2.943 entradas totais**, **2.941 ports ativos** após filtrar `enabled = false` / `deprecated = true`; campos: `id`, `name`, `folderName`, `executableName`, `category`, `sourcePlatform`, `description`, `descriptionEn`, `projectUrl`, `coverUrl`, `tags`).
-  - `%LOCALAPPDATA%\GameWave\Launcher\webgames-cache.json`: objeto raiz com array **`games`** (**237 entradas totais**, **223 jogos web ativos**; campos: `id`, `name`, `category`, `sourcePlatform`, `browserTech`, `playMode`, `playUrl`, `projectUrl`, `description`, `descriptionEn`, `coverUrl`, `tags`).
-- **Separação rigorosa e isolamento de segurança validados:**
-  - `discover_installations` importa **exclusivamente** subpastas reais em `gamesFolder` contendo executável `.exe` válido (`0` falsos positivos na máquina real + **teste de regressão #4** em `gamewave/mod.rs`).
-  - A aba dedicada `/gamewave` separa explicitamente **Instalados**, **Catálogo de Ports (2.941)** e **Jogos Web (223)**.
-  - Todo jogo web abre sua `playUrl` validada (`https://` apenas via `validate_external_https_url` + comando IPC `open_external_url`) **exclusivamente no navegador padrão externo do Windows** — **NUNCA** na WebView privilegiada do Tauri.
-
----
-
-## 13. Horizon Launcher (`provider_id = "horizon"`) — **Implementada e Validada (Experimental · Fase 2B)**
+## 12. Horizon Launcher (`provider_id = "horizon"`) — **Implementada e Validada (Experimental · Fase 2B)**
 
 ### Evidências Locais Verificadas (2026-11-30)
 - **Executável:** `%LOCALAPPDATA%\Programs\Horizon Launcher\horizon-launcher.exe` (v`0.2.0`, launcher de Minecraft escrito em Rust).
@@ -219,7 +204,7 @@ A descoberta Epic v2 aceita BOM UTF-8 e repete uma leitura com erro após 120 ms
 
 ---
 
-## 14. Checklist Padrão de Aceitação por Integração (Seção 39)
+## 13. Checklist Padrão de Aceitação por Integração (Seção 39)
 
 Toda integração (da Fase 1 à Fase 3) só será marcada como concluída após cumprir integralmente:
 

@@ -17,7 +17,6 @@ const PROVIDER_STORAGE_COLORS: Record<string, string> = {
   amazon: '#FBBF24',
   classics: '#EC4899',
   recomps: '#14B8A6',
-  gamewave: '#22D3EE',
   hytale: '#34D399',
   horizon: '#84CC16',
   hydra: '#FB7185',

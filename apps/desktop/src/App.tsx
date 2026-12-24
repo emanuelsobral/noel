@@ -22,9 +22,6 @@ const ConsoleModePage = lazy(() =>
 const GameDetailPage = lazy(() =>
   import('./pages/GameDetailPage').then((m) => ({ default: m.GameDetailPage })),
 );
-const GameWavePage = lazy(() =>
-  import('./pages/GameWavePage').then((m) => ({ default: m.GameWavePage })),
-);
 const FranchisesPage = lazy(() =>
   import('./pages/FranchisesPage').then((m) => ({ default: m.FranchisesPage })),
 );
@@ -274,7 +271,6 @@ export function App() {
                       <Route path="/recomps" element={<RecompsPage />} />
                       <Route path="/classics" element={<ClassicsPage />} />
                       <Route path="/hydra" element={<HydraPage />} />
-                      <Route path="/gamewave" element={<GameWavePage />} />
                       <Route path="/game/:gameId" element={<GameDetailPage />} />
                       <Route path="/integrations" element={<IntegrationsPage />} />
                       <Route path="/settings" element={<SettingsPage />} />

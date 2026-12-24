@@ -274,7 +274,7 @@ async fn discover_single_provider(
                 if cancel.is_cancelled() {
                     break;
                 }
-                if matches!(provider_id.as_str(), "gamewave" | "recomps") {
+                if provider_id == "recomps" {
                     match db
                         .is_excluded_from_reimport(&provider_id, &item.title, &item.install_path)
                         .await
@@ -289,7 +289,7 @@ async fn discover_single_provider(
                     }
                 }
                 let norm_path = normalize_windows_path(&item.install_path);
-                if matches!(provider_id.as_str(), "hydra" | "gamewave")
+                if provider_id == "hydra"
                     || item.install_state != InstallState::Uninstalled
                     || !norm_path.is_empty()
                 {

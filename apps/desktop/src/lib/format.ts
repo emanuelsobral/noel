@@ -55,7 +55,6 @@ export const PROVIDER_NAMES: Record<string, string> = {
   classics: 'Classics & Emuladores',
   recomps: 'Recomps & Portes',
   hytale: 'Hytale',
-  gamewave: 'GameWave',
   horizon: 'Horizon',
   manual: 'Manual',
 };

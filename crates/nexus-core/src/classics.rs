@@ -1830,7 +1830,7 @@ impl ClassicsService {
         Ok(())
     }
 
-    /// Removes a Recomp/GameWave entry from the launcher without touching physical files.
+    /// Removes a Recomp entry from the launcher without touching physical files.
     pub async fn remove_recomp_from_launcher(
         &self,
         game_id: Uuid,
@@ -1842,7 +1842,7 @@ impl ClassicsService {
             .await?)
     }
 
-    /// Verifies on-disk availability of every active Recomp / GameWave installation.
+    /// Verifies on-disk availability of every active Recomp installation.
     /// Differentiates disconnected external drives (`MissingVolume`) from deleted folders (`Uninstalled`),
     /// never deleting user history, favorites, or statistics.
     pub async fn verify_recomps_installations(
@@ -1911,7 +1911,7 @@ impl ClassicsService {
         })
     }
 
-    /// Relocates an existing Recomp / GameWave installation to a new folder without moving
+    /// Relocates an existing Recomp installation to a new folder without moving
     /// physical files or creating duplicate records, preserving all user data and history.
     pub async fn relocate_recomp_installation(
         &self,
@@ -2010,7 +2010,7 @@ impl ClassicsService {
         let allow_recomp_scripts = detail
             .installations
             .iter()
-            .any(|i| matches!(i.provider_id.as_str(), "recomps" | "gamewave"));
+            .any(|i| i.provider_id == "recomps");
 
         let trimmed_exe = input.executable_path.trim();
         let validated_path = if allow_recomp_scripts {
@@ -2781,8 +2781,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn adds_lists_and_deletes_user_recomp_alongside_gamewave_ports()
-    -> Result<(), Box<dyn std::error::Error>> {
+    async fn adds_lists_and_deletes_user_recomp() -> Result<(), Box<dyn std::error::Error>> {
         let tmp = TempDir::new()?;
         let db = NexusDatabase::connect_in_memory().await?;
         let paths = NexusPaths::from_root(tmp.path().join("nexus_data"))?;
@@ -2811,7 +2810,7 @@ mod tests {
 
         let listed = db
             .list_games(&nexus_domain::LibraryFilter {
-                provider_ids: vec!["recomps".into(), "gamewave".into()],
+                provider_ids: vec!["recomps".into()],
                 ..Default::default()
             })
             .await?;

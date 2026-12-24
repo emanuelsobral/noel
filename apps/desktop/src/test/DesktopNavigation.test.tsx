@@ -23,7 +23,7 @@ function mount(path = '/') {
   return screen.getByRole('button', { name: 'Mais' });
 }
 
-it('preserva os 14 destinos e indica a página secundária selecionada', () => {
+it('preserva os 13 destinos e indica a página secundária selecionada', () => {
   const more = mount();
   fireEvent.click(more);
   const nav = within(screen.getByRole('navigation', { name: 'Navegação principal' }));
@@ -36,7 +36,6 @@ it('preserva os 14 destinos e indica a página secundária selecionada', () => {
     '/',
     '/achievements',
     '/classics',
-    '/gamewave',
     '/hydra',
     '/installed',
     '/integrations',

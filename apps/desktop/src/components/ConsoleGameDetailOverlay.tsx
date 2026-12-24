@@ -741,13 +741,11 @@ export function ConsoleGameDetailOverlay({
 
                   {/* 2. Plataforma / Console (compacto por padrão, expande sob demanda) */}
                   {stores.some((store) =>
-                    ['recomps', 'classics', 'gamewave', 'manual', 'hydra'].includes(store),
+                    ['recomps', 'classics', 'manual', 'hydra'].includes(store),
                   ) &&
                     (() => {
                       const retroPg = game.provider_games.find((pg) =>
-                        ['recomps', 'classics', 'gamewave', 'manual', 'hydra'].includes(
-                          pg.provider_id,
-                        ),
+                        ['recomps', 'classics', 'manual', 'hydra'].includes(pg.provider_id),
                       );
                       let currentSys = retroPg?.commercial_origin ?? null;
                       if (!currentSys && retroPg?.source_metadata_json) {
@@ -914,17 +912,16 @@ export function ConsoleGameDetailOverlay({
                       >
                         Usar {providerDisplayName(currentProvider)} como padrão
                       </button>
-                      {stores.length > 0 &&
-                        stores.every((store) => store === 'recomps' || store === 'gamewave') && (
-                          <button
-                            type="button"
-                            data-console-action
-                            className="console-button text-status-danger"
-                            onClick={() => setModal('remove')}
-                          >
-                            Remover Recomp da biblioteca
-                          </button>
-                        )}
+                      {stores.length > 0 && stores.every((store) => store === 'recomps') && (
+                        <button
+                          type="button"
+                          data-console-action
+                          className="console-button text-status-danger"
+                          onClick={() => setModal('remove')}
+                        >
+                          Remover Recomp da biblioteca
+                        </button>
+                      )}
                       {installation && (
                         <button
                           type="button"

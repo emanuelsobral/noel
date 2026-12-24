@@ -5,7 +5,7 @@ use nexus_core::{NexusCore, NexusPaths, NoopEventSink};
 use nexus_domain::LibraryFilter;
 use tempfile::TempDir;
 
-/// Read-only Phase 2B real-machine validation across Hydra, Hytale, GameWave, and Horizon.
+/// Read-only Phase 2B real-machine validation across Hydra, Hytale, and Horizon.
 /// Uses an isolated TempDir SQLite database (never writes to launchers or user AppData).
 #[tokio::test]
 #[ignore = "real_machine_validation"]
@@ -19,7 +19,7 @@ async fn validates_real_phase2b_specialized_providers() -> Result<(), Box<dyn st
     let disc_ms = t0.elapsed().as_millis();
 
     let providers = core.list_providers().await?;
-    for id in ["hydra", "hytale", "gamewave", "horizon"] {
+    for id in ["hydra", "hytale", "horizon"] {
         let p = providers
             .iter()
             .find(|p| p.id == id)
@@ -35,15 +35,6 @@ async fn validates_real_phase2b_specialized_providers() -> Result<(), Box<dyn st
         );
     }
 
-    let gw_catalog = core.get_gamewave_catalog().await?;
-    println!(
-        "GAMEWAVE_CATALOG: detected={} ports={} web_games={} installed={}",
-        gw_catalog.detected,
-        gw_catalog.total_ports,
-        gw_catalog.total_web_games,
-        gw_catalog.installed_count
-    );
-
     let hydra_games = core
         .list_games(&LibraryFilter {
             provider_id: Some("hydra".into()),
@@ -52,7 +43,7 @@ async fn validates_real_phase2b_specialized_providers() -> Result<(), Box<dyn st
         .await?;
     let main_library = core
         .list_games(&LibraryFilter {
-            exclude_providers: vec!["hydra".into(), "gamewave".into()],
+            exclude_providers: vec!["hydra".into()],
             ..Default::default()
         })
         .await?;
@@ -65,11 +56,5 @@ async fn validates_real_phase2b_specialized_providers() -> Result<(), Box<dyn st
         main_library.len()
     );
 
-    assert!(gw_catalog.detected, "GameWave must be detected");
-    assert!(
-        gw_catalog.total_ports >= 2000,
-        "Expected >= 2000 GameWave catalog ports, got {}",
-        gw_catalog.total_ports
-    );
     Ok(())
 }

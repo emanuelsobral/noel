@@ -965,9 +965,7 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
   const canLaunch = primaryInstall?.install_state === 'installed';
   const isRecompGame =
     game.provider_games.length > 0 &&
-    game.provider_games.every(
-      (pg) => pg.provider_id === 'recomps' || pg.provider_id === 'gamewave',
-    );
+    game.provider_games.every((pg) => pg.provider_id === 'recomps');
   const discs = game.discs ?? [];
   const availableDiscs = discs.filter((d) => d.is_available);
   const lastPlayedDisc =
@@ -1905,11 +1903,11 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                 </span>
               )}
               {game.provider_games.some((pg) =>
-                ['recomps', 'classics', 'gamewave', 'manual', 'hydra'].includes(pg.provider_id),
+                ['recomps', 'classics', 'manual', 'hydra'].includes(pg.provider_id),
               ) &&
                 (() => {
                   const retroPg = game.provider_games.find((pg) =>
-                    ['recomps', 'classics', 'gamewave', 'manual', 'hydra'].includes(pg.provider_id),
+                    ['recomps', 'classics', 'manual', 'hydra'].includes(pg.provider_id),
                   );
                   let currentSys = retroPg?.commercial_origin ?? '';
                   if (!currentSys && retroPg?.source_metadata_json) {
@@ -1946,11 +1944,11 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
                   );
                 })()}
               {game.provider_games.some((pg) =>
-                ['recomps', 'classics', 'gamewave', 'manual', 'hydra'].includes(pg.provider_id),
+                ['recomps', 'classics', 'manual', 'hydra'].includes(pg.provider_id),
               ) &&
                 (() => {
                   const retroPg = game.provider_games.find((pg) =>
-                    ['recomps', 'classics', 'gamewave', 'manual', 'hydra'].includes(pg.provider_id),
+                    ['recomps', 'classics', 'manual', 'hydra'].includes(pg.provider_id),
                   );
                   let currentSys = retroPg?.commercial_origin ?? '';
                   if (!currentSys && retroPg?.source_metadata_json) {
@@ -2437,9 +2435,7 @@ export function GameDetailContent({ gameId, embedded = false, onDeleted }: GameD
 
           {(() => {
             const retroPg = game.provider_games.find((pg) =>
-              ['classics', 'recomps', 'gamewave', 'hydra', 'manual', 'local'].includes(
-                pg.provider_id,
-              ),
+              ['classics', 'recomps', 'hydra', 'manual', 'local'].includes(pg.provider_id),
             );
             if (!retroPg) return null;
             let currentSys = retroPg.commercial_origin ?? '';

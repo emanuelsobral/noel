@@ -7,16 +7,16 @@ use nexus_domain::{
     ClassicsOverview, CollectionView, ConflictResolutionAction, CreateCollectionInput,
     CreateTagInput, CreateWishlistItemInput, DashboardSummary, DiscoverySummary, EmulatorView,
     EpicCollectionImportSummary, ExportBackupResult, GameAchievementSummary, GameCardSummary,
-    GameDetail, GameScreenshotView, GameWaveCatalogView, GamerStatisticsOverview,
-    ImportConflictView, LaunchStatusEvent, LibraryFilter, ManualGameInput, OAuthStartResult,
-    PlaySessionView, ProviderStatusView, RandomizerInput, RandomizerResult,
-    RecompVerificationSummary, ReimportExclusionView, RelocateRecompResult, RemoveRecompResult,
-    RetroAchievementsStatus, RomFolderView, RomScanSummary, SaveBackupRecord,
-    ScannedLocalGameCandidate, SteamGridDbAsset, SteamGridDbGame, SteamGridDbStatus,
-    SteamWebApiStatus, SteamWebApiSyncSummary, StorageOverview, SyncProviderResult, SyncRunView,
-    SyncSummary, TagView, UpdateGameUserData, UpdateLocalLaunchInput, WishlistItemView,
+    GameDetail, GameScreenshotView, GamerStatisticsOverview, ImportConflictView, LaunchStatusEvent,
+    LibraryFilter, ManualGameInput, OAuthStartResult, PlaySessionView, ProviderStatusView,
+    RandomizerInput, RandomizerResult, RecompVerificationSummary, ReimportExclusionView,
+    RelocateRecompResult, RemoveRecompResult, RetroAchievementsStatus, RomFolderView,
+    RomScanSummary, SaveBackupRecord, ScannedLocalGameCandidate, SteamGridDbAsset, SteamGridDbGame,
+    SteamGridDbStatus, SteamWebApiStatus, SteamWebApiSyncSummary, StorageOverview,
+    SyncProviderResult, SyncRunView, SyncSummary, TagView, UpdateGameUserData,
+    UpdateLocalLaunchInput, WishlistItemView,
 };
-use nexus_providers::{GameWaveProvider, ManualProvider, ProviderRegistry};
+use nexus_providers::{ManualProvider, ProviderRegistry};
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -169,14 +169,7 @@ impl NexusCore {
                 .automatic(async {
                     let provider_filter = filter.as_deref();
                     let token = CancellationToken::new();
-                    for target_provider in [
-                        "hydra",
-                        "gamewave",
-                        "hytale",
-                        "horizon",
-                        "rockstar",
-                        "battlenet",
-                    ] {
+                    for target_provider in ["hydra", "hytale", "horizon", "rockstar", "battlenet"] {
                         if provider_filter.is_none() || provider_filter == Some(target_provider) {
                             if !crate::background::proceed(&token).await {
                                 return;
@@ -353,7 +346,7 @@ impl NexusCore {
             .run_discovery(trigger_kind, provider_filter, token.clone())
             .await;
 
-        // Auto-populate first SteamGridDB artwork for Hydra & GameWave games that lack local covers
+        // Auto-populate first SteamGridDB artwork for Hydra games that lack local covers
         // and cache official Amazon covers asynchronously in the background
         // (skipped during offline unit/integration test runs via trigger_kind check)
         if result
@@ -365,8 +358,7 @@ impl NexusCore {
         {
             self.queue_covers(provider_filter);
             if trigger_kind != "startup"
-                && (provider_filter.is_none()
-                    || matches!(provider_filter, Some("recomps") | Some("gamewave")))
+                && (provider_filter.is_none() || provider_filter == Some("recomps"))
             {
                 let _ = self.classics.verify_recomps_installations().await;
             }
@@ -602,14 +594,6 @@ impl NexusCore {
 
     pub async fn launch_provider_client(&self, provider_id: &str) -> Result<u32, CoreError> {
         self.launcher.launch_provider_client(provider_id).await
-    }
-
-    /// Loads GameWave's read-only local catalog (`catalog.json` + `webgames-cache.json`)
-    /// off the async executor so the dedicated GameWave tab stays responsive.
-    pub async fn get_gamewave_catalog(&self) -> Result<GameWaveCatalogView, CoreError> {
-        tokio::task::spawn_blocking(|| GameWaveProvider::new().load_catalog_view())
-            .await
-            .map_err(|e| CoreError::Config(format!("falha ao ler catálogo GameWave: {e}")))
     }
 
     pub async fn get_preference(&self, key: &str) -> Result<Option<String>, CoreError> {

@@ -3,7 +3,6 @@ import {
   Bookmark,
   CheckCircle2,
   ChevronDown,
-  Compass,
   FolderGit2,
   Gamepad2,
   HardDrive,
@@ -38,7 +37,6 @@ const groups = [
       ['/classics', 'Clássicos', Gamepad2],
       ['/recomps', 'Recomps', Rocket],
       ['/hydra', 'Hydra', FolderGit2],
-      ['/gamewave', 'GameWave', Compass],
     ],
   },
   {

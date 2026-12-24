@@ -37,7 +37,6 @@ import type {
   GameMedia,
   GamerStatisticsOverview,
   GameScreenshotView,
-  GameWaveCatalogView,
   ImportConflictView,
   LaunchStatusEvent,
   LibraryFilter,
@@ -206,9 +205,6 @@ export const nexusApi = {
 
   launchProviderClient: (providerId: string): Promise<number> =>
     invoke<number>('launch_provider_client', { providerId }),
-
-  getGameWaveCatalog: (): Promise<GameWaveCatalogView> =>
-    invoke<GameWaveCatalogView>('get_gamewave_catalog'),
 
   getPreference: (key: string): Promise<string | null> =>
     invoke<string | null>('get_preference', { key }),

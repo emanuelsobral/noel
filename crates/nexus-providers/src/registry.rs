@@ -7,7 +7,6 @@ use crate::amazon::AmazonProvider;
 use crate::battlenet::BattlenetProvider;
 use crate::ea::EaProvider;
 use crate::epic::EpicProvider;
-use crate::gamewave::GameWaveProvider;
 use crate::gog::GogProvider;
 use crate::horizon::HorizonProvider;
 use crate::hydra::HydraProvider;
@@ -34,7 +33,7 @@ impl ProviderRegistry {
 
     /// Builds the Phase 2F complete default registry: all 14 real ecosystems implemented
     /// (Steam, Epic, GOG, Amazon, EA App, Ubisoft Connect, Rockstar, Battle.net, Xbox / MS Store,
-    /// Hydra, Hytale, GameWave, Horizon, and Manual).
+    /// Hydra, Hytale, Horizon, and Manual).
     pub fn with_phase2f_defaults() -> Self {
         let mut registry = Self::new();
         registry.register(Arc::new(SteamProvider::new()));
@@ -48,7 +47,6 @@ impl ProviderRegistry {
         registry.register(Arc::new(XboxProvider::new()));
         registry.register(Arc::new(HydraProvider::new()));
         registry.register(Arc::new(HytaleProvider::new()));
-        registry.register(Arc::new(GameWaveProvider::new()));
         registry.register(Arc::new(HorizonProvider::new()));
         registry.register(Arc::new(ManualProvider::new()));
         for planned in planned_providers() {
