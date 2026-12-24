@@ -1,0 +1,15 @@
+[package]
+name = "noel-setup-bootstrap"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# Single-file entry point: embeds the real installer and WebView2Loader.dll,
+# extracts both to a private temp folder and runs the installer from there.
+# Does not inherit workspace lints: it needs one `unsafe` MessageBoxW call.
+[[bin]]
+name = "noel-setup-bootstrap"
+path = "src/main.rs"
+
+# Intentionally empty: do not inherit `[workspace.lints]` (forbids unsafe_code).
+[lints]

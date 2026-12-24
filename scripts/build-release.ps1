@@ -37,5 +37,11 @@ try {
     Invoke-Checked 'cargo' @('build', '--release', '-p', 'nexus-desktop', '--features', 'custom-protocol', '--offline')
     $env:NOEL_PAYLOAD_EXE = Join-Path $target 'release\nexus-desktop.exe'
     Invoke-Checked 'cargo' @('build', '--release', '-p', 'noel-setup', '--features', 'custom-protocol', '--offline')
+    # The installer imports WebView2Loader.dll, so ship it as a single file: the
+    # bootstrap embeds both and runs the installer from a private temp folder.
+    $env:NOEL_SETUP_EXE = Join-Path $target 'release\noel-setup.exe'
+    $env:NOEL_LOADER_DLL = Join-Path $target 'release\WebView2Loader.dll'
+    Invoke-Checked 'cargo' @('build', '--release', '-p', 'noel-setup-bootstrap', '--offline')
     Write-Host "Production binaries: $target\release"
+    Write-Host "Setup (single file): $target\release\noel-setup-bootstrap.exe"
 } finally { Pop-Location }
