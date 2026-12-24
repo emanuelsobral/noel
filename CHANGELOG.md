@@ -1,5 +1,12 @@
 # CHANGELOG.md — Histórico de Alterações
 
+## NOEL v0.1.12 — Xbox Series X|S com arte própria em Recomps — 24/12/2026
+
+- Recomps: Xbox Series X|S agora é uma plataforma separada do Xbox One, com nome próprio e imagem de destaque das duas torres (Series X e Series S). O rótulo "64 bits" foi mantido.
+- Os chips de seleção do Series reaproveitam o ícone de marca do Xbox One, porque o conjunto público de ícones não tem uma versão específica.
+- Sem migração de banco. Nenhum arquivo de migração foi alterado.
+- Validação: `cargo fmt` sem diferenças, clippy com `-D warnings`, 124 testes Rust aprovados (13 ignorados), 100 testes Vitest, TypeScript e Biome aprovados. Build de release com toolchain GNU. Teste isolado com cópia do banco: as 15 migrações conferem com os checksums gravados, e o app ficou ativo por 30 s. Banco real não alterado.
+
 ## NOEL v0.1.11 — Rótulo de 64 bits em Recomps — 24/12/2026
 
 - Recomps: o cabeçalho da plataforma selecionada mostra o rótulo "64 bits" ao lado de Xbox Series S/X. A chave `xboxone` cobre Series S e Series X, que são sistemas de 64 bits.

@@ -1,5 +1,9 @@
 # PROJECT_STATE.md — Estado Vivo do Projeto
 
+## Release v0.1.12 — 24/12/2026
+
+Xbox Series X|S agora é plataforma própria em Recomps, separada do Xbox One, com imagem de destaque das duas torres (Series X e Series S, desenhadas em pixel art e embutidas no bundle, sem fonte pública) e nome "Xbox Series X|S". Os chips reaproveitam o ícone de marca do Xbox One. Versão 0.1.12 no workspace, app e instalador. Gates aprovados: `cargo fmt` sem diferenças, clippy com `-D warnings`, 124 testes Rust (13 ignorados), 100 testes Vitest, TypeScript e Biome. Build Windows x64 com toolchain GNU concluído. Setup de arquivo único sem import de `WebView2Loader.dll`. Teste isolado: cópia do banco com as 15 migrações conferindo com os checksums gravados, app ativo por 30 s. Banco real não alterado. Migrações `0010` e `0014` seguem com CRLF no disco, como no banco do mantenedor, e não foram tocadas.
+
 ## Release v0.1.11 — 24/12/2026
 
 Rótulo "64 bits" no cabeçalho de Recomps para Xbox Series S/X. Versão 0.1.11 no workspace, no app e no instalador. Gates aprovados: `cargo fmt` sem diferenças, clippy com `-D warnings`, 124 testes Rust (13 ignorados), 98 testes Vitest, TypeScript e Biome. Build Windows x64 com toolchain GNU concluído. O setup de arquivo único não importa `WebView2Loader.dll`. Teste isolado: cópia do banco com as 15 migrações abriu sem erro de checksum e o app ficou ativo por 30 s, com sincronização real de GOG e Steam na cópia. Banco real não alterado. Assets montados em `releases/v0.1.11` e **não publicados** no GitHub.

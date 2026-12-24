@@ -29,13 +29,35 @@ it('groups aliases while keeping other systems and unlabeled games accessible', 
   expect(groups).toHaveLength(4);
   expect(groups.at(-1)?.name).toBe('Outros sistemas');
 });
-it('maps Xbox Series S and X to the Xbox One art', () => {
-  expect(retroSystemKey('Xbox Series S')).toBe('xboxone');
-  expect(retroSystemKey('Xbox Series X')).toBe('xboxone');
+it('maps Xbox Series S and X to their own key, separate from Xbox One', () => {
+  expect(retroSystemKey('Xbox Series S')).toBe('xboxseries');
+  expect(retroSystemKey('Xbox Series X')).toBe('xboxseries');
+  expect(retroSystemKey('Xbox Series X|S')).toBe('xboxseries');
+  expect(retroSystemKey('Xbox One')).toBe('xboxone');
 });
 it('shows the 64-bit label for Xbox Series S and X in the platform header', () => {
   expect(retroSystemBits(retroSystemKey('Xbox Series S'))).toBe('64 bits');
   expect(retroSystemBits(retroSystemKey('Xbox Series X|S'))).toBe('64 bits');
+});
+it('uses the local Xbox Series X|S art as hero and the Xbox One brand icon in the shelf', () => {
+  const hero = retroArtSources('xboxseries', 'hero');
+  expect(hero).toHaveLength(1);
+  expect(hero[0]).toMatch(/xboxseries\.png$/);
+  expect(retroArtSources('xboxseries', 'color')[0]).toContain('/system-icons-COLOUR/xboxone.png');
+  expect(retroArtSources('xboxseries', 'white')[0]).toContain(
+    '/system-icons-WHITE-TRANSPARENT/xboxone.png',
+  );
+});
+it('groups Xbox One and Xbox Series X|S as separate platforms with their own names', () => {
+  const groups = groupRetroSystems([
+    { system_name: 'Xbox One', canonical_title: 'A' },
+    { system_name: 'Xbox Series S', canonical_title: 'B' },
+    { system_name: 'Xbox Series X|S', canonical_title: 'C' },
+  ]);
+  expect(groups.map((g) => ({ key: g.key, name: g.name, count: g.games.length }))).toEqual([
+    { key: 'xboxone', name: 'Xbox One', count: 1 },
+    { key: 'xboxseries', name: 'Xbox Series X|S', count: 2 },
+  ]);
 });
 it('uses the console before its logo and selects the appropriate carousel variant', () => {
   expect(retroArtSources('gc', 'hero').map((url) => url.split('/').slice(-2).join('/'))).toEqual([

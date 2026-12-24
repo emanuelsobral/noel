@@ -1,3 +1,4 @@
+import xboxSeriesHero from '../assets/retro/consoles/xboxseries.png';
 import type { GameCardSummary } from '../types/ipc';
 import catalog from './retroArtCatalog.json';
 
@@ -97,10 +98,10 @@ const aliases = new Map(
     nintendoswitch: 'switch',
     nintendoswitch2: 'switch',
     xboxone: 'xboxone',
-    'xboxseriesx|s': 'xboxone',
-    xboxseriesxs: 'xboxone',
-    xboxseriess: 'xboxone',
-    xboxseriesx: 'xboxone',
+    'xboxseriesx|s': 'xboxseries',
+    xboxseriesxs: 'xboxseries',
+    xboxseriess: 'xboxseries',
+    xboxseriesx: 'xboxseries',
     'pc/ports': 'pc',
     segadreamcast: 'dreamcast',
     segasaturn: 'saturn',
@@ -155,12 +156,14 @@ export function retroSystemKey(name?: string | null, title?: string | null) {
 const CANONICAL_SYSTEM_NAMES: Record<string, string> = {
   gc: 'GameCube',
   wii: 'Wii',
+  xboxseries: 'Xbox Series X|S',
 };
 
-// Largura de bits exibida ao lado do nome da plataforma. A chave `xboxone` também
-// cobre Xbox Series S/X (mesma arte e mesmo grupo); os dois são de 64 bits.
+// Largura de bits exibida ao lado do nome da plataforma. Xbox One e Xbox Series X|S
+// são sistemas de 64 bits.
 const RETRO_SYSTEM_BITS: Record<string, string> = {
   xboxone: '64 bits',
+  xboxseries: '64 bits',
 };
 
 export function retroSystemBits(key: string) {
@@ -192,12 +195,19 @@ const pixelRoot =
   'https://raw.githubusercontent.com/RobZombie9043/pixel-es-de/b1b91927a677eeb4c84abc20ced8ec260953ab61/_inc/systems';
 const iconRoot =
   'https://raw.githubusercontent.com/Zoidburg13/ES-DE-System-Icon-Set/5ede66c7156ec1bf4dec8aaba0bb24cb1bb97584';
+// Arte de destaque própria do Xbox Series X|S, porque o conjunto público não tem essa
+// imagem. O conjunto de ícones só tem o logo da marca, então o chip reaproveita o ícone do Xbox One.
+const LOCAL_HERO_ART = new Map<string, string>([['xboxseries', xboxSeriesHero]]);
+const ICON_ART_ALIASES = new Map<string, string>([['xboxseries', 'xboxone']]);
+
 export function retroArtSources(key: string, kind: 'hero' | 'color' | 'white') {
   const artKey = key === 'ps5' ? 'ps4' : key;
+  const iconKey = ICON_ART_ALIASES.get(artKey) ?? artKey;
   const icon = kind === 'white' ? 'system-icons-WHITE-TRANSPARENT' : 'system-icons-COLOUR';
   return [
+    kind === 'hero' ? LOCAL_HERO_ART.get(artKey) : undefined,
     kind === 'hero' && catalog.consoles.includes(artKey) && `${pixelRoot}/consoles/${artKey}.png`,
-    kind !== 'hero' && catalog[icon].includes(artKey) && `${iconRoot}/${icon}/${artKey}.png`,
+    kind !== 'hero' && catalog[icon].includes(iconKey) && `${iconRoot}/${icon}/${iconKey}.png`,
     catalog.logos.includes(artKey) && `${pixelRoot}/logos/${artKey}.webp`,
   ].filter((url): url is string => typeof url === 'string');
 }

@@ -90,7 +90,9 @@ Follow-up pendente: fixar o fim de linha das migrações com `.gitattributes` (`
 ## 8. Estado e pendências
 
 - Commits: `3d68f93` (release v0.1.10) e `5da2b75` (bootstrap do setup), ambos em `origin/main`. A tag `v0.1.10` **não existe** nem localmente nem no remoto; o histórico de tags é irregular (há tags até `v0.1.9`, sem `v0.1.7`, `v0.1.8` nem `v0.1.10`). Decida antes de criar tag nova.
-- v0.1.11: rótulo "64 bits" em Recomps, versão 0.1.11 em todos os manifests, runbook e ADR-0007 versionados. Assets montados em `releases/v0.1.11/` (setup, zip portátil, `RELEASE_NOTES.md`), ainda **não publicados** na release do GitHub.
+- v0.1.11: commit `e3cfcda`, tag `v0.1.11` e release publicada no GitHub com setup, zip portátil e `RELEASE_NOTES.md`. Rótulo "64 bits" em Recomps.
+- v0.1.12: Xbox Series X|S com plataforma e imagem próprias em Recomps. Release publicada com os mesmos três assets, depois do commit e da tag `v0.1.12`.
+- Migrações `0010` e `0014` estão com CRLF no disco e no banco do mantenedor (SHA-384 confere). Não normalize esses dois arquivos sem antes atualizar os checksums no banco, porque o app recusa iniciar se o arquivo mudar.
 - Branch local `backup/local-pending-2026-12-24` (`e3f538a`), **não** enviada.
 - Pasta `releases/v0.1.10/` (gitignored) ainda tem `Noel.exe` e `SHA256SUMS.txt` antigos, que não estão na release publicada.
 - Nesta máquina, `gh` não está no PATH. Está em `C:\Program Files\GitHub CLI\gh.exe`.
