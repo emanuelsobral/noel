@@ -3,6 +3,7 @@ import {
   groupRetroSystems,
   matchesRetroFilter,
   retroArtSources,
+  retroSystemBits,
   retroSystemKey,
 } from '../lib/consoleRetro';
 
@@ -31,6 +32,10 @@ it('groups aliases while keeping other systems and unlabeled games accessible', 
 it('maps Xbox Series S and X to the Xbox One art', () => {
   expect(retroSystemKey('Xbox Series S')).toBe('xboxone');
   expect(retroSystemKey('Xbox Series X')).toBe('xboxone');
+});
+it('shows the 64-bit label for Xbox Series S and X in the platform header', () => {
+  expect(retroSystemBits(retroSystemKey('Xbox Series S'))).toBe('64 bits');
+  expect(retroSystemBits(retroSystemKey('Xbox Series X|S'))).toBe('64 bits');
 });
 it('uses the console before its logo and selects the appropriate carousel variant', () => {
   expect(retroArtSources('gc', 'hero').map((url) => url.split('/').slice(-2).join('/'))).toEqual([

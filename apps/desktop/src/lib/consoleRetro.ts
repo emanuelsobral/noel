@@ -157,6 +157,16 @@ const CANONICAL_SYSTEM_NAMES: Record<string, string> = {
   wii: 'Wii',
 };
 
+// Largura de bits exibida ao lado do nome da plataforma. A chave `xboxone` também
+// cobre Xbox Series S/X (mesma arte e mesmo grupo); os dois são de 64 bits.
+const RETRO_SYSTEM_BITS: Record<string, string> = {
+  xboxone: '64 bits',
+};
+
+export function retroSystemBits(key: string) {
+  return RETRO_SYSTEM_BITS[key] ?? null;
+}
+
 export function groupRetroSystems<
   T extends { system_name?: string | null; canonical_title?: string | null },
 >(games: T[]) {

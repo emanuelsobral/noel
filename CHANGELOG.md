@@ -1,5 +1,12 @@
 # CHANGELOG.md — Histórico de Alterações
 
+## NOEL v0.1.11 — Rótulo de 64 bits em Recomps — 24/12/2026
+
+- Recomps: o cabeçalho da plataforma selecionada mostra o rótulo "64 bits" ao lado de Xbox Series S/X. A chave `xboxone` cobre Series S e Series X, que são sistemas de 64 bits.
+- Documentação: runbook de release Windows (`docs/runbooks/RELEASE_WINDOWS.md`) e ADR-0007, instalador de arquivo único e distribuição Windows.
+- Sem migração de banco. As migrações 0012 e 0013 seguem byte a byte iguais ao blob do Git.
+- Validação: `cargo fmt` sem diferenças, clippy com `-D warnings`, 124 testes Rust aprovados (13 ignorados), 98 testes Vitest, TypeScript e Biome aprovados. Build de release com toolchain GNU. Teste isolado com cópia do banco: app ativo por 30 s, sem erro de checksum. Banco real não alterado.
+
 ## NOEL v0.1.10 — Remoção do GameWave e Xbox Series S/X em Recomps — 24/12/2026
 
 - Removida a integração GameWave: rota e aba `/gamewave`, item de navegação, catálogo, botões de sincronização (Recomps, Biblioteca e modo Console), filtros, cores, rótulos e tipos IPC. A migração 0015 é mantida para que os vínculos já importados continuem arquivados.

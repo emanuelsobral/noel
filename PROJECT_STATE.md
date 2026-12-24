@@ -1,5 +1,9 @@
 # PROJECT_STATE.md — Estado Vivo do Projeto
 
+## Release v0.1.11 — 24/12/2026
+
+Rótulo "64 bits" no cabeçalho de Recomps para Xbox Series S/X. Versão 0.1.11 no workspace, no app e no instalador. Gates aprovados: `cargo fmt` sem diferenças, clippy com `-D warnings`, 124 testes Rust (13 ignorados), 98 testes Vitest, TypeScript e Biome. Build Windows x64 com toolchain GNU concluído. O setup de arquivo único não importa `WebView2Loader.dll`. Teste isolado: cópia do banco com as 15 migrações abriu sem erro de checksum e o app ficou ativo por 30 s, com sincronização real de GOG e Steam na cópia. Banco real não alterado. Assets montados em `releases/v0.1.11` e **não publicados** no GitHub.
+
 ## Empacotamento v0.1.9 — 21/12/2026
 
 Versões alinhadas no workspace, frontend e Tauri. Builds Windows x64 release offline com custom-protocol aprovados. Corrigida a resolução de MinGW no script de build (PATH do ambiente). Validação nativa com biblioteca de teste isolada, inicialmente 32 franquias sintéticas e descoberta local automática: Home com 25 mosaicos + atalho, Biblioteca > Franquias com grade virtualizada, abertura da timeline além do limite e retorno aprovados. Origens internas do Tauri confirmadas no launcher e instalador autoextraível final; versão 0.1.9, fechamento e limpeza temporária do instalador aprovados sem instalar. Payload descomprimido exatamente igual ao launcher distribuído, DLL, PE x64 e ZIP verificados. TypeScript, Biome global, rustfmt e 96 testes frontend aprovados (testes na implementação anterior à alteração apenas de versão). Nenhuma migração nova, instalação real, teste com controle físico ou publicação externa. Cargo-audit permanece indisponível.

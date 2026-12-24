@@ -29,7 +29,7 @@ import { GameArtwork } from '../components/GameArtwork';
 import { GameGrid } from '../components/GameGrid';
 import { RemoveRecompModal, type RemoveRecompTarget } from '../components/RemoveRecompModal';
 import { RetroSystemArt } from '../components/RetroSystemShelf';
-import { groupRetroSystems } from '../lib/consoleRetro';
+import { groupRetroSystems, retroSystemBits } from '../lib/consoleRetro';
 import { formatBytes } from '../lib/format';
 import { nexusApi } from '../lib/ipc';
 import { useUiStore } from '../store/uiStore';
@@ -737,6 +737,7 @@ export function RecompsPage() {
         (() => {
           const activeSys = retroSystems.find((s) => s.key === selectedConsoleKey);
           if (!activeSys) return null;
+          const bits = retroSystemBits(activeSys.key);
           return (
             <div className="mx-6 mt-4 flex shrink-0 items-center justify-between gap-5 rounded-2xl border border-accent/35 bg-gradient-to-r from-surface via-elevated to-surface px-6 py-4 shadow-lg">
               <div className="flex items-center gap-5">
@@ -747,12 +748,19 @@ export function RecompsPage() {
                   <p className="text-[10px] font-bold uppercase tracking-wider text-accent">
                     Plataforma selecionada
                   </p>
-                  <h3
-                    className="text-xl font-extrabold text-ink-primary"
-                    style={{ fontFamily: 'var(--font-display)' }}
-                  >
-                    {activeSys.name}
-                  </h3>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3
+                      className="text-xl font-extrabold text-ink-primary"
+                      style={{ fontFamily: 'var(--font-display)' }}
+                    >
+                      {activeSys.name}
+                    </h3>
+                    {bits && (
+                      <span className="rounded-md border border-subtle-border bg-canvas/80 px-2 py-0.5 text-xs font-semibold text-ink-secondary">
+                        {bits}
+                      </span>
+                    )}
+                  </div>
                   <p className="text-xs text-ink-secondary">
                     {activeSys.games.length}{' '}
                     {activeSys.games.length === 1 ? 'porte / recomp' : 'portes / recomps'}
